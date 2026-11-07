@@ -13,9 +13,10 @@ from protohaven_api.integrations.data.connector import Connector
 from protohaven_api.integrations.data.connector import init as init_connector
 from protohaven_api.integrations.data.dev_connector import DevConnector
 from protohaven_api.integrations.discord_bot import run as run_bot
+from protohaven_api.logging_setup import configure_logging
 from protohaven_api.rbac import set_rbac
 
-logging.basicConfig(level=get_config("general/log_level").upper())
+configure_logging()
 log = logging.getLogger("main")
 log.info("Creating flask server")
 

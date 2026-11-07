@@ -25,8 +25,9 @@ from protohaven_api.integrations.data.connector import Connector
 from protohaven_api.integrations.data.connector import init as init_connector
 from protohaven_api.integrations.data.dev_connector import DevConnector
 from protohaven_api.integrations.models import Member
+from protohaven_api.logging_setup import configure_logging
 
-logging.basicConfig(level=get_config("general/log_level", "INFO").upper())
+configure_logging()
 log = logging.getLogger("cache_server")
 log.info("Creating cache server")
 
