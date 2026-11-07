@@ -33,6 +33,12 @@ repos:
           "--generated-members=client.tasks,client.projects",
           "--disable=logging-fstring-interpolation,import-error",
         ]
+    - id: cypress-component
+      name: cypress component tests
+      entry: pnpm --dir svelte test:component
+      language: system
+      files: ^svelte/
+      pass_filenames: false
 - repo: https://github.com/pre-commit/mirrors-mypy
   rev: v1.13.0
   hooks:
