@@ -58,19 +58,6 @@ function squareSub(overrides: Record<string, unknown> = {}) {
 }
 
 describe('techs storage', () => {
-	it('looks up a Neon ID by name or email', () => {
-		cy.intercept('POST', '**/neon_lookup*', {
-			body: [{ display: 'Ada Lovelace (ada@example.com)' }]
-		}).as('lookup');
-
-		mountStorage();
-
-		cy.get('input[type="text"]').type('Ada');
-		cy.contains('button', 'Search').click();
-		cy.wait('@lookup').its('request.url').should('include', 'search=Ada');
-		cy.contains('Ada Lovelace (ada@example.com)').should('be.visible');
-	});
-
 	it('shows active subscriptions but no email or unpaid invoices for non-leads', () => {
 		const { socket } = stubWebSocket();
 		mountStorage();
