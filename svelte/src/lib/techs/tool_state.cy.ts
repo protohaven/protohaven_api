@@ -59,6 +59,8 @@ function mountToolState() {
 	});
 	cy.wait('@toolState');
 	cy.wait('@docsState');
+	cy.contains('Band Saw').should('be.visible');
+	cy.contains('Drill Press').should('be.visible');
 }
 
 function toolHeaders() {

@@ -32,6 +32,6 @@ describe('class scheduler', () => {
 		cy.contains('Laser 101').click();
 
 		cy.contains('06:00PM').should('be.visible');
-		cy.contains('All validation checks passed').should('be.visible');
+		cy.contains('All validation checks passed').scrollIntoView().should('be.visible');
 	});
 });
