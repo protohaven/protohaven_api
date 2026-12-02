@@ -18,6 +18,7 @@ from dateutil import parser as dateparser
 
 from protohaven_api.config import get_config, safe_parse_datetime, tz, tznow
 from protohaven_api.integrations.airtable_base import (
+    _apply_fields_param,
     _idref,
     _refid,
     delete_record,
@@ -842,9 +843,37 @@ def _forecast_override_key(shift_start) -> str:
     return f"{d.strftime('%Y-%m-%d')} {ap}"
 
 
-def get_forecast_overrides(include_pii) -> Iterable[tuple[str, ForecastOverride]]:
-    """Gets all overrides for the shop tech shift forecast"""
-    for r in get_all_records("people", "shop_tech_forecast_overrides"):
+def _forecast_override_fields(include_pii: bool) -> list[str]:
+    """Fields needed from the forecast overrides table."""
+    fields = ["Shift Start", "Override", "Last Modified"]
+    if include_pii:
+        fields.append("Last Modified By")
+    return fields
+
+
+def _forecast_override_records(start=None, end=None, include_pii=False):
+    """Fetch forecast override records, optionally bounded to a date range."""
+    fields = _forecast_override_fields(include_pii)
+    if start is not None and end is not None:
+        return get_all_records_between(
+            "people",
+            "shop_tech_forecast_overrides",
+            start,
+            end,
+            field="Shift Start",
+            fields=fields,
+        )
+
+    params: dict[str, Any] = {}
+    _apply_fields_param(params, fields)
+    return get_all_records("people", "shop_tech_forecast_overrides", params)
+
+
+def get_forecast_overrides(
+    include_pii, start=None, end=None
+) -> Iterable[tuple[str, ForecastOverride]]:
+    """Gets forecast overrides, optionally bounded to a date range."""
+    for r in _forecast_override_records(start, end, include_pii):
         if r["fields"].get("Shift Start", None) is None:
             continue
         techs = r["fields"].get("Override", "").split("\n")
@@ -867,8 +896,21 @@ def get_forecast_override(date, ap) -> tuple[str, str] | None:
     """Get the current record id and Last Modified timestamp for a shift override.
 
     Returns None when no override exists for the given shift."""
-    target = f"{safe_parse_datetime(date).strftime('%Y-%m-%d')} {ap.upper()}"
-    for r in get_all_records("people", "shop_tech_forecast_overrides"):
+    parsed = safe_parse_datetime(date).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    end = parsed.replace(hour=23, minute=59, second=59, microsecond=999999)
+    target = f"{parsed.strftime('%Y-%m-%d')} {ap.upper()}"
+
+    records = get_all_records_between(
+        "people",
+        "shop_tech_forecast_overrides",
+        parsed,
+        end,
+        field="Shift Start",
+        fields=["Shift Start", "Last Modified"],
+    )
+    for r in records:
         if r["fields"].get("Shift Start", None) is None:
             continue
         if _forecast_override_key(r["fields"]["Shift Start"]) == target:

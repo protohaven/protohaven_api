@@ -250,7 +250,7 @@ def test_get_forecast_overrides(mocker):
         },
     ]
 
-    mocker.patch.object(a, "get_all_records", return_value=mock_records)
+    mocker.patch.object(a, "_forecast_override_records", return_value=mock_records)
 
     # Test with PII
     got = list(a.get_forecast_overrides(include_pii=True))
@@ -271,7 +271,7 @@ def test_get_forecast_override(mocker):
     """Forecast override lookup returns the current record id and Last Modified"""
     mocker.patch.object(
         a,
-        "get_all_records",
+        "get_all_records_between",
         return_value=[
             {
                 "id": "rec1",
@@ -293,6 +293,46 @@ def test_get_forecast_override(mocker):
     assert a.get_forecast_override("2025-01-01", "AM") == ("rec1", "2025-01-01")
     assert a.get_forecast_override("2025-01-02", "PM") == ("rec2", "2025-01-02")
     assert a.get_forecast_override("2025-01-01", "PM") is None
+
+
+def test_forecast_override_records_unbounded_projects_fields(mocker):
+    """Unbounded override reads still request only the fields they need."""
+    get_all = mocker.patch.object(a, "get_all_records", return_value=[])
+    apply_fields = mocker.patch.object(a, "_apply_fields_param")
+
+    assert a._forecast_override_records(include_pii=True) == []
+
+    assert apply_fields.call_args.args[1] == [
+        "Shift Start",
+        "Override",
+        "Last Modified",
+        "Last Modified By",
+    ]
+    assert get_all.call_args.args[:2] == (
+        "people",
+        "shop_tech_forecast_overrides",
+    )
+    assert get_all.call_args.args[2] == {}
+
+
+def test_forecast_override_records_bounded_uses_range(mocker):
+    """Bounded override reads go through the date-range query path."""
+    get_between = mocker.patch.object(a, "get_all_records_between", return_value=[])
+
+    assert a._forecast_override_records(d(0), d(1), include_pii=False) == []
+
+    assert get_between.call_args.args[:4] == (
+        "people",
+        "shop_tech_forecast_overrides",
+        d(0),
+        d(1),
+    )
+    assert get_between.call_args.kwargs["field"] == "Shift Start"
+    assert get_between.call_args.kwargs["fields"] == [
+        "Shift Start",
+        "Override",
+        "Last Modified",
+    ]
 
 
 def test_fetch_instructor_teachable_classes(mocker):

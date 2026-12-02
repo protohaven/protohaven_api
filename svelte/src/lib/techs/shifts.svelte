@@ -73,34 +73,75 @@
 	let end_date = initial_range.end_date;
 
 	let loaded = false;
+	let loading = true;
 	let forecast_received_at = '';
-	let promise: Promise<CalendarDay[]> = new Promise(() => {});
-	function refresh() {
+	let calendar: CalendarDay[] = [];
+	let fetch_error: Error | null = null;
+	let refresh_timer: ReturnType<typeof setTimeout> | undefined;
+	let abort: AbortController | null = null;
+
+	function calendar_from(data: { calendar_view?: CalendarDay[] }): CalendarDay[] {
+		// Pad data out to full Sunday-Saturday weeks
+		if (!data.calendar_view) {
+			return [] as CalendarDay[];
+		}
+		const cal: CalendarDay[] = data.calendar_view;
+		const cal_by_date = new Map<string, CalendarDay>(cal.map((c) => [c.date, c]));
+		return pad_calendar_dates(cal.map((c) => c.date)).map(({ date, filler }) => {
+			const existing = cal_by_date.get(date);
+			if (existing) {
+				return existing;
+			}
+			const filler_day: CalendarDay = {
+				date,
+				filler,
+				AM: { people: [] },
+				PM: { people: [] }
+			};
+			return filler_day;
+		});
+	}
+
+	async function refresh() {
 		const diff_days = days_between(start_date, end_date) + 1; // Inclusive
-		promise = get(`/techs/forecast?date=${isodate(start_date)}&days=${diff_days}`).then((data) => {
+		abort?.abort();
+		const controller = new AbortController();
+		abort = controller;
+		loading = true;
+		fetch_error = null;
+
+		try {
+			const data = await get(
+				`/techs/forecast?date=${isodate(start_date)}&days=${diff_days}`,
+				controller.signal
+			);
+			if (controller.signal.aborted) {
+				return;
+			}
 			forecast_received_at = new Date().toISOString();
 			loaded = true;
-
-			// Pad data out to full Sunday-Saturday weeks
-			if (!data.calendar_view) {
-				return [] as CalendarDay[];
+			calendar = calendar_from(data);
+		} catch (e) {
+			if (controller.signal.aborted) {
+				return;
 			}
-			const cal: CalendarDay[] = data.calendar_view;
-			const cal_by_date = new Map<string, CalendarDay>(cal.map((c) => [c.date, c]));
-			return pad_calendar_dates(cal.map((c) => c.date)).map(({ date, filler }) => {
-				const existing = cal_by_date.get(date);
-				if (existing) {
-					return existing;
-				}
-				const filler_day: CalendarDay = {
-					date,
-					filler,
-					AM: { people: [] },
-					PM: { people: [] }
-				};
-				return filler_day;
-			});
-		});
+			fetch_error = e as Error;
+		} finally {
+			if (abort === controller) {
+				loading = false;
+				abort = null;
+			}
+		}
+	}
+
+	function schedule_refresh() {
+		if (refresh_timer) {
+			clearTimeout(refresh_timer);
+		}
+		refresh_timer = setTimeout(() => {
+			refresh_timer = undefined;
+			refresh();
+		}, 200);
 	}
 	function persist_range() {
 		if (typeof window === 'undefined') {
@@ -141,7 +182,7 @@
 			}
 		}
 		persist_range();
-		refresh();
+		schedule_refresh();
 	}
 	$: {
 		if (visible && !loaded) {
@@ -186,9 +227,10 @@
 				<Input type="date" bind:value={end_date} on:change={() => date_changed(false)} />
 			</FormGroup>
 
-			{#await promise}
+			{#if loading && calendar.length === 0}
 				<Spinner />Loading...
-			{:then p}
+			{:else if calendar.length > 0}
+				{#if loading}<Spinner /> Refreshing...{/if}
 				<div class="calendar">
 					<div class="header">Sun</div>
 					<div class="header">Mon</div>
@@ -197,7 +239,7 @@
 					<div class="header">Thu</div>
 					<div class="header">Fri</div>
 					<div class="header">Sat</div>
-					{#each p as v}
+					{#each calendar as v}
 						{#if v.filler}
 							<div class="filler"></div>
 						{:else}
@@ -228,9 +270,11 @@
 						{/if}
 					{/each}
 				</div>
-			{:catch error}
-				<FetchError {error} />
-			{/await}
+			{:else if fetch_error}
+				<FetchError error={fetch_error} />
+			{:else}
+				<p>No shifts found.</p>
+			{/if}
 		</CardBody>
 		<CardFooter>
 			<p>
