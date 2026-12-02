@@ -11,7 +11,7 @@ from typing import Callable
 from protohaven_api.automation.maintenance import manager
 from protohaven_api.automation.techs import techs as forecast
 from protohaven_api.commands.decorator import arg, command, print_yaml
-from protohaven_api.config import tznow
+from protohaven_api.config import get_config, tznow
 from protohaven_api.integrations import (
     airtable,
     comms,
@@ -82,6 +82,27 @@ MAX_STALE_TASKS = 3
 
 class Commands:
     """Commands for managing maintenance tasks"""
+
+    @command()
+    def tool_maintenance_reminder(self, _args, _pct):
+        """Send a reminder to #maintenance listing tools in red/yellow state"""
+        tools = manager.get_tools_needing_maintenance()
+        if not tools:
+            log.info("No tools are currently in red or yellow state; nothing to send")
+            return
+
+        base = get_config(
+            "general/external_urls/protohaven_api", "https://api.protohaven.org"
+        ).rstrip("/")
+        lines = [f"- {t['name']}: {t['status_label']}" for t in tools]
+        content = (
+            "**Tool Maintenance Reminder**\n"
+            "The following tools are currently in a red or yellow state:\n"
+            + "\n".join(lines)
+            + f"\n\nSee [the /techs#tools page]({base}/techs#tools) "
+            "for more information."
+        )
+        comms.send_discord_message(content, "#maintenance", blocking=False)
 
     @command(
         arg(

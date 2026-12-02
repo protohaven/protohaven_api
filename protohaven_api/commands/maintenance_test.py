@@ -24,6 +24,49 @@ def _patch_tool_status(mocker, changed=None, counts=None):
     )
 
 
+def test_tool_maintenance_reminder(mocker, cli):
+    """The reminder lists red/yellow tools and links to the techs tools page."""
+    mocker.patch.object(
+        m.manager,
+        "get_tools_needing_maintenance",
+        return_value=[
+            {
+                "name": "Jointer (JNT)",
+                "status": "red",
+                "status_label": "Red (awaiting parts)",
+            },
+            {
+                "name": "CNC Router (CNC)",
+                "status": "yellow",
+                "status_label": "Yellow (maintenance scheduled)",
+            },
+        ],
+    )
+    mocker.patch.object(m, "get_config", return_value="https://api.protohaven.org")
+    send = mocker.patch.object(m.comms, "send_discord_message")
+
+    cli("tool_maintenance_reminder", [])
+
+    send.assert_called_once()
+    content = send.call_args.args[0]
+    assert "Jointer (JNT): Red (awaiting parts)" in content
+    assert "CNC Router (CNC): Yellow (maintenance scheduled)" in content
+    assert (
+        "See [the /techs#tools page](https://api.protohaven.org/techs#tools)" in content
+    )
+    assert send.call_args.args[1] == "#maintenance"
+    assert send.call_args.kwargs == {"blocking": False}
+
+
+def test_tool_maintenance_reminder_no_tools(mocker, cli):
+    """No reminder is sent when every tool is green or otherwise healthy."""
+    mocker.patch.object(m.manager, "get_tools_needing_maintenance", return_value=[])
+    send = mocker.patch.object(m.comms, "send_discord_message")
+
+    assert cli("tool_maintenance_reminder", []) is None
+    send.assert_not_called()
+
+
 def test_gen_maintenance_tasks(mocker, cli):
     """Confirm generation of maintenance tasks summary"""
     mocker.patch.object(m.forecast, "generate", return_value={})
