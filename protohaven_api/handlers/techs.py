@@ -638,7 +638,7 @@ def setup_sock_routes(app):
     sock.route("/techs/storage_subscriptions")(storage_sub_sock)
 
 
-def storage_sub_sock(ws):  # pylint: disable=too-many-locals
+def storage_sub_sock(ws):  # pylint: disable=too-many-locals,too-many-statements
     """Fetch tabular data about storage subscriptions in Square
 
     This offers a more "storage forward" interface vs Square, which is only
@@ -654,36 +654,55 @@ def storage_sub_sock(ws):  # pylint: disable=too-many-locals
         log.info(s)
         ws.send(json.dumps({"log_info": s}))
 
-    _ws_log("Async fetching subscription data")
+    _ws_log("Starting storage subscription fetch")
     all_fetches = []
+    pending: dict[futures.Future[Any], str] = {}
     with futures.ThreadPoolExecutor() as executor:
-        all_fetches.append(executor.submit(sales.get_subscription_plan_map))
-        # We need the email despite PII limitations in order to lookup membership info
-        all_fetches.append(
-            executor.submit(
-                sales.get_customer_name_map, include_pii=True, include_email=True
-            )
-        )
-        all_fetches.append(executor.submit(sales.get_unpaid_invoices_by_id))
-        all_fetches.append(executor.submit(airtable.get_storage_agreements))
 
-    not_done: set[futures.Future[Any]] = set(all_fetches)
-    while True:
-        _, not_done = futures.wait(not_done)
-        if len(not_done) <= 0:
-            break
-        _ws_log(f"Awaiting {len(not_done)} data fetches")
+        def _submit(name, fn, *args, **kwargs):
+            fut = executor.submit(fn, *args, **kwargs)
+            all_fetches.append(fut)
+            pending[fut] = name
+
+        _submit("Square subscription plans", sales.get_subscription_plan_map)
+        # We need the email despite PII limitations in order to lookup membership info
+        _submit(
+            "Square customer directory",
+            sales.get_customer_name_map,
+            include_pii=True,
+            include_email=True,
+        )
+
+        def _get_unpaid_invoices():
+            return dict(sales.get_unpaid_invoices_by_id())
+
+        def _get_storage_agreements():
+            return list(airtable.get_storage_agreements())
+
+        _submit("Square unpaid invoices", _get_unpaid_invoices)
+        _submit("Airtable storage agreements", _get_storage_agreements)
+
+        while pending:
+            done, _ = futures.wait(pending, timeout=1)
+            for fut in done:
+                name = pending.pop(fut)
+                try:
+                    fut.result()
+                except Exception:
+                    _ws_log(f"Failed loading {name}")
+                    raise
+                _ws_log(f"Loaded {name}")
+            if pending:
+                _ws_log(f"Still loading {', '.join(pending.values())}")
 
     sub_plan_map, cust_map, unpaid_invoices, storage_agreements = [
         f.result() for f in all_fetches
     ]
-    storage_agreements = list(storage_agreements)
-    unpaid_invoices = dict(unpaid_invoices)
-    _ws_log("Data fetches complete, parsing")
-    log.info(f"Fetched map of {len(sub_plan_map)} subscriptions")
-    log.info(f"Fetched {len(cust_map)} customers")
-    log.info(f"Fetched {len(unpaid_invoices)} unpaid invoices")
-    log.info(f"Fetched {len(storage_agreements)} storage agreements")
+    _ws_log(
+        f"Fetched {len(sub_plan_map)} plans, {len(cust_map)} customers, "
+        f"{len(unpaid_invoices)} unpaid invoices, and "
+        f"{len(storage_agreements)} Airtable agreements"
+    )
     for a in storage_agreements:
         ws.send(
             json.dumps(
@@ -713,6 +732,8 @@ def storage_sub_sock(ws):  # pylint: disable=too-many-locals
             )
         )
     log.info("Fetching and looping through subscriptions")
+    _ws_log("Fetching Square subscriptions")
+    n_loaded = 0
     for sub in sales.get_subscriptions():
         unpaid = [i for i in (sub.get("invoice_ids") or []) if i in unpaid_invoices]
 
@@ -768,6 +789,11 @@ def storage_sub_sock(ws):  # pylint: disable=too-many-locals
                 }
             )
         )
+        n_loaded += 1
+        if n_loaded % 10 == 0:
+            _ws_log(f"Loaded {n_loaded} Square subscriptions")
+    if n_loaded:
+        _ws_log(f"Loaded {n_loaded} Square subscriptions")
     _ws_log("Done")
     ws.close()
 
