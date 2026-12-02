@@ -27,6 +27,48 @@ class Commands:
             ac[a["fields"]["Name"]] = a["fields"].get("Color")
         return ac
 
+    @staticmethod
+    def _airtable_class_map(schedule):
+        """Builds a map of Airtable classes keyed by area and session start.
+
+        This includes classes that may no longer be published in Eventbrite,
+        which is useful context when reporting orphaned reservations.
+        """
+        result = defaultdict(list)
+        for cls in schedule:
+            areas = [cls.areas] if isinstance(cls.areas, str) else (cls.areas or [])
+            for session_start, _ in cls.sessions:
+                for area in areas:
+                    if area:
+                        result[area].append((session_start, cls))
+        return result
+
+    @staticmethod
+    def _airtable_class_info(area, reservation_start, airtable_class_map, tolerance):
+        """Returns a human-readable description of the Airtable class(es) that
+        match an orphaned reservation by area and start time."""
+        matches = []
+        for session_start, cls in airtable_class_map.get(area, []):
+            if (
+                abs((reservation_start - session_start).total_seconds())
+                <= tolerance.total_seconds()
+            ):
+                matches.append(cls)
+        if not matches:
+            return ""
+
+        seen = set()
+        parts = []
+        for cls in matches:
+            name = cls.name or "Unknown class"
+            instructor = cls.instructor_name
+            key = (name, instructor)
+            if key in seen:
+                continue
+            seen.add(key)
+            parts.append(f"{name} (Instructor: {instructor})" if instructor else name)
+        return "; ".join(parts)
+
     def _sync_reservable_tool(self, r, t):
         name = t["fields"].get("Tool Name")
         area = t["fields"].get("Name (from Shop Area)", [None])[0]
@@ -450,6 +492,10 @@ class Commands:
         """Compare automation-created reservations with published classes and remove
         reservations that no longer have a matching, published class.
 
+        When reporting reservations to be removed, Airtable schedule data is
+        consulted so the message can identify the class each reservation was
+        associated with, if that class still exists in Airtable.
+
         This command:
         1. Fetches automation-created reservations (made by system@protohaven.org)
         2. Fetches published classes from Neon
@@ -522,9 +568,22 @@ class Commands:
             raise RuntimeError("No classes found; no reservations will be cancelled")
         pct[2] = 1
 
+        # Build a secondary map from all Airtable schedule rows (not just
+        # currently-published events) so cleanup messages can identify the class
+        # an orphaned reservation was originally associated with.
+        airtable_class_map = defaultdict(list)
+        if automation_reservations:
+            try:
+                airtable_class_map = self._airtable_class_map(
+                    airtable.get_class_automation_schedule()
+                )
+            except (ConnectionError, TimeoutError, ValueError, RuntimeError) as e:
+                log.warning(f"Error fetching Airtable class schedule: {e}")
+
         # Step 4: Identify orphaned reservations
         orphaned_reservations = []
         summary = []
+        time_tolerance = datetime.timedelta(minutes=5)
 
         # Get resource to area mapping (reverse of usual)
         res_to_area = {
@@ -546,7 +605,6 @@ class Commands:
             # Look for matching class session by area and start time
             reservation_start = reservation["startDate"]
             found_match = False
-            time_tolerance = datetime.timedelta(minutes=5)
             for class_start in class_time_map[reservation_area]:
                 if (
                     abs((reservation_start - class_start).total_seconds())
@@ -570,11 +628,18 @@ class Commands:
                     }
                 )
 
+                airtable_class = self._airtable_class_info(
+                    reservation_area,
+                    reservation_start,
+                    airtable_class_map,
+                    time_tolerance,
+                )
                 summary.append(
                     f"Remove reservation #{reservation['referenceNumber']} for "
                     f"{reservation['resourceName']} in {reservation_area} "
                     f"({reservation_start}: "
-                    f"{reservation.get('title', 'No title')}"
+                    f"{reservation.get('title', 'No title')})"
+                    + (f" [Class: {airtable_class}]" if airtable_class else "")
                 )
                 log.info(summary[-1])
                 if len(orphaned_reservations) == args.max:
