@@ -199,16 +199,20 @@ function parseDesc(desc) {
 	let doc = document.createElement('div');
 	doc.innerHTML = desc;
 	let imgElem = doc.getElementsByTagName('img');
+	const text = doc.innerText || doc.textContent || '';
 	return {
 		img: (imgElem.length !== 0) ? imgElem[0].src : null,
-		desc: doc.innerText.substr(0,140),
+		desc: text.substr(0,140),
 		features: getFeatures(doc),
 	};
 }
 
-export function process(events, classes, areas, levels) {
+export function process(events, classes, areas, levels, now = new Date()) {
 	for (let e of events) {
 		if (e.name.startsWith("Private Instruction Session")) {
+			continue;
+		}
+		if (new Date(e.start) < now) {
 			continue;
 		}
 		let c = classes[e.name] || {

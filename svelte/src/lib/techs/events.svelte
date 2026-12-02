@@ -333,7 +333,7 @@
 							</Row>
 							<Row>
 								<Col md="12" class="d-flex justify-content-end">
-									<Button on:click={new_tech_event} type="submit" color="primary">Submit</Button>
+									<Button on:click={new_tech_event} type="button" color="primary">Submit</Button>
 								</Col>
 							</Row>
 						</FormGroup>
