@@ -5,6 +5,8 @@ import datetime
 import json
 import logging
 import re
+import threading
+import time
 from collections import defaultdict
 from concurrent import futures
 from functools import lru_cache
@@ -200,6 +202,42 @@ def techs_area_leads():
 
 
 DEFAULT_FORECAST_LEN = 14
+MAX_FORECAST_LEN = 60
+FORECAST_CACHE_TTL_SEC = 60
+
+
+class _ForecastCache:
+    """Small thread-safe TTL cache for forecast responses."""
+
+    def __init__(self, ttl_sec: float):
+        self.ttl_sec = ttl_sec
+        self.data: dict[Any, tuple[Any, float]] = {}
+        self.lock = threading.Lock()
+
+    def get(self, key):
+        """Return a cached value, or None when missing/expired."""
+        with self.lock:
+            entry = self.data.get(key)
+            if entry is None:
+                return None
+            value, expires = entry
+            if time.monotonic() < expires:
+                return value
+            self.data.pop(key, None)
+            return None
+
+    def set(self, key, value):
+        """Store a value with the configured TTL."""
+        with self.lock:
+            self.data[key] = (value, time.monotonic() + self.ttl_sec)
+
+    def clear(self):
+        """Clear all cached values."""
+        with self.lock:
+            self.data.clear()
+
+
+_forecast_cache = _ForecastCache(FORECAST_CACHE_TTL_SEC)
 
 
 @page.route("/techs/forecast")
@@ -214,8 +252,22 @@ def techs_forecast():
     forecast_len = int(request.args.get("days", DEFAULT_FORECAST_LEN))
     if forecast_len <= 0:
         return Response("Nonzero days required for forecast", status=400)
+    if forecast_len > MAX_FORECAST_LEN:
+        return Response(
+            f"Forecast length must not exceed {MAX_FORECAST_LEN} days", status=400
+        )
+
+    include_pii = am_role(Role.SHOP_TECH) or am_lead_role()
+    cache_key = (date.strftime("%Y-%m-%d"), forecast_len, include_pii)
+    cached = _forecast_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     result = tauto.generate(
-        date, forecast_len, include_pii=am_role(Role.SHOP_TECH) or am_lead_role()
+        date,
+        forecast_len,
+        include_pii=include_pii,
+        include_contact_info=False,
     )
     # Extract names from Member class objects
     for d in result["calendar_view"]:
@@ -223,6 +275,7 @@ def techs_forecast():
             d[ap]["people"] = [p.name for p in d[ap]["people"]]
             if "ovr" in d[ap]:
                 d[ap]["ovr"]["orig"] = [p.name for p in d[ap]["ovr"]["orig"]]
+    _forecast_cache.set(cache_key, result)
     return result
 
 
@@ -323,10 +376,12 @@ def techs_forecast_override():  # pylint: disable=too-many-return-statements
         )
         if status != 200:
             return Response(content, status=status)
+        _forecast_cache.clear()
         _notify_override(fullname, f"{date} {ap}", techs)
         return content
     if request.method == "DELETE":
         ret = airtable.delete_forecast_override(data["id"])
+        _forecast_cache.clear()
         if ret:
             _notify_override(fullname, f"{date} {ap}", orig)
         return ret
