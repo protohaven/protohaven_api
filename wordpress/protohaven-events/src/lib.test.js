@@ -1,4 +1,4 @@
-import { dateFromInputValue, extraFromName, fetch_events, LEVELS } from './lib';
+import { dateFromInputValue, extraFromName, fetch_events, LEVELS, process } from './lib';
 
 describe('extraFromName', () => {
 	test('parses area, level, title, and parenthetical suffix', () => {
@@ -69,5 +69,44 @@ describe('fetch_events', () => {
 		});
 
 		await expect(fetch_events(3, 1000)).resolves.toEqual({ events });
+	});
+});
+
+describe('process', () => {
+	test('skips multi-session events after they have started', () => {
+		const now = new Date('2025-01-15T12:00:00-05:00');
+		const events = [
+			{
+				id: 'started-multi-session',
+				name: 'Wood 101: Intro',
+				description: '<p>Learn woodworking</p>',
+				start: '2025-01-10T18:00:00-05:00',
+				end: '2025-01-20T21:00:00-05:00',
+				capacity: 6,
+				url: 'https://example.com/started',
+				image_url: null,
+				humanized_session_info: '2 Sessions, 3h Each',
+				humanized_start: 'Sat, Jan 11, 06:00PM',
+			},
+			{
+				id: 'future-single-session',
+				name: 'Wood 101: Intro',
+				description: '<p>Learn woodworking</p>',
+				start: '2025-02-01T18:00:00-05:00',
+				end: '2025-02-01T21:00:00-05:00',
+				capacity: 6,
+				url: 'https://example.com/future',
+				image_url: null,
+				humanized_session_info: 'Single 3h Class',
+				humanized_start: 'Sat, Feb 01, 06:00PM',
+			},
+		];
+
+		const [classes] = process(events, {}, new Set(), new Set(), now);
+
+		expect(Object.keys(classes)).toEqual(['Wood 101: Intro']);
+		expect(Object.keys(classes['Wood 101: Intro'].times)).toEqual([
+			'future-single-session',
+		]);
 	});
 });
