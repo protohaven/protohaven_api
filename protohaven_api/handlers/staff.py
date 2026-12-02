@@ -40,28 +40,28 @@ def discord_channels():
     return [c[1] for c in comms.get_member_channels()]
 
 
-def _neon_membership_statuses():
-    """Return a mapping of Discord username to Neon membership status.
+def _neon_membership_status(discord_user):
+    """Return Neon membership status for a Discord username from the cache.
 
     This is best-effort; the summarizer should still work when Neon is
     unavailable or a Discord user is not associated with a Neon account.
     """
-    statuses = {}
+    if not discord_user:
+        return ""
     try:
-        for m in neon.search_members_with_discord_association(
-            [
-                "Account Current Membership Status",
-                neon.CustomField.DISCORD_USER,
-            ]
-        ):
-            discord_user = (m.discord_user or "").strip()
-            if discord_user:
-                statuses[discord_user] = (
-                    m.account_current_membership_status or ""
-                ).strip()
+        accounts = neon.cached_get_by_discord_user(discord_user) or {}
     except Exception:  # pylint: disable=broad-exception-caught
-        log.warning("Failed to fetch Neon membership statuses; continuing without them")
-    return statuses
+        log.warning("Failed to fetch Neon membership for Discord user %s", discord_user)
+        return ""
+    if not accounts:
+        return ""
+
+    for m in accounts.values():
+        if (m.account_current_membership_status or "").upper() == "ACTIVE":
+            return "Active"
+    return (
+        next(iter(accounts.values())).account_current_membership_status or ""
+    ).strip()
 
 
 def _membership_status(msg, neon_statuses):
@@ -107,12 +107,15 @@ def summarizer_ws(ws):
     end_date = safe_parse_datetime(data["end_date"])
     channels = set(data["channels"])
     channels = {c for c in comms.get_member_channels() if c[1] in channels}
-    neon_statuses = _neon_membership_statuses()
+    neon_statuses = {}
     summaries = []
     for channel_id, channel_name in channels:
         msgs = []
         for msg in comms.get_channel_history(channel_id, start_date, end_date):
             msgs.append(msg)
+            discord_user = msg.get("author_name") or msg.get("author") or ""
+            if discord_user not in neon_statuses:
+                neon_statuses[discord_user] = _neon_membership_status(discord_user)
             ws.send(
                 json.dumps(
                     {

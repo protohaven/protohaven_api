@@ -536,6 +536,7 @@ class AccountCache(WarmDict):
     def __init__(self):
         super().__init__()
         self.by_booked_id = {}  # 1:1 mapping of user IDs in booked to users in Neon
+        self.by_discord_user = {}  # Discord username -> dict of Neon accounts
         self.fuzzy = {}
 
     def _value_has_active_membership(self, v):
@@ -601,6 +602,13 @@ class AccountCache(WarmDict):
         if a.booked_id:
             self.by_booked_id[a.booked_id] = a
 
+        discord_user = getattr(a, "discord_user", None)
+        if isinstance(discord_user, str) and discord_user.strip():
+            key = discord_user.strip().lower()
+            discord_accounts = self.by_discord_user.get(key, {})
+            discord_accounts[a.neon_id] = a
+            self.by_discord_user[key] = discord_accounts
+
     def refresh(self):
         """Refresh values; called every REFRESH_PD"""
         self.log.info("Beginning AccountCache refresh")
@@ -619,6 +627,11 @@ class AccountCache(WarmDict):
     def neon_id_from_booked_id(self, booked_id: int) -> str:
         """Fetches the Neon ID associated with a Booked user ID"""
         return self.by_booked_id[booked_id].neon_id
+
+    def get_by_discord_user(self, discord_user: str) -> dict[str, Member]:
+        """Fetches Neon accounts associated with a Discord username"""
+        with self.mu:
+            return self.by_discord_user.get(str(discord_user).strip().lower(), {})
 
     def _find_best_match_internal(self, search_string, top_n, score_cutoff):
         """Find and return the top_n best matches to the key in `self` based on a search string."""
@@ -706,6 +719,26 @@ def cached_neon_id_from_booked_id(booked_id: int) -> str:
         {"booked_id": booked_id},
     )
     return str(data["neon_id"])
+
+
+def cached_get_by_discord_user(discord_user: str) -> dict[str, Member]:
+    """Query the cache server for members by Discord username.
+
+    Falls back to local neon.cache if cache_server is not enabled in config.
+
+    Args:
+        discord_user: The Discord username associated with a Neon account
+
+    Returns:
+        Dict mapping Neon IDs to Member objects, or empty dict if not found
+    """
+    if not get_config("cache_server/enabled", False, as_bool=True):
+        return cache.get_by_discord_user(discord_user)
+
+    data = get_connector().cache_server_request(
+        "/get_by_discord_user", {"discord_user": discord_user}
+    )
+    return {neon_id: Member(**m) for neon_id, m in data.items()}
 
 
 def cached_get(email: str, fetch_if_missing: bool = True) -> dict[str, Member]:

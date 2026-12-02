@@ -82,10 +82,8 @@ def test_summarizer_ws_streams_messages_and_summaries(mocker):
     )
     mocker.patch.object(
         staff.neon,
-        "search_members_with_discord_association",
-        return_value=[
-            mocker.Mock(discord_user="Ada", account_current_membership_status="Active")
-        ],
+        "cached_get_by_discord_user",
+        return_value={"123": mocker.Mock(account_current_membership_status="Active")},
     )
     mocker.patch.object(staff.gpt, "summary_summarizer", return_value="Final summary")
 
@@ -130,17 +128,21 @@ def test_summarizer_ws_passes_membership_state_to_llm(mocker):
         for i in range(5)
     ]
     mocker.patch.object(staff.comms, "get_channel_history", return_value=iter(messages))
+
+    def cached_get_by_discord_user(discord_user):
+        statuses = {"User0": "Active", "User1": "Inactive"}
+        if discord_user in statuses:
+            return {
+                discord_user: mocker.Mock(
+                    account_current_membership_status=statuses[discord_user]
+                )
+            }
+        return {}
+
     mocker.patch.object(
         staff.neon,
-        "search_members_with_discord_association",
-        return_value=[
-            mocker.Mock(
-                discord_user="User0", account_current_membership_status="Active"
-            ),
-            mocker.Mock(
-                discord_user="User1", account_current_membership_status="Inactive"
-            ),
-        ],
+        "cached_get_by_discord_user",
+        side_effect=cached_get_by_discord_user,
     )
     mocker.patch.object(
         staff.gpt, "summarize_message_history", return_value="Channel summary"

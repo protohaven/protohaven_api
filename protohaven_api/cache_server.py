@@ -8,6 +8,7 @@ Endpoints:
   GET /find_best_match?search=...&top_n=10&score_cutoff=65
   GET /neon_id_from_booked_id?booked_id=<int>
   GET /get?key=<email>
+  GET /get_by_discord_user?discord_user=<username>
 
 Usage:
   python -m protohaven_api.cache_server
@@ -121,6 +122,24 @@ def create_app() -> Flask:
         data: Dict[str, Member] = neon.cache.get(
             key, {}, fetch_if_missing=fetch_if_missing
         )
+        result: Dict[str, Dict[str, Any]] = {}
+        for neon_id, member in data.items():
+            result[neon_id] = _serialize_member(member)
+
+        return jsonify(result)
+
+    @fapp.route("/get_by_discord_user")
+    def get_member_by_discord_user() -> tuple[Response, int] | Response:
+        """Look up members by Discord username.
+
+        Query params:
+            discord_user: The Discord username to look up (required)
+        """
+        discord_user: str = request.args.get("discord_user", "")
+        if not discord_user:
+            return jsonify({"error": "discord_user parameter is required"}), 400
+
+        data: Dict[str, Member] = neon.cache.get_by_discord_user(discord_user)
         result: Dict[str, Dict[str, Any]] = {}
         for neon_id, member in data.items():
             result[neon_id] = _serialize_member(member)
