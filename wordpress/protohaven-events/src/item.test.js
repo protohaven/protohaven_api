@@ -56,3 +56,20 @@ describe( 'Item links', () => {
 		expect( count( html, EVENTBRITE_URL ) ).toBe( 2 );
 	} );
 } );
+
+describe( 'Item dates', () => {
+	test( 'renders event times in Eastern time regardless of the local timezone', () => {
+		const oldTZ = process.env.TZ;
+		process.env.TZ = 'America/Los_Angeles';
+		try {
+			const html = renderItem( {} );
+			expect( html ).toContain( 'Thu, Jan 1, 12pm' );
+		} finally {
+			if ( oldTZ === undefined ) {
+				delete process.env.TZ;
+			} else {
+				process.env.TZ = oldTZ;
+			}
+		}
+	} );
+} );
