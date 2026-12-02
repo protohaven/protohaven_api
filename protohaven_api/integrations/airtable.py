@@ -1114,6 +1114,7 @@ cache = AirtableCache()
 
 def get_all_instructor_capabilities_formatted():
     """Fetches and returns all instructor bios and photos from airtable/nocodb"""
+    clearance_code_names = {c["id"]: c["name"] for c in get_clearance_codes()}
     bios = []
     for inst in get_all_records("class_automation", "capabilities"):
         fields = inst["fields"]
@@ -1132,6 +1133,7 @@ def get_all_instructor_capabilities_formatted():
             "private_instruction": [],
             "private_instruction_codes": fields.get("Code (from Private Instruction)")
             or [],
+            "private_instruction_names": [],
             "discord_user": fields.get("Discord User"),
             "notes": fields.get("Notes"),
         }
@@ -1154,6 +1156,12 @@ def get_all_instructor_capabilities_formatted():
         # Handle private instruction tool links
         if "Private Instruction" in fields.keys():
             bio["private_instruction"] = _idref(inst, "Private Instruction")
+
+        bio["private_instruction_names"] = [
+            clearance_code_names[str(cc_id)]
+            for cc_id in bio["private_instruction"]
+            if str(cc_id) in clearance_code_names
+        ]
 
         bios.append(bio)
     return bios

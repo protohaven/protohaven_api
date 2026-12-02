@@ -1165,6 +1165,13 @@ def test_get_all_instructor_capabilities_formatted(mocker):
     mocker.patch.object(a, "get_config", return_value="http://nocodb")
     mocker.patch.object(
         a,
+        "get_clearance_codes",
+        return_value=[
+            {"id": "cc1", "code": "WOD", "name": "Woodshop"},
+        ],
+    )
+    mocker.patch.object(
+        a,
         "get_all_records",
         return_value=[
             {
@@ -1195,6 +1202,7 @@ def test_get_all_instructor_capabilities_formatted(mocker):
     assert got[0]["classes"] == {"c1": "Wood"}
     assert got[0]["private_instruction"] == ["cc1"]
     assert got[0]["private_instruction_codes"] == ["WOD"]
+    assert got[0]["private_instruction_names"] == ["Woodshop"]
 
 
 def test_fetch_airtable_backup(mocker, tmp_path):

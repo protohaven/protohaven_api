@@ -39,7 +39,8 @@ const data: InstructorListData = {
 			bio: '',
 			profile_pic: '',
 			classes: {},
-			clearances: []
+			clearances: [],
+			private_instruction_names: ['Metal Shop']
 		},
 		{
 			id: 'cap-carol',
@@ -53,7 +54,7 @@ const data: InstructorListData = {
 			profile_pic: 'pic-url',
 			classes: {},
 			clearances: [],
-			private_instruction_codes: ['WOD', 'MET']
+			private_instruction_names: ['Woodshop', 'Metal Shop']
 		}
 	]
 };
@@ -80,8 +81,8 @@ describe('instructor roster', () => {
 			cy.contains('No W9').should('not.exist');
 			cy.contains('No DD').should('not.exist');
 			cy.contains('No pic/bio').should('not.exist');
-			cy.contains('WOD').should('be.visible');
-			cy.contains('MET').should('be.visible');
+			cy.contains('Woodshop').should('be.visible');
+			cy.contains('Metal Shop').should('be.visible');
 			cy.contains('View Page').should('have.attr', 'href', '/instructor?email=carol%40example.com');
 			cy.contains('Neon CRM').should(
 				'have.attr',
@@ -89,5 +90,17 @@ describe('instructor roster', () => {
 				'https://protohaven.app.neoncrm.com/admin/accounts/neon-carol'
 			);
 		});
+	});
+
+	it('filters the roster by private instruction clearance', () => {
+		mountList(data);
+
+		cy.get('select[aria-label="Filter by private instruction clearance"]').select('Woodshop');
+		cy.contains('tr', 'Carol Complete').should('be.visible');
+		cy.contains('tr', 'Bob Incomplete').should('not.exist');
+
+		cy.get('select[aria-label="Filter by private instruction clearance"]').select('Metal Shop');
+		cy.contains('tr', 'Bob Incomplete').should('be.visible');
+		cy.contains('tr', 'Carol Complete').should('be.visible');
 	});
 });
