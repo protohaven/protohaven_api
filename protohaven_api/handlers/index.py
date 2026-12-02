@@ -13,7 +13,7 @@ from flask_sock import Sock
 from protohaven_api.automation.classes import events as eauto
 from protohaven_api.automation.membership import sign_in
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
-from protohaven_api.integrations import airtable, booked, mqtt, neon
+from protohaven_api.integrations import booked, mqtt, neon
 from protohaven_api.integrations.data.neon import CustomField
 from protohaven_api.integrations.models import Event, Member
 from protohaven_api.integrations.neon_base import set_custom_fields
@@ -245,24 +245,6 @@ def acknowledge_announcements():
         raise KeyError("Member not found")
     neon.update_announcement_status(m[0].neon_id)
     return {"status": "OK"}
-
-
-@page.route("/welcome/survey_response", methods=["POST"])
-def survey_response():
-    """Set the acknowledgement date to `now` so prior announcements
-    are no longer displayed"""
-    data = request.json
-
-    neon_id = None
-    m = list(neon.search_members_by_email(data["email"]))
-    if len(m) != 0:
-        neon_id = m[0].neon_id
-    status, content = airtable.insert_simple_survey_response(
-        data["rec_id"], data["email"], neon_id, data["response"]
-    )
-    if status != 200:
-        log.error(f"Survey response error {status}: {content}")
-    return Response(json.dumps({"status": status}), status=status)
 
 
 @page.route("/member/enroll_nfc", methods=["POST"])

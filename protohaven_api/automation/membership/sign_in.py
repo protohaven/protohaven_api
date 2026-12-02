@@ -239,7 +239,6 @@ def log_sign_in(data, result, meta):
         dependent_info=data["dependent_info"],
         waiver_ack=result["waiver_signed"],
         member_agreement_accepted=result["member_agreement_accepted"],
-        referrer=data.get("referrer"),
         purpose="I'm a member, just signing in!",  # Deprecated
         am_member=(data["person"] == "member"),
         full_name=meta.get("full_name") or "",
@@ -560,12 +559,7 @@ def handle_announcements(last_ack, roles: list, clearances: list, is_active, tes
         roles.append("Testing")
     if is_active:
         roles.append("Member")
-    result = list(airtable.cache.announcements_after(last_ack, roles, set(clearances)))
-    # Don't send others' survey responses to the frontend
-    for a in result:
-        if "Sign-In Survey Responses" in a:
-            del a["Sign-In Survey Responses"]
-    return result
+    return list(airtable.cache.announcements_after(last_ack, roles, set(clearances)))
 
 
 def as_member(data, send):  # pylint: disable=too-many-statements,too-many-locals
@@ -729,6 +723,6 @@ def as_guest(data):
     result["waiver_signed"] = data.get("waiver_ack", False)
     result["firstname"] = "Guest"
     meta = {"clearances": _guest_clearances(data["email"])}
-    if data.get("referrer"):  # i.e. the survey was completed or passed
+    if data.get("waiver_ack"):  # Guest completed sign-in once their waiver is accepted
         log_sign_in(data, result, meta)
     return result

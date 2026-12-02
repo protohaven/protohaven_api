@@ -383,29 +383,6 @@ def test_get_event_reservations(mocker, client):
     )
     mocker.patch.object(index.booked, "cache", mock_cache)
 
-    # Mock get_tools to return tool-area mappings
-    mock_tools = [
-        {
-            "fields": {
-                "Tool Name": "Laser Cutter",
-                "Name (from Shop Area)": ["Laser Lab"],
-            }
-        },
-        {
-            "fields": {
-                "Tool Name": "3D Printer",
-                "Name (from Shop Area)": ["3D Printing"],
-            }
-        },
-        {
-            "fields": {
-                "Tool Name": "CNC Router",
-                "Name (from Shop Area)": ["Wood Shop"],
-            }
-        },
-    ]
-    mocker.patch.object(index.airtable, "get_tools", return_value=mock_tools)
-
     response = client.get("/events/reservations")
     assert response.status_code == 200
 

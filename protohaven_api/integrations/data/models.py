@@ -11,7 +11,6 @@ class SignInEvent:  # pylint: disable=too-many-instance-attributes
     dependent_info: str
     waiver_ack: bool
     member_agreement_accepted: bool
-    referrer: str
     purpose: str
     am_member: bool
 
@@ -29,7 +28,6 @@ class SignInEvent:  # pylint: disable=too-many-instance-attributes
             "Dependent Info": self.dependent_info,
             "Waiver Ack": self.waiver_ack,
             "Member Agreement Accepted": self.member_agreement_accepted,
-            "Referrer": self.referrer,
             "Purpose": self.purpose,
             "Am Member": self.am_member,
             # Airtable-specific fields
@@ -60,7 +58,6 @@ class SignInEvent:  # pylint: disable=too-many-instance-attributes
                 if self.member_agreement_accepted
                 else ""
             ),
-            "referrer": self.referrer,
             "purpose": "I'm a member, just signing in!",
             "am_member": "Yes" if self.am_member else "No",
         }

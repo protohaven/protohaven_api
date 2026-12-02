@@ -194,6 +194,34 @@ def test_get_announcements_after(mocker, tc):
         assert not got
 
 
+def test_get_announcements_after_only_returns_display_fields(mocker):
+    """Announcement rows are reduced to the fields shown by the sign-in page"""
+    ac = a.AirtableCache()
+    ac["announcements"] = [
+        {
+            "fields": {
+                "Published": "2024-04-01",
+                "Roles": ["role1"],
+                "Title": "Notice",
+                "Message": "Hello",
+                "Extra": "not for the kiosk",
+            },
+            "id": "123",
+        }
+    ]
+    mocker.patch.object(a, "tznow", return_value=safe_parse_datetime("2024-04-02"))
+
+    got = list(
+        ac.announcements_after(
+            safe_parse_datetime("2024-03-14"),
+            ["role1"],
+            [],
+        )
+    )
+
+    assert got == [{"Title": "Notice", "Message": "Hello"}]
+
+
 def test_get_storage_violations():
     """Test checking member for storage violations"""
     account_id = "123"
@@ -877,19 +905,17 @@ def test_get_signins_between(mocker):
     )
 
 
-def test_insert_signin_and_survey_response(mocker):
-    """Sign-in and survey inserts are passed through"""
+def test_insert_signin(mocker):
+    """Sign-in inserts are passed through"""
     insert = mocker.patch.object(a, "insert_records")
     a.insert_signin({"Email": "a@x.com"})
-    a.insert_simple_survey_response("ann", "a@x.com", "123", "Yes")
-    assert insert.call_count == 2
-    assert insert.call_args_list[0].args == (
+    assert insert.call_count == 1
+    assert insert.call_args.args == (
         [{"Email": "a@x.com"}],
         "people",
         "sign_ins",
     )
-    assert insert.call_args_list[0].kwargs == {"retry_timeouts": True}
-    assert insert.call_args_list[1].args[0][0]["Response"] == "Yes"
+    assert insert.call_args.kwargs == {"retry_timeouts": True}
 
 
 def test_get_all_announcements_and_tech_bios(mocker):

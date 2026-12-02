@@ -26,12 +26,6 @@
 	type Announcement = {
 		Title: string;
 		Message: string;
-		Survey?: string;
-		rec_id: string | number;
-		response: string;
-		submitting: boolean;
-		submit_ok: boolean;
-		promise: Promise<unknown>;
 	};
 
 	type Violation = {
@@ -88,7 +82,6 @@
 	let member_agreement_accepted = false;
 	let dependent_info = '';
 	let feedback: string | null = null;
-	let referrer = '';
 	let testing = false;
 	let neon_id = '';
 	let nfc_token_ids: string[] = [];
@@ -208,7 +201,7 @@
 		return await submit();
 	}
 
-	function do_post(silent = false): Promise<WelcomeResponse | null> {
+	function do_post(): Promise<WelcomeResponse> {
 		// We capture the data at the time of invocation to prevent data from getting cleared asynchronously
 		let capture = JSON.stringify({
 			email,
@@ -216,27 +209,22 @@
 			waiver_ack,
 			member_agreement_accepted,
 			dependent_info,
-			referrer,
 			testing
 		});
-		return new Promise<WelcomeResponse | null>((resolve) => {
+		return new Promise<WelcomeResponse>((resolve) => {
 			const socket = open_ws('/welcome/ws');
 			socket.addEventListener('open', () => {
 				socket.send(capture);
 			});
-			if (silent) {
-				resolve(null);
-			} else {
-				socket.addEventListener('message', (event) => {
-					let data = JSON.parse(event.data);
-					if (data.pct !== undefined) {
-						progress = data;
-					} else {
-						progress = null;
-						resolve(data as WelcomeResponse);
-					}
-				});
-			}
+			socket.addEventListener('message', (event) => {
+				let data = JSON.parse(event.data);
+				if (data.pct !== undefined) {
+					progress = data;
+				} else {
+					progress = null;
+					resolve(data as WelcomeResponse);
+				}
+			});
 		});
 	}
 
@@ -250,7 +238,6 @@
 		wrong_time = false;
 		wrong_time_acknowledged = false;
 		wrong_time_window = '';
-		referrer = '';
 		feedback = null;
 		state = 'splash';
 		announcements = [];
@@ -261,16 +248,7 @@
 		nfc_enroll_ref = null;
 	}
 
-	function on_signin_return(survey_response?: string | null) {
-		if (survey_response) {
-			referrer = survey_response;
-		} else {
-			referrer = 'Not provided';
-		}
-		// We fire the guest registration off into the void and move on
-		if (person == 'guest') {
-			do_post(false); // Silently
-		}
+	function on_signin_return() {
 		if (person !== 'guest' && announcements) {
 			// Acknowledge announcements
 			post('/welcome/announcement_ack', { email });
@@ -281,7 +259,7 @@
 
 	async function submit() {
 		checking = true;
-		let result = (await do_post()) as WelcomeResponse;
+		let result = await do_post();
 		checking = false;
 		if (result.notfound) {
 			feedback =
@@ -397,7 +375,6 @@
 		{:else if state == 'signin_ok'}
 			<SigninOk
 				{name}
-				{email}
 				{nfc_token_ids}
 				guest={person == 'guest'}
 				{announcements}
