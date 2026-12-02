@@ -204,8 +204,6 @@
 						</a>
 						<div class="text-muted">
 							{rec.humanized_start}
-							{#if rec.areas && rec.areas.length > 0}
-								&middot; {rec.areas.join(', ')}{/if}
 						</div>
 						{#if rec.clearances && rec.clearances.length > 0}
 							<div class="text-muted">Clearances earned: {rec.clearances.join(', ')}</div>
