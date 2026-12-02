@@ -77,6 +77,11 @@ EXCLUDED_AREAS = [
 ]
 
 
+def _neon_info_for_attendee(attendee: Any) -> dict[str, Any]:
+    """Best-effort join of Neon membership status and roles for an Eventbrite attendee."""
+    return neon.cached_membership_and_roles(attendee.email)
+
+
 def _fetch_tool_states(now):
     tool_states = []
     now = now.astimezone(tz)
@@ -594,13 +599,14 @@ def techs_backfill_events():
             attendee_details = []
             for attendee in evt.attendees:
                 if attendee.valid:
-                    attendee_details.append(
-                        {
-                            "name": attendee.name,
-                            "email": attendee.email,
-                            "phone": attendee.phone,
-                        }
-                    )
+                    detail = {
+                        "name": attendee.name,
+                        "email": attendee.email,
+                        "phone": attendee.phone,
+                    }
+                    if is_admin:
+                        detail.update(_neon_info_for_attendee(attendee))
+                    attendee_details.append(detail)
 
             for_techs.append(
                 {

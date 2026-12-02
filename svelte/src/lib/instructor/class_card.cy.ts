@@ -219,7 +219,8 @@ describe('instructor class card', () => {
 				email: 'john@example.com',
 				registration_status: 'SUCCEEDED',
 				registration_date: '2025-01-15',
-				membership_status: 'active'
+				membership_status: 'active',
+				roles: ['Instructor', 'Shop Tech']
 			},
 			{
 				name: 'Jane Guest',
@@ -233,6 +234,7 @@ describe('instructor class card', () => {
 		cy.contains('John Doe (john@example.com)').should('be.visible');
 		cy.contains('registered 2025-01-15').should('be.visible');
 		cy.contains('span.badge.bg-success', 'active').should('be.visible');
+		cy.contains('Roles: Instructor, Shop Tech').should('be.visible');
 		cy.contains('span.badge.bg-info', 'guest').should('be.visible');
 	});
 

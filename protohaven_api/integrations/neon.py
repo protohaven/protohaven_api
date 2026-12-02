@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from os.path import getsize
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 import rapidfuzz
 
@@ -765,3 +765,40 @@ def cached_get(email: str, fetch_if_missing: bool = True) -> dict[str, Member]:
 
     data = get_connector().cache_server_request("/get", params)
     return {neon_id: Member(**m) for neon_id, m in data.items()}
+
+
+def cached_membership_and_roles(email: str) -> dict[str, Any]:
+    """Best-effort Neon membership status and role names for an email.
+
+    Returns normalized status (guest, active, or inactive) and sorted,
+    deduplicated role names across all accounts matching the email.
+    """
+    status = "guest"
+    roles: list[str] = []
+    if email:
+        try:
+            accounts = cached_get(email) or {}
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Membership lookups are best-effort; don't hide the attendee list
+            # if Neon or the cache server is unavailable.
+            log.warning("Failed to fetch Neon membership for %s", email)
+            accounts = {}
+        if accounts:
+            statuses = [
+                (m.account_current_membership_status or "").lower()
+                for m in accounts.values()
+            ]
+            if any(s in ("active", "future") for s in statuses):
+                status = "active"
+            else:
+                status = "inactive"
+            roles = sorted(
+                {
+                    r["name"]
+                    for m in accounts.values()
+                    if isinstance(m.roles, list)
+                    for r in m.roles
+                    if isinstance(r, dict) and r.get("name")
+                }
+            )
+    return {"membership_status": status, "roles": roles}

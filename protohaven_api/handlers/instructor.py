@@ -173,26 +173,14 @@ def instructor_class_templates():
     return result
 
 
+def _neon_info_for_attendee(attendee: Any) -> dict[str, Any]:
+    """Return Neon membership status and roles for an Eventbrite attendee."""
+    return neon.cached_membership_and_roles(attendee.email)
+
+
 def _membership_status_for_attendee(attendee: Any) -> str:
     """Return guest, active, or inactive for an attendee based on Neon data."""
-    if attendee.email:
-        try:
-            accounts = neon.cached_get(attendee.email) or {}
-        except Exception:  # pylint: disable=broad-exception-caught
-            # Membership lookups are best-effort; don't hide the attendee list
-            # if Neon or the cache server is unavailable.
-            log.warning(f"Failed to fetch Neon membership for {attendee.email}")
-            accounts = {}
-        if accounts:
-            statuses = [
-                (m.account_current_membership_status or "").lower()
-                for m in accounts.values()
-            ]
-            if any(s in ("active", "future") for s in statuses):
-                return "active"
-            return "inactive"
-
-    return "guest"
+    return _neon_info_for_attendee(attendee)["membership_status"]
 
 
 @page.route("/instructor/class/attendees")
@@ -213,6 +201,7 @@ def instructor_class_attendees() -> Union[Response, list[dict[str, Any]]]:
     # Convert Attendee objects to dictionaries
     result = []
     for a in attendees:
+        neon_info = _neon_info_for_attendee(a)
         attendee_dict = {
             "registration_date": a.registration_date,
             "registration_status": a.registration_status,
@@ -221,7 +210,8 @@ def instructor_class_attendees() -> Union[Response, list[dict[str, Any]]]:
             "fname": a.fname,
             "name": a.name,
             "valid": a.valid,
-            "membership_status": _membership_status_for_attendee(a),
+            "membership_status": neon_info["membership_status"],
+            "roles": neon_info["roles"],
         }
         result.append(attendee_dict)
 

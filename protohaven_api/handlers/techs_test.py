@@ -515,7 +515,7 @@ def test_techs_backfill_events(mocker, tech_client):
 
 
 def test_techs_backfill_events_admin_attendee_details(mocker, lead_client):
-    """Admins receive Eventbrite attendee name/email without Neon IDs"""
+    """Admins receive Eventbrite attendee details joined with Neon membership and roles"""
     m = mocker.MagicMock(
         event_id="123",
         in_blocklist=lambda: False,
@@ -537,14 +537,84 @@ def test_techs_backfill_events_admin_attendee_details(mocker, lead_client):
     mocker.patch.object(tl.eauto, "fetch_upcoming_events", return_value=[m])
     mocker.patch.object(tl, "tznow", return_value=d(-1, 10))
     mocker.patch.object(tl, "am_lead_role", return_value=True)
+    mocker.patch.object(
+        tl.neon,
+        "cached_get",
+        return_value={
+            "123": mocker.MagicMock(
+                account_current_membership_status="Active",
+                roles=[{"name": "Shop Tech"}, {"name": "Instructor"}],
+            )
+        },
+    )
 
     response = lead_client.get("/techs/events")
     assert response.status_code == 200
     assert response.json["events"][0]["attendee_details"] == [
-        {"name": "Foo Bar", "email": "a@b.com", "phone": "(412) 555-0100"}
+        {
+            "name": "Foo Bar",
+            "email": "a@b.com",
+            "phone": "(412) 555-0100",
+            "membership_status": "active",
+            "roles": ["Instructor", "Shop Tech"],
+        }
     ]
     assert response.json["events"][0]["attendees"] == []
     assert response.json["events"][0]["attendee_emails"] == ["a@b.com"]
+
+
+def test_neon_info_for_attendee_active_with_roles(mocker):
+    """Active Neon accounts contribute status and deduped role names"""
+    attendee = mocker.MagicMock(valid=True, email="a@b.com")
+    mocker.patch.object(
+        tl.neon,
+        "cached_get",
+        return_value={
+            "1": mocker.MagicMock(
+                account_current_membership_status="Active",
+                roles=[{"name": "Shop Tech"}, {"name": "Instructor"}],
+            ),
+            "2": mocker.MagicMock(
+                account_current_membership_status="Inactive",
+                roles=[{"name": "Shop Tech"}],
+            ),
+        },
+    )
+
+    assert tl._neon_info_for_attendee(attendee) == {
+        "membership_status": "active",
+        "roles": ["Instructor", "Shop Tech"],
+    }
+
+
+def test_neon_info_for_attendee_inactive_without_roles(mocker):
+    """Inactive Neon accounts report inactive and no roles"""
+    attendee = mocker.MagicMock(valid=True, email="a@b.com")
+    mocker.patch.object(
+        tl.neon,
+        "cached_get",
+        return_value={
+            "1": mocker.MagicMock(
+                account_current_membership_status="Inactive", roles=None
+            )
+        },
+    )
+
+    assert tl._neon_info_for_attendee(attendee) == {
+        "membership_status": "inactive",
+        "roles": [],
+    }
+
+
+def test_neon_info_for_attendee_missing_neon_account(mocker):
+    """Attendees without Neon accounts are shown as guests"""
+    attendee = mocker.MagicMock(valid=True, email="a@b.com")
+    mocker.patch.object(tl.neon, "cached_get", return_value={})
+
+    assert tl._neon_info_for_attendee(attendee) == {
+        "membership_status": "guest",
+        "roles": [],
+    }
 
 
 def test_techs_backfill_events_generic_shop_tech_cannot_register(mocker, client):
