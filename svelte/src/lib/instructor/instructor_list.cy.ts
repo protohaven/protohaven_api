@@ -52,7 +52,8 @@ const data: InstructorListData = {
 			bio: 'A bio',
 			profile_pic: 'pic-url',
 			classes: {},
-			clearances: []
+			clearances: [],
+			private_instruction_codes: ['WOD', 'MET']
 		}
 	]
 };
@@ -79,6 +80,8 @@ describe('instructor roster', () => {
 			cy.contains('No W9').should('not.exist');
 			cy.contains('No DD').should('not.exist');
 			cy.contains('No pic/bio').should('not.exist');
+			cy.contains('WOD').should('be.visible');
+			cy.contains('MET').should('be.visible');
 			cy.contains('View Page').should('have.attr', 'href', '/instructor?email=carol%40example.com');
 			cy.contains('Neon CRM').should(
 				'have.attr',

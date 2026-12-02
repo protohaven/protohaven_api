@@ -418,6 +418,7 @@
 						<th>Active</th>
 						<th>Paperwork</th>
 						<th>Classes</th>
+						<th>Private Instruction</th>
 						<th>Actions</th>
 						<th></th>
 					</tr>
@@ -459,6 +460,17 @@
 									<div style="display: flex; flex-wrap: wrap; gap: 4px;">
 										{#each Object.entries(inst.classes) as [, name]}
 											<Badge color="primary" pill>{name}</Badge>
+										{/each}
+									</div>
+								{:else}
+									—
+								{/if}
+							</td>
+							<td>
+								{#if (inst.private_instruction_codes || []).length > 0}
+									<div style="display: flex; flex-wrap: wrap; gap: 4px;">
+										{#each inst.private_instruction_codes || [] as code}
+											<Badge color="info" pill>{code}</Badge>
 										{/each}
 									</div>
 								{:else}
