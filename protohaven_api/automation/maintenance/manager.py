@@ -121,7 +121,48 @@ def get_maintenance_needed_tasks(now=None):
 
 def _status_color(status):
     """Normalize an Airtable status string to red, yellow, or green."""
-    return (status or "").strip().split()[0].lower()
+    if not status:
+        return ""
+    return status.strip().split()[0].lower()
+
+
+def get_tools_needing_maintenance():
+    """Return all tools whose current status is red or yellow.
+
+    Tools are sorted by status (red first) and then by name. Each entry
+    includes the normalized ``status`` used for filtering and the full
+    Airtable ``status_label`` for display.
+    """
+    tools = []
+    seen = set()
+
+    for tool in airtable.get_tools():
+        tool_id = tool.get("id")
+        if tool_id in seen:
+            continue
+        seen.add(tool_id)
+
+        fields = tool.get("fields", {})
+        color = _status_color(fields.get("Current Status"))
+        if color not in ("red", "yellow"):
+            continue
+
+        name = (fields.get("Tool Name") or "").strip() or tool_id or "Unknown tool"
+        code = (fields.get("Tool Code") or "").strip()
+        if code:
+            name = f"{name} ({code})"
+
+        tools.append(
+            {
+                "name": name,
+                "status": color,
+                "status_label": (fields.get("Current Status") or "").strip()
+                or "Unknown",
+            }
+        )
+
+    tools.sort(key=lambda t: (t["status"], t["name"]))
+    return tools
 
 
 def get_recent_tool_status_changes(  # pylint: disable=too-many-locals

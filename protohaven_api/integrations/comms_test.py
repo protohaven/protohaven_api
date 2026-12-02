@@ -566,6 +566,19 @@ TESTED_TEMPLATES = [
     ("tech_openings", {"n": 1, "events": [TEST_EVENT]}),
     ("tool_sync_summary", {"n": 1, "changes": ["change 1", "change 2"]}),
     (
+        "tool_maintenance_reminder",
+        {
+            "tools": [
+                {
+                    "name": "SawStop (SAW)",
+                    "status": "red",
+                    "status_label": "Red (needs repair)",
+                }
+            ],
+            "tools_page_url": "https://api.protohaven.org/techs#tools",
+        },
+    ),
+    (
         "verify_income",
         {"fname": "First"},
     ),
@@ -674,6 +687,7 @@ HASHES = {
     "tech_daily_tasks": "bf8354b0292e65ed",  # pragma: allowlist secret
     "tech_openings": "8fb3b06eea1093e5",  # pragma: allowlist secret
     "tool_sync_summary": "dcc01eae3a3b66a3",  # pragma: allowlist secret
+    "tool_maintenance_reminder": "182ec231371a9f11",  # pragma: allowlist secret
     "verify_income": "4d24d1a819192eae",  # pragma: allowlist secret
     "violation_ongoing": "fcad4dda2bb81f53",  # pragma: allowlist secret
     "violation_started": "12527581a8fbdd2d",  # pragma: allowlist secret

@@ -149,6 +149,97 @@ def test_invalid_freq_skips_task_and_notifies_tech_automation(mocker):
     assert "maint_freq_days" in send.call_args.args[0]
 
 
+def test_get_tools_needing_maintenance(mocker):
+    """Only red and yellow tools are returned, sorted and deduplicated."""
+    mocker.patch.object(
+        m.airtable,
+        "get_tools",
+        return_value=[
+            {
+                "id": "rec1",
+                "fields": {
+                    "Tool Name": "SawStop",
+                    "Tool Code": "SAW",
+                    "Current Status": "Red (needs repair)",
+                },
+            },
+            {
+                "id": "rec2",
+                "fields": {
+                    "Tool Name": "Laser Cutter",
+                    "Tool Code": "LAS",
+                    "Current Status": "Yellow",
+                },
+            },
+            {
+                "id": "rec3",
+                "fields": {
+                    "Tool Name": "Planer",
+                    "Tool Code": "PLN",
+                    "Current Status": "Green (fully operational)",
+                },
+            },
+            {
+                "id": "rec4",
+                "fields": {
+                    "Tool Name": "Drill Press",
+                    "Tool Code": "DRL",
+                    "Current Status": "Blue",
+                },
+            },
+            {
+                "id": "rec5",
+                "fields": {
+                    "Tool Name": "Band Saw",
+                    "Tool Code": "BND",
+                },
+            },
+            {
+                "id": "rec1",
+                "fields": {
+                    "Tool Name": "SawStop",
+                    "Tool Code": "SAW",
+                    "Current Status": "Red (needs repair)",
+                },
+            },
+        ],
+    )
+
+    got = m.get_tools_needing_maintenance()
+
+    assert got == [
+        {
+            "name": "SawStop (SAW)",
+            "status": "red",
+            "status_label": "Red (needs repair)",
+        },
+        {
+            "name": "Laser Cutter (LAS)",
+            "status": "yellow",
+            "status_label": "Yellow",
+        },
+    ]
+
+
+def test_get_tools_needing_maintenance_empty(mocker):
+    """No message-worthy tools results in an empty list."""
+    mocker.patch.object(
+        m.airtable,
+        "get_tools",
+        return_value=[
+            {
+                "id": "rec1",
+                "fields": {
+                    "Tool Name": "Planer",
+                    "Current Status": "Green (fully operational)",
+                },
+            }
+        ],
+    )
+
+    assert not m.get_tools_needing_maintenance()
+
+
 def test_get_recent_tool_status_changes(mocker):
     """Tool status changes are limited to the last 24h and red/yellow/green states."""
     mocker.patch.object(
