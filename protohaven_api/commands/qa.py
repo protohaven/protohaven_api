@@ -241,7 +241,7 @@ class Commands:
             "test",
             help=(
                 "specific tests to run - one of (new_member, new_amp_member, "
-                "clearance, maintenance, all)"
+                "clearance, all)"
             ),
             nargs="?",
             default="all",
@@ -291,15 +291,6 @@ class Commands:
                 except Exception as e:  # pylint: disable=broad-exception-caught
                     log.exception("FAIL: clearance")
                     failures.append(f"clearance: {e}")
-
-            if args.test in ("maintenance", "all"):
-                log.info("Running webhook QA: maintenance")
-                try:
-                    webhooks.test_maintenance_webhook(ctx)
-                    log.info("PASS: maintenance")
-                except Exception as e:  # pylint: disable=broad-exception-caught
-                    log.exception("FAIL: maintenance")
-                    failures.append(f"maintenance: {e}")
         finally:
             ctx.restore_comms_overrides()
             try:

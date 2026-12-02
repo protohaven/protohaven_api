@@ -129,7 +129,6 @@ def test_webhook_qa_runs_clearance(mocker, cli):
     mocker.patch.object(C.webhooks, "WebhookQAContext", return_value=ctx)
     clearance = mocker.patch.object(C.webhooks, "test_clearance_webhook")
     new_member = mocker.patch.object(C.webhooks, "test_new_member_webhook")
-    maintenance = mocker.patch.object(C.webhooks, "test_maintenance_webhook")
 
     cli("webhook_qa", ["clearance"], parse_yaml=False)
 
@@ -139,6 +138,5 @@ def test_webhook_qa_runs_clearance(mocker, cli):
     )
     clearance.assert_called_once_with(ctx)
     new_member.assert_not_called()
-    maintenance.assert_not_called()
     ctx.restore_comms_overrides.assert_called_once()
     ctx.cleanup.cleanup.assert_called_once()

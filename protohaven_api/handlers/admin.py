@@ -225,33 +225,6 @@ def neon_membership_created_callback():
     return Response("ok", status=200)
 
 
-@page.route("/admin/get_maintenance_data", methods=["GET"])
-@require_login_role(Role.AUTOMATION, redirect_to_login=False)
-def get_maintenance_data():
-    """Used by Bookstack wiki to populate a widget on tool wiki pages"""
-    tc = request.values.get("tool_code")
-    if not tc:
-        return Response("tool_code must be provided in request", 400)
-    airtable_id, _ = airtable.get_tool_id_and_name(tc)
-    log.info(f"Resolved {tc} -> {airtable_id}")
-    if not airtable_id:
-        return Response(f"Couldn't resolve airtable ID for tool code {tc}", 400)
-    return {
-        "history": sorted(
-            airtable.get_reports_for_tool(airtable_id),
-            key=lambda r: r["t"],
-            reverse=True,
-        ),
-        "active_tasks": [
-            {
-                "name": "TODO",
-                "modified_at": None,
-                "gid": None,
-            }
-        ],
-    }
-
-
 @page.route("/admin/maintenance", methods=["POST"])
 @require_login_role(Role.AUTOMATION, redirect_to_login=False)
 def tool_maintenance_submission():
