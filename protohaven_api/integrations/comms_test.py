@@ -672,7 +672,7 @@ HASHES = {
     "shop_tech_applications": "a011ed984ed4a302",  # pragma: allowlist secret
     "square_validation_action_needed": "cacb88b37ad99e83",  # pragma: allowlist secret
     "tech_daily_tasks": "bf8354b0292e65ed",  # pragma: allowlist secret
-    "tech_openings": "dad9368b3192d473",  # pragma: allowlist secret
+    "tech_openings": "8fb3b06eea1093e5",  # pragma: allowlist secret
     "tool_sync_summary": "dcc01eae3a3b66a3",  # pragma: allowlist secret
     "verify_income": "4d24d1a819192eae",  # pragma: allowlist secret
     "violation_ongoing": "fcad4dda2bb81f53",  # pragma: allowlist secret
@@ -686,6 +686,20 @@ def _gethash(data):
     h = hashlib.sha256()
     h.update(bytes(f"{data}", encoding="utf8"))
     return h.hexdigest()[:16]
+
+
+def test_tech_openings_includes_instructor_name_when_known():
+    """Tech backfill announcements name the instructor when available."""
+    _, body, _ = c.render("tech_openings", n=1, events=[TEST_EVENT])
+    assert "Test Event with TestInstName" in body
+
+
+def test_tech_openings_omits_instructor_name_when_unknown():
+    """Tech backfill announcements skip the instructor name when unknown."""
+    evt = dict(TEST_EVENT)
+    del evt["instructor_name"]
+    _, body, _ = c.render("tech_openings", n=1, events=[evt])
+    assert "Test Event with" not in body
 
 
 @pytest.mark.parametrize("template_name, template_kwargs", TESTED_TEMPLATES)
