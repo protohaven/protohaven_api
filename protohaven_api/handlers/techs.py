@@ -79,34 +79,7 @@ EXCLUDED_AREAS = [
 
 def _neon_info_for_attendee(attendee: Any) -> dict[str, Any]:
     """Best-effort join of Neon membership status and roles for an Eventbrite attendee."""
-    status = "guest"
-    roles: list[str] = []
-    if attendee.email:
-        try:
-            accounts = neon.cached_get(attendee.email) or {}
-        except Exception:  # pylint: disable=broad-exception-caught
-            # Membership lookups are best-effort; don't hide the attendee list
-            # if Neon or the cache server is unavailable.
-            log.warning("Failed to fetch Neon membership for %s", attendee.email)
-            accounts = {}
-        if accounts:
-            statuses = [
-                (m.account_current_membership_status or "").lower()
-                for m in accounts.values()
-            ]
-            if any(s in ("active", "future") for s in statuses):
-                status = "active"
-            else:
-                status = "inactive"
-            roles = sorted(
-                {
-                    r["name"]
-                    for m in accounts.values()
-                    for r in (m.roles or [])
-                    if isinstance(r, dict) and r.get("name")
-                }
-            )
-    return {"membership_status": status, "roles": roles}
+    return neon.cached_membership_and_roles(attendee.email)
 
 
 def _fetch_tool_states(now):

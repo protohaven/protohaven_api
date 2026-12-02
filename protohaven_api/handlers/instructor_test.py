@@ -134,7 +134,10 @@ def test_instructor_class_attendees(inst_client, mocker):
         instructor.neon,
         "cached_get",
         return_value={
-            "123": mocker.MagicMock(account_current_membership_status="Active")
+            "123": mocker.MagicMock(
+                account_current_membership_status="Active",
+                roles=[{"name": "Instructor"}, {"name": "Shop Tech"}],
+            )
         },
     )
     result = inst_client.get("/instructor/class/attendees?id=12345")
@@ -145,6 +148,7 @@ def test_instructor_class_attendees(inst_client, mocker):
     assert rep[0]["user_id"] == 123
     assert rep[0]["email"] == "attendee@example.com"
     assert rep[0]["membership_status"] == "active"
+    assert rep[0]["roles"] == ["Instructor", "Shop Tech"]
     assert rep[0]["registration_status"] == "SUCCEEDED"
     assert rep[0]["registration_date"] == "YYYY-MM-DD"
 
@@ -188,6 +192,7 @@ def test_instructor_class_attendees_membership_statuses(mocker, inst_client):
     assert result.status_code == 200
     rep = json.loads(result.data.decode("utf8"))
     assert [a["membership_status"] for a in rep] == ["active", "inactive", "guest"]
+    assert [a["roles"] for a in rep] == [[], [], []]
 
 
 def test_instructor_about_from_session(inst_client, mocker):

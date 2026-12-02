@@ -38,6 +38,7 @@
 		registration_status?: string;
 		registration_date?: string;
 		membership_status?: 'guest' | 'active' | 'inactive';
+		roles?: string[];
 	}
 
 	interface EventState {
@@ -222,6 +223,9 @@
 													? 'bg-warning'
 													: 'bg-info'}">{a.membership_status}</span
 										>
+									{/if}
+									{#if a.roles && a.roles.length > 0}
+										<span class="ms-2">Roles: {a.roles.join(', ')}</span>
 									{/if}
 									{#if a.registration_date}
 										registered {a.registration_date}

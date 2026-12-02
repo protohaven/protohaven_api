@@ -284,6 +284,43 @@ def test_cached_get_fetch_if_missing_enabled(mocker):
     cache.get.assert_called_once_with("a@b.com", {})
 
 
+def test_cached_membership_and_roles_active(mocker):
+    """Active accounts produce normalized status and deduped role names"""
+    mocker.patch.object(
+        n,
+        "cached_get",
+        return_value={
+            "1": mocker.MagicMock(
+                account_current_membership_status="Active",
+                roles=[{"name": "Instructor"}, {"name": "Shop Tech"}],
+            ),
+            "2": mocker.MagicMock(
+                account_current_membership_status="Inactive",
+                roles=[{"name": "Shop Tech"}],
+            ),
+        },
+    )
+
+    assert n.cached_membership_and_roles("a@b.com") == {
+        "membership_status": "active",
+        "roles": ["Instructor", "Shop Tech"],
+    }
+
+
+def test_cached_membership_and_roles_guest(mocker):
+    """Missing accounts or email produce guest status and no roles"""
+    mocker.patch.object(n, "cached_get", return_value={})
+
+    assert n.cached_membership_and_roles("a@b.com") == {
+        "membership_status": "guest",
+        "roles": [],
+    }
+    assert n.cached_membership_and_roles("") == {
+        "membership_status": "guest",
+        "roles": [],
+    }
+
+
 def test_account_cache_miss_keyerror(mocker):
     """Confirm that __getitem__ exceptions are suppressed if direct lookup
     succeeds, are thrown if direct lookup also fails"""
