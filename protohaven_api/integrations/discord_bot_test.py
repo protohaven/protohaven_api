@@ -3,7 +3,7 @@
 from collections import namedtuple
 
 import pytest
-from discord import DMChannel, HTTPException
+from discord import DMChannel, HTTPException, TextChannel
 
 from protohaven_api.integrations import discord_bot as db
 from protohaven_api.testing import d, idfn
@@ -120,6 +120,57 @@ async def test_on_message_test_member_join_ignored_when_not_in_guild(
     await discord_bot.on_message(msg)
 
     discord_bot.member_join_hook_fn.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_get_channel_history_includes_author_fields(discord_bot, mocker):
+    """Channel history includes the fields needed to resolve membership state."""
+
+    role = mocker.MagicMock()
+    role.name = "Members"
+
+    author = mocker.MagicMock()
+    author.display_name = "Display Name"
+    author.name = "username"
+    author.id = 123
+    author.roles = [role]
+
+    message = mocker.MagicMock()
+    message.jump_url = "https://discord.example/1"
+    message.created_at = d(0)
+    message.author = author
+    message.content = "hello"
+    message.attachments = []
+
+    channel = mocker.MagicMock(spec=TextChannel)
+
+    async def history(**kwargs):
+        del kwargs
+        yield message
+
+    channel.history = history
+    discord_bot.guild.get_channel.return_value = channel
+
+    result = [
+        m
+        async for m in discord_bot.get_channel_history(
+            channel_id=1, from_date=d(0), to_date=d(1), max_length=100
+        )
+    ]
+
+    assert result == [
+        {
+            "ref": "https://discord.example/1",
+            "created_at": d(0),
+            "author": "Display Name",
+            "author_name": "username",
+            "author_id": 123,
+            "author_roles": ["Members"],
+            "content": "hello",
+            "images": [],
+            "videos": [],
+        }
+    ]
 
 
 @pytest.mark.asyncio

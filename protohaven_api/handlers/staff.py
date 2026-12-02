@@ -10,7 +10,7 @@ from flask_sock import Sock
 
 from protohaven_api.automation.reporting import ops_report
 from protohaven_api.config import safe_parse_datetime
-from protohaven_api.integrations import comms, gpt
+from protohaven_api.integrations import comms, gpt, neon
 from protohaven_api.integrations.models import Role
 from protohaven_api.rbac import require_login_role
 
@@ -40,6 +40,56 @@ def discord_channels():
     return [c[1] for c in comms.get_member_channels()]
 
 
+def _neon_membership_statuses():
+    """Return a mapping of Discord username to Neon membership status.
+
+    This is best-effort; the summarizer should still work when Neon is
+    unavailable or a Discord user is not associated with a Neon account.
+    """
+    statuses = {}
+    try:
+        for m in neon.search_members_with_discord_association(
+            [
+                "Account Current Membership Status",
+                neon.CustomField.DISCORD_USER,
+            ]
+        ):
+            discord_user = (m.discord_user or "").strip()
+            if discord_user:
+                statuses[discord_user] = (
+                    m.account_current_membership_status or ""
+                ).strip()
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.warning("Failed to fetch Neon membership statuses; continuing without them")
+    return statuses
+
+
+def _membership_status(msg, neon_statuses):
+    """Return a short membership label for a Discord message."""
+    neon_status = neon_statuses.get(msg.get("author_name") or msg.get("author") or "")
+    if neon_status:
+        normalized = neon_status.upper()
+        if normalized == "ACTIVE":
+            return "Active member"
+        if normalized == "FUTURE":
+            return "Future member"
+        return f"{normalized.title()} member"
+
+    if "Members" in (msg.get("author_roles") or []):
+        return "Member (status unknown)"
+    if "author_roles" not in msg:
+        return "Unknown"
+    return "Non-member"
+
+
+def _llm_message_line(msg, neon_statuses):
+    """Format a Discord message for LLM summarization, including membership state."""
+    return (
+        f"{msg['created_at']} [{_membership_status(msg, neon_statuses)}] "
+        f"{msg['author']}: {msg['content']}"
+    )
+
+
 def ops_summary_ws(ws):
     """Fetch data from many places and provide a summary of operational state"""
     log.info("Running ops report")
@@ -57,6 +107,7 @@ def summarizer_ws(ws):
     end_date = safe_parse_datetime(data["end_date"])
     channels = set(data["channels"])
     channels = {c for c in comms.get_member_channels() if c[1] in channels}
+    neon_statuses = _neon_membership_statuses()
     summaries = []
     for channel_id, channel_name in channels:
         msgs = []
@@ -73,6 +124,7 @@ def summarizer_ws(ws):
                         "videos": msg["videos"],
                         "content": msg["content"],
                         "author": msg["author"],
+                        "membership_status": _membership_status(msg, neon_statuses),
                     }
                 )
             )
@@ -80,7 +132,7 @@ def summarizer_ws(ws):
             summary = "Too few messages to summarize this channel (want 5+)"
         else:
             summary = gpt.summarize_message_history(
-                [f"{m['created_at']} {m['author']}: {m['content']}" for m in msgs]
+                [_llm_message_line(m, neon_statuses) for m in msgs]
             )
         ws.send(
             json.dumps(
