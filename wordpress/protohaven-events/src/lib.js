@@ -44,16 +44,68 @@ export function get_event_tickets(event_id) {
 	});
 }
 
-export function dateFromInputValue(value) {
+export const ET_TIME_ZONE = 'America/New_York';
+
+function timeZoneOffset(date, timeZone) {
+	const parts = new Intl.DateTimeFormat('en-US', {
+		timeZone,
+		year: 'numeric',
+		month: '2-digit',
+		day: '2-digit',
+		hour: '2-digit',
+		minute: '2-digit',
+		second: '2-digit',
+		hour12: false,
+	}).formatToParts(date);
+	const get = (type) => Number(parts.find((p) => p.type === type)?.value);
+	const asUTC = Date.UTC(
+		get('year'),
+		get('month') - 1,
+		get('day'),
+		get('hour'),
+		get('minute'),
+		get('second'),
+	);
+	return asUTC - date.getTime();
+}
+
+export function dateFromInputValue(value, timeZone = ET_TIME_ZONE) {
 	if (!value) {
 		return null;
 	}
-	// `<input type="date">` returns `yyyy-mm-dd`. Parsing that directly
-	// as an ISO date can produce UTC midnight, which shifts a day in
-	// timezones behind UTC. Parsing it with slash separators makes JS
-	// treat it as local midnight instead. Safari/JSC is also stricter
-	// than V8 about mixed separators, so replace every `-` with `/`.
-	return new Date(value.replace(/-/g, '/'));
+	// `<input type="date">` returns `yyyy-mm-dd`. Parse it as midnight
+	// in the configured timezone (Eastern) instead of the browser's local
+	// timezone, so filtering matches the dates shown on event listings.
+	const m = String(value).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+	if (!m) {
+		return new Date(value.replace(/-/g, '/'));
+	}
+	const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+	const midnightUTCGuess = Date.UTC(year, month - 1, day, 0, 0, 0);
+	const offset = timeZoneOffset(new Date(midnightUTCGuess), timeZone);
+	return new Date(Date.UTC(year, month - 1, day, 0, 0, 0) - offset);
+}
+
+export function dateEndFromInputValue(value, timeZone = ET_TIME_ZONE) {
+	const start = dateFromInputValue(value, timeZone);
+	if (!start) {
+		return null;
+	}
+	const m = String(value).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+	if (!m) {
+		return start;
+	}
+	// The next Eastern midnight (computed as a date in the same zone,
+	// accounting for DST) is exclusive; subtract 1ms so the filter includes
+	// events at 23:59:59.999 on the selected date.
+	const nextDayUTC = new Date(
+		Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1),
+	);
+	const nextStart = dateFromInputValue(
+		nextDayUTC.toISOString().slice(0, 10),
+		timeZone,
+	);
+	return new Date(nextStart.getTime() - 1);
 }
 
 async function fetchEventsOnce() {
@@ -211,6 +263,7 @@ export function process(events, classes, areas, levels) {
 		c.times[e.id] = {
 			d0: new Date(e.start),
 			d1: new Date(e.end),
+			humanized_start: e.humanized_start || null,
 			capacity: e.capacity,
 			url: e.url,
 			sold: null,
