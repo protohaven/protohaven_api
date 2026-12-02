@@ -103,5 +103,9 @@ describe('signin_ok', () => {
 		cy.contains('Clearances earned: SBL').should('be.visible');
 		cy.contains('$50.00').should('be.visible');
 		cy.contains('$40.00 for members (20% off)').should('be.visible');
+		cy.contains('If you need a clearance fast, we offer').should('be.visible');
+		cy.contains('a', 'Private Instruction')
+			.should('have.attr', 'href')
+			.and('eq', 'https://form.asana.com/?k=YXgO7epJe3brNGLS6sOw7A&d=1199692158232291');
 	});
 });

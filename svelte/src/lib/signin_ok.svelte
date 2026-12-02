@@ -57,6 +57,9 @@
 		discounted_price: number | null;
 	};
 
+	const PRIVATE_INSTRUCTION_URL =
+		'https://form.asana.com/?k=YXgO7epJe3brNGLS6sOw7A&d=1199692158232291';
+
 	export let on_close: (response: string | null) => void;
 	export let on_enroll: () => void;
 	export let name: string;
@@ -222,6 +225,13 @@
 			</CardBody>
 		</Card>
 	{/if}
+
+	<Card class="m-2">
+		<CardBody>
+			If you need a clearance fast, we offer
+			<a href={PRIVATE_INSTRUCTION_URL} target="_blank" rel="noreferrer"> Private Instruction </a>
+		</CardBody>
+	</Card>
 
 	{#if !guest && reservations.length > 0}
 		<Card class="m-2">
