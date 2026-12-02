@@ -15,6 +15,10 @@
 		Alert,
 		Input,
 		Spinner,
+		Modal,
+		ModalHeader,
+		ModalBody,
+		ModalFooter,
 		Toast,
 		ToastBody,
 		ToastHeader
@@ -71,6 +75,7 @@
 	let promise: Promise<GroupedSignin[]> = Promise.resolve([]);
 	let loaded = false;
 	let toast_msg: ToastMsg = null;
+	let clearances_for: GroupedSignin | null = null;
 
 	// Day of week statistics
 	let day_of_week_stats = {
@@ -174,8 +179,7 @@
 	}
 
 	function calculateDayOfWeekStats(memberSignins: SigninRecord[]) {
-		const { stats, total_signins: total, time_ranges } =
-			calculate_day_of_week_stats(memberSignins);
+		const { stats, total_signins: total, time_ranges } = calculate_day_of_week_stats(memberSignins);
 		day_of_week_stats = stats;
 		day_of_week_time_ranges = time_ranges;
 		total_signins = total;
@@ -378,43 +382,69 @@
 										>)
 									{/if}
 								</p>
-								{#if r.timestamps.size > 1}
-									<p>All event timestamps: {Array.from(r.timestamps).join(', ')}</p>
+								{#if r.clearances.length || r.timestamps.size > 1}
+									<p>
+										{#if r.clearances.length}
+											<Button
+												color="link"
+												size="sm"
+												class="p-0 border-0 align-baseline"
+												on:click={() => (clearances_for = r)}
+												aria-label="View {r.clearances.length} clearance(s) for {r.name || r.email}"
+											>
+												{r.clearances.length} Clearances
+											</Button>
+										{/if}
+										{#if r.timestamps.size > 1}
+											{r.clearances.length ? '. ' : ''}All event timestamps: {Array.from(
+												r.timestamps
+											).join(', ')}
+										{/if}
+									</p>
 								{/if}
 								{#if !r.clearances.length && !r.violations.length}
 									<p>No clearances, no violations</p>
-								{:else}
+								{:else if r.violations.length}
 									<Accordion>
-										{#if r.clearances.length}
-											<AccordionItem header={r.clearances.length + ' clearance(s)'}>
-												<ListGroup>
-													{#each r.clearances as c}
-														<ListGroupItem>{c}</ListGroupItem>
-													{/each}
-												</ListGroup>
-											</AccordionItem>
-										{/if}
-										{#if r.violations.length}
-											<AccordionItem>
-												<p
-													class="m-0"
-													slot="header"
-													style={r.violations.length ? 'background-color: yellow;' : null}
-												>
-													{r.violations.length + ' violation(s)'}
-												</p>
-												<ListGroup>
-													{#each r.violations as v}
-														<ListGroupItem>{v}</ListGroupItem>
-													{/each}
-												</ListGroup>
-											</AccordionItem>
-										{/if}
+										<AccordionItem>
+											<p
+												class="m-0"
+												slot="header"
+												style={r.violations.length ? 'background-color: yellow;' : null}
+											>
+												{r.violations.length + ' violation(s)'}
+											</p>
+											<ListGroup>
+												{#each r.violations as v}
+													<ListGroupItem>{v}</ListGroupItem>
+												{/each}
+											</ListGroup>
+										</AccordionItem>
 									</Accordion>
 								{/if}
 							</ListGroupItem>
 						{/each}
 					</ListGroup>
+
+					<Modal isOpen={clearances_for !== null} toggle={() => (clearances_for = null)}>
+						<ModalHeader toggle={() => (clearances_for = null)}>
+							Clearances for {clearances_for?.name || clearances_for?.email}
+						</ModalHeader>
+						<ModalBody>
+							{#if clearances_for?.clearances.length}
+								<ListGroup flush>
+									{#each clearances_for.clearances as c}
+										<ListGroupItem>{c}</ListGroupItem>
+									{/each}
+								</ListGroup>
+							{:else}
+								<p>No clearances recorded.</p>
+							{/if}
+						</ModalBody>
+						<ModalFooter>
+							<Button color="secondary" on:click={() => (clearances_for = null)}>Close</Button>
+						</ModalFooter>
+					</Modal>
 				{:catch error}
 					<FetchError {error} />
 				{/await}

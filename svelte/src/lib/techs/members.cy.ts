@@ -32,6 +32,39 @@ describe('techs members', () => {
 		cy.contains('Ada Lovelace (ada@example.com)').should('be.visible');
 	});
 
+	it('shows clearances in a modal instead of an accordion', () => {
+		const created = new Date(2026, 2, 26, 12, 0, 0).toISOString();
+
+		cy.intercept('GET', '**/techs/members*', {
+			body: [
+				{
+					name: 'Ada Lovelace',
+					email: 'ada@example.com',
+					member: true,
+					status: 'Active',
+					clearances: ['Woodshop', 'Metal Shop'],
+					violations: [],
+					created
+				}
+			]
+		}).as('members');
+
+		cy.mount(Members, {
+			props: {
+				visible: true,
+				user: { roles: ['Shop Tech'], fullname: 'Shop Tech', email: 'tech@example.com' }
+			}
+		});
+		cy.wait('@members');
+
+		cy.contains('button', '2 Clearances').should('be.visible');
+		cy.contains('2 clearance(s)').should('not.exist');
+		cy.contains('button', '2 Clearances').click();
+		cy.contains('Clearances for Ada Lovelace').should('be.visible');
+		cy.contains('Woodshop').should('be.visible');
+		cy.contains('Metal Shop').should('be.visible');
+	});
+
 	it('shows sign-in time ranges for a selected member', () => {
 		const thursday = new Date(2026, 2, 26, 12, 0, 0).toISOString();
 		const laterThursday = new Date(2026, 2, 26, 18, 30, 0).toISOString();
