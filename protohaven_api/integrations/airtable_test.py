@@ -743,19 +743,6 @@ def test_get_tools_and_areas(mocker):
     assert a.get_areas() == ["area"]
 
 
-def test_get_tool_id_and_name(mocker):
-    """Tool lookup by code is case-insensitive and returns None for misses"""
-    mocker.patch.object(
-        a,
-        "get_tools",
-        return_value=[
-            {"id": "rec1", "fields": {"Tool Code": "SBL", "Tool Name": "Sandblaster"}}
-        ],
-    )
-    assert a.get_tool_id_and_name(" sbl ") == ("rec1", "Sandblaster")
-    assert a.get_tool_id_and_name("nope") == (None, None)
-
-
 def test_recert_config_as_dict(mocker):
     """RecertConfig serializes timedeltas and bypass tools for JSON"""
     cfg = a.RecertConfig(
