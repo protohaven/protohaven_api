@@ -688,6 +688,7 @@ def test_as_member_notfound(mocker):
         "waiver_signed": False,
         "neon_id": "",
         "reservations": [],
+        "recommendations": [],
         "nfc_token_ids": [],
         "wrong_time": False,
         "wrong_time_window": "",
@@ -1054,6 +1055,80 @@ def test_as_member_announcements_ok(mocker):
     )
     m.assert_any_call(s.submit_google_form, args=(expected,))
     m.assert_any_call(s.submit_airtable_signin, args=(expected,))
+
+
+def test_as_member_recommendations(mocker):
+    """Recommendations are returned from the Eventbrite cache with member clearances."""
+    mocker.patch.object(s, "_apply_async")
+    mocker.patch.object(s, "notify_async")
+    mocker.patch.object(s, "tznow", return_value=d(0))
+    mocker.patch.object(
+        s.neon,
+        "cache",
+        {
+            "a@b.com": {
+                12345: mocker.MagicMock(
+                    neon_id=12345,
+                    company_id=12346,
+                    account_current_membership_status="Active",
+                    roles=[],
+                    fname="First",
+                    lname="Last",
+                    clearances=["SBL: Sandblaster"],
+                    account_automation_ran="",
+                    waiver_accepted=(None, None),
+                    member_agreement_accepted=(None, None),
+                    announcements_acknowledged=None,
+                ),
+            }
+        },
+    )
+    mocker.patch.object(s.airtable.cache, "announcements_after", return_value=[])
+    mocker.patch.object(s.airtable.cache, "violations_for", return_value=[])
+    mocker.patch.object(
+        s,
+        "handle_recommendations",
+        return_value=[{"id": "1", "name": "Recommended"}],
+    )
+
+    rep = s.as_member(
+        {
+            "person": "member",
+            "waiver_ack": True,
+            "email": "a@b.com",
+            "dependent_info": "DEP_INFO",
+        },
+        mocker.MagicMock(),
+    )
+    assert rep["recommendations"] == [{"id": "1", "name": "Recommended"}]
+    s.handle_recommendations.assert_called_once_with(
+        "a@b.com", ["SBL: Sandblaster"], now=d(0)
+    )
+
+
+def test_as_guest_recommendations(mocker):
+    """Guest recommendations use cached guest clearances when available."""
+    mocker.patch.object(
+        s.neon,
+        "cached_get",
+        return_value={
+            "123": mocker.MagicMock(
+                neon_id="123", company_id="456", clearances=["SBL: Sandblaster"]
+            )
+        },
+    )
+    mocker.patch.object(s, "tznow", return_value=d(0))
+    mocker.patch.object(
+        s,
+        "handle_recommendations",
+        return_value=[{"id": "9", "name": "Guest Class"}],
+    )
+
+    got = s.as_guest({"person": "guest", "email": "a@b.com", "waiver_ack": True})
+    assert got["recommendations"] == [{"id": "9", "name": "Guest Class"}]
+    s.handle_recommendations.assert_called_once_with(
+        "a@b.com", ["SBL: Sandblaster"], now=d(0)
+    )
 
 
 def test_as_member_announcements_exception(mocker):

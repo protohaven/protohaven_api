@@ -42,6 +42,18 @@
 
 	type ReservationGroup = Record<string, Reservation[]>;
 
+	type Recommendation = {
+		id: string;
+		name: string;
+		description: string;
+		start: string;
+		humanized_start: string;
+		areas: string[];
+		clearances: string[];
+		url: string;
+		image_url: string | null;
+	};
+
 	export let on_close: (response: string | null) => void;
 	export let on_enroll: () => void;
 	export let name: string;
@@ -50,6 +62,7 @@
 	export let announcements: Announcement[] = [];
 	export let violations: Violation[] = [];
 	export let reservations: Reservation[] = [];
+	export let recommendations: Recommendation[] = [];
 	export let nfc_token_ids: string[] = [];
 	export let enable_nfc_enroll = false;
 
@@ -164,6 +177,32 @@
 				</CardBody>
 			</Card>
 		{/each}
+	{/if}
+
+	{#if recommendations.length > 0}
+		<Card class="m-2">
+			<CardHeader>
+				<CardTitle>Recommended Classes:</CardTitle>
+				<CardSubtitle>Upcoming Eventbrite events you might be interested in.</CardSubtitle>
+			</CardHeader>
+			<CardBody>
+				{#each recommendations as rec}
+					<div class="recommendation mb-2">
+						<a href={rec.url} target="_blank" rel="noreferrer">
+							<strong>{rec.name}</strong>
+						</a>
+						<div class="text-muted">
+							{rec.humanized_start}
+							{#if rec.areas && rec.areas.length > 0}
+								&middot; {rec.areas.join(', ')}{/if}
+						</div>
+						{#if rec.clearances && rec.clearances.length > 0}
+							<div class="text-muted">Clearances earned: {rec.clearances.join(', ')}</div>
+						{/if}
+					</div>
+				{/each}
+			</CardBody>
+		</Card>
 	{/if}
 
 	{#if !guest && reservations.length > 0}

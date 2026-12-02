@@ -47,6 +47,18 @@
 		name: string;
 	};
 
+	type Recommendation = {
+		id: string;
+		name: string;
+		description: string;
+		start: string;
+		humanized_start: string;
+		areas: string[];
+		clearances: string[];
+		url: string;
+		image_url: string | null;
+	};
+
 	type WelcomeResponse = {
 		notfound: boolean;
 		firstname: string;
@@ -55,6 +67,7 @@
 		announcements: Announcement[];
 		violations: Violation[];
 		reservations: Reservation[];
+		recommendations: Recommendation[];
 		waiver_signed: boolean;
 		member_agreement_accepted: boolean;
 		wrong_time: boolean;
@@ -90,6 +103,7 @@
 	let announcements: Announcement[] = [];
 	let violations: Violation[] = [];
 	let reservations: Reservation[] = [];
+	let recommendations: Recommendation[] = [];
 	let waiver_signed = false;
 	let member_agreement_signed = false;
 	let wrong_time = false;
@@ -246,6 +260,7 @@
 		announcements = [];
 		violations = [];
 		reservations = [];
+		recommendations = [];
 		neon_id = '';
 		nfc_token_ids = [];
 		nfc_enroll_ref = null;
@@ -284,6 +299,7 @@
 		announcements = result.announcements;
 		violations = result.violations;
 		reservations = result.reservations;
+		recommendations = result.recommendations || [];
 		waiver_signed = result.waiver_signed;
 		member_agreement_signed = result.member_agreement_accepted;
 		wrong_time = person !== 'guest' && result.wrong_time && !wrong_time_acknowledged;
@@ -392,6 +408,7 @@
 				{announcements}
 				{violations}
 				{reservations}
+				{recommendations}
 				{enable_nfc_enroll}
 				on_close={on_signin_return}
 				on_enroll={on_start_nfc_enroll}

@@ -7,6 +7,7 @@ import re
 import traceback
 from typing import Any
 
+from protohaven_api.automation.classes import events as eauto
 from protohaven_api.automation.membership.membership import PLACEHOLDER_START_DATE
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
 from protohaven_api.integrations import airtable, booked, comms, forms, neon, neon_base
@@ -30,6 +31,7 @@ def initialize(num_procs=2):
     log.info("Initializing")
     global pool  # pylint: disable=global-statement
     pool = mp_pool.ThreadPool(num_procs)
+    eauto.cache.start()
 
 
 def _pool_err_cb(exc):
@@ -58,6 +60,7 @@ def result_base():
         "announcements": [],
         "firstname": "member",
         "reservations": [],
+        "recommendations": [],
         "nfc_token_ids": [],
         "wrong_time": False,
         "wrong_time_window": "",
@@ -548,6 +551,11 @@ def handle_member_agreement(  # pylint: disable=too-many-arguments,too-many-posi
     return now < expiry
 
 
+def handle_recommendations(email, clearances, now=None):
+    """Return cached Eventbrite class recommendations for a signee."""
+    return list(eauto.cache.recommendations_for(email, clearances, now=now))
+
+
 def handle_announcements(last_ack, roles: list, clearances: list, is_active, testing):
     """Handle fetching and display of announcements, plus updating
     acknowledgement date"""
@@ -669,6 +677,17 @@ def as_member(data, send):  # pylint: disable=too-many-statements,too-many-local
         notify_async(f"Error checking storage (member #{data['email']}) - see log")
 
     try:
+        send("Finding recommended classes...", 75)
+        result["recommendations"] = handle_recommendations(
+            data["email"], meta["clearances"], now=tznow()
+        )
+    except Exception:  # pylint: disable=broad-exception-caught
+        traceback.print_exc()
+        notify_async(
+            f"Error finding recommended classes (member #{data['email']}) - see log"
+        )
+
+    try:
         # These are sent out of band, no need to alert the sign-in member
         handle_notify_board_and_staff(
             m.notify_board_and_staff,
@@ -724,6 +743,15 @@ def as_guest(data):
     result["waiver_signed"] = data.get("waiver_ack", False)
     result["firstname"] = "Guest"
     meta = {"clearances": _guest_clearances(data["email"])}
+    try:
+        result["recommendations"] = handle_recommendations(
+            data["email"], meta["clearances"], now=tznow()
+        )
+    except Exception:  # pylint: disable=broad-exception-caught
+        traceback.print_exc()
+        notify_async(
+            f"Error finding recommended classes (guest #{data['email']}) - see log"
+        )
     if data.get("referrer"):  # i.e. the survey was completed or passed
         log_sign_in(data, result, meta)
     return result

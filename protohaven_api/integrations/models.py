@@ -919,6 +919,18 @@ class Event:  # pylint: disable=too-many-public-methods
         return []
 
     @property
+    def clearances(self) -> list[str]:
+        """Returns clearances this event provides, from Airtable data"""
+        if not self.airtable_data:
+            return []
+        s = self.airtable_data.get("fields", {}).get(
+            "Form Name (from Clearance) (from Class)"
+        )
+        if isinstance(s, str):
+            return [s.strip()] if s.strip() else []
+        return [str(v).strip() for v in (s or []) if v and str(v).strip()]
+
+    @property
     def display_category(self) -> str | None:
         """Returns text for display in a black label over the class,
         when exploring the class browser"""

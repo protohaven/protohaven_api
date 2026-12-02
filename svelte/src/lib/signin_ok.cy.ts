@@ -69,4 +69,34 @@ describe('signin_ok', () => {
 			.should('have.css', 'white-space', 'pre-line')
 			.and('contain.text', 'First line\nSecond line');
 	});
+
+	const recommendations = [
+		{
+			id: 'c1',
+			name: 'Woodshop Basics',
+			description: 'Learn woodshop safety',
+			start: '2025-01-15T10:00:00-05:00',
+			humanized_start: 'Wed, Jan 15, 10:00AM',
+			areas: ['Woodshop'],
+			clearances: ['SBL'],
+			url: 'https://www.eventbrite.com/e/1/',
+			image_url: null
+		}
+	];
+
+	it('displays recommended classes', () => {
+		cy.mount(SigninOk, {
+			props: {
+				on_close: cy.stub().as('on_close'),
+				on_enroll: cy.stub().as('on_enroll'),
+				name: 'Ada Lovelace',
+				recommendations
+			}
+		});
+
+		cy.contains('Recommended Classes:').should('be.visible');
+		cy.contains('Woodshop Basics').should('be.visible');
+		cy.contains('Wed, Jan 15, 10:00AM').should('be.visible');
+		cy.contains('Clearances earned: SBL').should('be.visible');
+	});
 });

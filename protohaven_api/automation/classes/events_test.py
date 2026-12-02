@@ -133,3 +133,111 @@ def test_set_event_scheduled_state_eventbrite_only(mocker):
     )
     assert eauto.set_event_scheduled_state("123", scheduled=False) == {"ok": True}
     mock_set.assert_called_once_with("123", scheduled=False)
+
+
+def _recommendation_event(evt_id, start, end, name="Class", capacity=10):
+    """Build an Event instance suitable for recommendation tests."""
+    evt = eauto.Event.from_eventbrite_search(
+        {
+            "id": evt_id,
+            "name": {"text": name},
+            "summary": "desc",
+            "start": {"utc": start.isoformat()},
+            "end": {"utc": end.isoformat()},
+            "status": "live",
+            "listed": True,
+            "capacity": capacity,
+            "logo": {},
+        }
+    )
+    evt.set_attendee_data([])
+    return evt
+
+
+def _attendee(email, attendee_id):
+    return {
+        "id": attendee_id,
+        "profile": {"email": email, "first_name": "A", "last_name": "B"},
+    }
+
+
+def _cache(events, clearance_areas=None):
+    c = eauto.EventbriteCache()
+    c["events"] = events
+    c["clearance_areas"] = clearance_areas or {}
+    return c
+
+
+def test_recommendations_returns_up_to_three_upcoming_events():
+    """Recommendations are sorted and capped at three when there are no clearances."""
+    events = [
+        _recommendation_event("3", d(3), d(4), "Third"),
+        _recommendation_event("1", d(1), d(2), "First"),
+        _recommendation_event("2", d(2), d(3), "Second"),
+        _recommendation_event("4", d(4), d(5), "Fourth"),
+    ]
+    got = _cache(events).recommendations_for("a@b.com", [], now=d(0))
+    assert [g["id"] for g in got] == ["1", "2", "3"]
+
+
+def test_recommendations_excludes_existing_signup():
+    """Events the signee already signed up for are not recommended."""
+    signed_up = _recommendation_event("1", d(1), d(2), "First")
+    signed_up.set_attendee_data([_attendee("a@b.com", "att1")])
+    other = _recommendation_event("2", d(2), d(3), "Second")
+
+    got = _cache([signed_up, other]).recommendations_for("a@b.com", [], now=d(0))
+    assert [g["id"] for g in got] == ["2"]
+
+
+def test_recommendations_excludes_recent_class_by_airtable_template():
+    """Taking the same Airtable class within 60 days suppresses future sessions."""
+    past = _recommendation_event("past", d(-2), d(-1), "Wood Basics")
+    past.airtable_data = {"fields": {"Class": ["cls-wood"]}}
+    past.set_attendee_data([_attendee("a@b.com", "att-past")])
+
+    upcoming = _recommendation_event("up", d(1), d(2), "Wood Basics")
+    upcoming.airtable_data = {"fields": {"Class": ["cls-wood"]}}
+
+    got = _cache([past, upcoming]).recommendations_for("a@b.com", [], now=d(0))
+    assert got == []
+
+
+def test_recommendations_excludes_clearance_already_held():
+    """Classes granting a clearance the member already has are hidden."""
+    redundant = _recommendation_event("1", d(1), d(2), "SBL Clearance Class")
+    redundant.airtable_data = {
+        "fields": {"Form Name (from Clearance) (from Class)": ["SBL"]}
+    }
+    useful = _recommendation_event("2", d(2), d(3), "Open Class")
+
+    got = _cache([redundant, useful]).recommendations_for(
+        "a@b.com", ["SBL: Sandblaster"], now=d(0)
+    )
+    assert [g["id"] for g in got] == ["2"]
+
+
+def test_recommendations_prefers_cleared_areas():
+    """Members with clearances see events in their cleared areas when available."""
+    cleared = _recommendation_event("1", d(1), d(2), "Wood Class")
+    cleared.airtable_data = {"fields": {"Name (from Area) (from Class)": ["Woodshop"]}}
+    other = _recommendation_event("2", d(2), d(3), "Metal Class")
+    other.airtable_data = {"fields": {"Name (from Area) (from Class)": ["Metal Shop"]}}
+
+    got = _cache([other, cleared], {"SBL": {"Woodshop"}}).recommendations_for(
+        "a@b.com", ["SBL: Sandblaster"], now=d(0)
+    )
+    assert [g["id"] for g in got] == ["1"]
+
+
+def test_recommendations_falls_back_to_one_different_area_event():
+    """When no cleared-area events exist, only one other-area event is shown."""
+    other = _recommendation_event("1", d(1), d(2), "Metal Class")
+    other.airtable_data = {"fields": {"Name (from Area) (from Class)": ["Metal Shop"]}}
+    other2 = _recommendation_event("2", d(2), d(3), "Metal Class 2")
+    other2.airtable_data = {"fields": {"Name (from Area) (from Class)": ["Metal Shop"]}}
+
+    got = _cache([other2, other], {"SBL": {"Woodshop"}}).recommendations_for(
+        "a@b.com", ["SBL: Sandblaster"], now=d(0)
+    )
+    assert [g["id"] for g in got] == ["1"]
