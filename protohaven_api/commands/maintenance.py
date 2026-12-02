@@ -85,24 +85,24 @@ class Commands:
 
     @command()
     def tool_maintenance_reminder(self, _args, _pct):
-        """Send a reminder to #maintenance listing tools in red/yellow state"""
+        """Generate a #maintenance reminder listing tools in red/yellow state"""
         tools = manager.get_tools_needing_maintenance()
         if not tools:
             log.info("No tools are currently in red or yellow state; nothing to send")
+            print_yaml([])
             return
 
         base = get_config(
             "general/external_urls/protohaven_api", "https://api.protohaven.org"
         ).rstrip("/")
-        lines = [f"- {t['name']}: {t['status_label']}" for t in tools]
-        content = (
-            "**Tool Maintenance Reminder**\n"
-            "The following tools are currently in a red or yellow state:\n"
-            + "\n".join(lines)
-            + f"\n\nSee [the /techs#tools page]({base}/techs#tools) "
-            "for more information."
+        print_yaml(
+            Msg.tmpl(
+                "tool_maintenance_reminder",
+                tools=tools,
+                tools_page_url=f"{base}/techs#tools",
+                target="#maintenance",
+            )
         )
-        comms.send_discord_message(content, "#maintenance", blocking=False)
 
     @command(
         arg(
