@@ -264,6 +264,61 @@ def test_account_update_causes_cache_hit(mocker):
     assert c[want.email] == {123: want}
 
 
+def test_account_cache_indexes_discord_user(mocker):
+    """AccountCache.update should index accounts by Discord username."""
+    want = mocker.MagicMock(
+        email="asdf",
+        fname="foo",
+        lname="bar",
+        neon_id=123,
+        account_current_membership_status="Active",
+        discord_user="Ada",
+    )
+    mocker.patch.object(
+        n,
+        "search_members_by_email",
+        side_effect=AssertionError("should never be called"),
+    )
+    c = n.AccountCache()
+    c.update(want)
+
+    assert c.get_by_discord_user("Ada") == {123: want}
+    assert c.get_by_discord_user("ada") == {123: want}
+    assert c.get_by_discord_user("nobody") == {}
+
+
+def test_cached_get_by_discord_user_local(mocker):
+    """cached_get_by_discord_user uses local cache when cache server is disabled."""
+    mocker.patch.object(n, "get_config", return_value=False)
+    cache = mocker.patch.object(n, "cache")
+    cache.get_by_discord_user.return_value = {"123": "member"}
+
+    assert n.cached_get_by_discord_user("Ada") == {"123": "member"}
+    cache.get_by_discord_user.assert_called_once_with("Ada")
+
+
+def test_cached_get_by_discord_user_cache_server(mocker):
+    """cached_get_by_discord_user uses the cache server when enabled."""
+    mocker.patch.object(n, "get_config", return_value=True)
+    connector = mocker.patch.object(n, "get_connector")
+    connector.return_value.cache_server_request.return_value = {
+        "123": {
+            "neon_raw_data": {},
+            "neon_search_data": {},
+            "neon_membership_data": None,
+            "airtable_bio_data": {},
+        }
+    }
+
+    result = n.cached_get_by_discord_user("Ada")
+
+    connector.return_value.cache_server_request.assert_called_once_with(
+        "/get_by_discord_user", {"discord_user": "Ada"}
+    )
+    assert set(result) == {"123"}
+    assert result["123"].neon_raw_data == {}
+
+
 def test_cached_get_fetch_if_missing_disabled(mocker):
     """cached_get with fetch_if_missing=False must not fall back to Neon"""
     mocker.patch.object(n, "get_config", return_value=False)

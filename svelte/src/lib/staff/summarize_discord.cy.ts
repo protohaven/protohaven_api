@@ -51,6 +51,7 @@ describe('staff discord summarizer', () => {
 					created_at: '2025-01-01T10:00:00.000Z',
 					author: 'Ada Lovelace',
 					content: 'Hello Protohaven',
+					membership_status: 'Active member',
 					images: ['https://example.com/photo.jpg'],
 					videos: [],
 					ref: 'https://discord.example/1'
@@ -74,6 +75,7 @@ describe('staff discord summarizer', () => {
 
 		cy.contains('Channel summary text').should('be.visible');
 		cy.contains('Final summary text').should('be.visible');
+		cy.contains('Active member').should('be.visible');
 		cy.get('img[src="https://example.com/photo.jpg"]').should(
 			'have.attr',
 			'src',
