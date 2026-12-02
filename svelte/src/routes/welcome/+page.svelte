@@ -57,6 +57,9 @@
 		clearances: string[];
 		url: string;
 		image_url: string | null;
+		price: number | null;
+		discount_pct: number;
+		discounted_price: number | null;
 	};
 
 	type WelcomeResponse = {

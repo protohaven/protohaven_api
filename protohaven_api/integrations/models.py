@@ -900,6 +900,19 @@ class Event:  # pylint: disable=too-many-public-methods
             }
 
     @property
+    def price(self) -> float | None:
+        """Return the General Admission ticket price for this event, if known."""
+        if not self.eventbrite_data:
+            return None
+        tickets = list(self.ticket_options)
+        if not tickets:
+            return None
+        for t in tickets:
+            if t["name"] in ("General", "General Admission"):
+                return t["price"]
+        return tickets[0]["price"]
+
+    @property
     def image_url(self):
         """Extracts and returns the URL to the image for the class"""
         if self.eventbrite_data:

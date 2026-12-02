@@ -551,9 +551,13 @@ def handle_member_agreement(  # pylint: disable=too-many-arguments,too-many-posi
     return now < expiry
 
 
-def handle_recommendations(email, clearances, now=None):
+def handle_recommendations(email, clearances, discount_pct=0, now=None):
     """Return cached Eventbrite class recommendations for a signee."""
-    return list(eauto.cache.recommendations_for(email, clearances, now=now))
+    return list(
+        eauto.cache.recommendations_for(
+            email, clearances, discount_pct=discount_pct, now=now
+        )
+    )
 
 
 def handle_announcements(last_ack, roles: list, clearances: list, is_active, testing):
@@ -679,7 +683,10 @@ def as_member(data, send):  # pylint: disable=too-many-statements,too-many-local
     try:
         send("Checking upcoming events...", 75)
         result["recommendations"] = handle_recommendations(
-            data["email"], meta["clearances"], now=tznow()
+            data["email"],
+            meta["clearances"],
+            discount_pct=int(m.event_discount_pct() or 0),
+            now=tznow(),
         )
     except Exception:  # pylint: disable=broad-exception-caught
         traceback.print_exc()

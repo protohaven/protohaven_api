@@ -148,6 +148,16 @@ def _recommendation_event(evt_id, start, end, name="Class", capacity=10):
             "listed": True,
             "capacity": capacity,
             "logo": {},
+            "ticket_classes": [
+                {
+                    "id": f"ticket-{evt_id}",
+                    "name": "General Admission",
+                    "free": False,
+                    "cost": {"major_value": "50"},
+                    "quantity_total": capacity,
+                    "quantity_sold": 0,
+                }
+            ],
         }
     )
     evt.set_attendee_data([])
@@ -178,6 +188,37 @@ def test_recommendations_returns_up_to_three_upcoming_events():
     ]
     got = _cache(events).recommendations_for("a@b.com", [], now=d(0))
     assert [g["id"] for g in got] == ["1", "2", "3"]
+
+
+def test_recommendations_include_price_and_member_discount():
+    """Recommendations include the class price and member-specific discount."""
+    events = [_recommendation_event("1", d(1), d(2), "First")]
+    got = _cache(events).recommendations_for("a@b.com", [], discount_pct=20, now=d(0))
+    assert got[0]["price"] == 50.0
+    assert got[0]["discount_pct"] == 20
+    assert got[0]["discounted_price"] == 40.0
+
+
+def test_recommendations_omit_discount_when_not_eligible():
+    """No member discount is included when discount_pct is zero."""
+    events = [_recommendation_event("1", d(1), d(2), "First")]
+    got = _cache(events).recommendations_for("a@b.com", [], now=d(0))
+    assert got[0]["price"] == 50.0
+    assert got[0]["discount_pct"] == 0
+    assert got[0]["discounted_price"] is None
+
+
+def test_recommendations_include_events_without_airtable_schedule_entry():
+    """Special Eventbrite events with no schedule row are still eligible."""
+    special = _recommendation_event("special", d(1), d(2), "Special Event")
+    special.airtable_data = {}
+    scheduled = _recommendation_event("scheduled", d(2), d(3), "Scheduled Class")
+    scheduled.airtable_data = {"fields": {"Class": ["cls-scheduled"]}}
+
+    got = _cache([special, scheduled]).recommendations_for("a@b.com", [], now=d(0))
+    assert [g["id"] for g in got] == ["special", "scheduled"]
+    assert got[0]["areas"] == []
+    assert got[0]["clearances"] == []
 
 
 def test_recommendations_excludes_existing_signup():

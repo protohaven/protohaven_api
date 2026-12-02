@@ -622,6 +622,36 @@ def test_event_ticket_options_free():
     assert list(e.ticket_options)[0]["price"] == 0
 
 
+def test_event_price():
+    """Event price prefers General Admission and handles missing data."""
+    e = Event.from_eventbrite_search(
+        {
+            "ticket_classes": [
+                {
+                    "id": 1,
+                    "name": "Supporter",
+                    "free": False,
+                    "cost": {"major_value": "100"},
+                    "quantity_total": 10,
+                    "quantity_sold": 0,
+                },
+                {
+                    "id": 2,
+                    "name": "General Admission",
+                    "free": False,
+                    "cost": {"major_value": "50"},
+                    "quantity_total": 10,
+                    "quantity_sold": 0,
+                },
+            ]
+        }
+    )
+    assert e.price == 50.0
+
+    e.eventbrite_data = None
+    assert e.price is None
+
+
 def test_none_vs_zero_attendee_count():
     """Specifically test handling of attendee count on various falsey data"""
     e = Event()

@@ -203,8 +203,14 @@ def _event_has_clearance(evt, member_clearance_keys):
     return bool(event_keys & member_clearance_keys)
 
 
-def _serialize_recommendation(evt):
+def _serialize_recommendation(evt, discount_pct=0):
     """Serialize an Event into the shape shown on the sign-in success page."""
+    price = evt.price
+    discounted_price = (
+        round(price * (100 - discount_pct) / 100, 2)
+        if price is not None and discount_pct > 0
+        else None
+    )
     return {
         "id": evt.event_id,
         "name": evt.name,
@@ -215,6 +221,9 @@ def _serialize_recommendation(evt):
         "clearances": _as_list(evt.clearances or []),
         "url": evt.url,
         "image_url": evt.image_url,
+        "price": price,
+        "discount_pct": int(discount_pct or 0),
+        "discounted_price": discounted_price,
     }
 
 
@@ -257,7 +266,7 @@ class EventbriteCache(WarmDict):
         )
 
     def recommendations_for(  # pylint: disable=too-many-locals,too-many-branches
-        self, email, clearances, now=None, limit=3
+        self, email, clearances, discount_pct=0, now=None, limit=3
     ):
         """Return up to `limit` event suggestions for `email`.
 
@@ -311,11 +320,18 @@ class EventbriteCache(WarmDict):
         if has_clearances:
             preferred = [evt for evt in candidates if cleared_areas & _event_areas(evt)]
             if preferred:
-                return [_serialize_recommendation(evt) for evt in preferred[:limit]]
+                return [
+                    _serialize_recommendation(evt, discount_pct)
+                    for evt in preferred[:limit]
+                ]
             # Fall back to a single event in a different area.
-            return [_serialize_recommendation(evt) for evt in candidates[:1]]
+            return [
+                _serialize_recommendation(evt, discount_pct) for evt in candidates[:1]
+            ]
 
-        return [_serialize_recommendation(evt) for evt in candidates[:limit]]
+        return [
+            _serialize_recommendation(evt, discount_pct) for evt in candidates[:limit]
+        ]
 
 
 cache = EventbriteCache()

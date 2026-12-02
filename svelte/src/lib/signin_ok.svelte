@@ -52,6 +52,9 @@
 		clearances: string[];
 		url: string;
 		image_url: string | null;
+		price: number | null;
+		discount_pct: number;
+		discounted_price: number | null;
 	};
 
 	export let on_close: (response: string | null) => void;
@@ -93,6 +96,11 @@
 	$: if (count === 0) {
 		clearInterval(interval);
 		on_close(radioGroup);
+	}
+
+	function fmtPrice(price: number | null) {
+		if (price === null) return '';
+		return price.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 	}
 </script>
 
@@ -198,6 +206,16 @@
 						</div>
 						{#if rec.clearances && rec.clearances.length > 0}
 							<div class="text-muted">Clearances earned: {rec.clearances.join(', ')}</div>
+						{/if}
+						{#if rec.price !== null}
+							<div>
+								<strong>{fmtPrice(rec.price)}</strong>
+								{#if rec.discount_pct > 0 && rec.discounted_price !== null}
+									<span class="text-success">
+										&middot; {fmtPrice(rec.discounted_price)} for members ({rec.discount_pct}% off)
+									</span>
+								{/if}
+							</div>
 						{/if}
 					</div>
 				{/each}

@@ -1079,6 +1079,7 @@ def test_as_member_recommendations(mocker):
                     waiver_accepted=(None, None),
                     member_agreement_accepted=(None, None),
                     announcements_acknowledged=None,
+                    event_discount_pct=mocker.MagicMock(return_value=20),
                 ),
             }
         },
@@ -1102,7 +1103,7 @@ def test_as_member_recommendations(mocker):
     )
     assert rep["recommendations"] == [{"id": "1", "name": "Recommended"}]
     s.handle_recommendations.assert_called_once_with(
-        "a@b.com", ["SBL: Sandblaster"], now=d(0)
+        "a@b.com", ["SBL: Sandblaster"], discount_pct=20, now=d(0)
     )
 
 

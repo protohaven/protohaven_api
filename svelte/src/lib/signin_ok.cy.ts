@@ -80,7 +80,10 @@ describe('signin_ok', () => {
 			areas: ['Woodshop'],
 			clearances: ['SBL'],
 			url: 'https://www.eventbrite.com/e/1/',
-			image_url: null
+			image_url: null,
+			price: 50,
+			discount_pct: 20,
+			discounted_price: 40
 		}
 	];
 
@@ -98,5 +101,7 @@ describe('signin_ok', () => {
 		cy.contains('Woodshop Basics').should('be.visible');
 		cy.contains('Wed, Jan 15, 10:00AM').should('be.visible');
 		cy.contains('Clearances earned: SBL').should('be.visible');
+		cy.contains('$50.00').should('be.visible');
+		cy.contains('$40.00 for members (20% off)').should('be.visible');
 	});
 });
