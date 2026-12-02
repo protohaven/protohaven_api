@@ -2,6 +2,7 @@
 	import {
 		Alert,
 		Icon,
+		Input,
 		Image,
 		Button,
 		Row,
@@ -41,10 +42,11 @@
 
 	type ReservationGroup = Record<string, Reservation[]>;
 
-	export let on_close: () => void;
+	export let on_close: (response: string | null) => void;
 	export let on_enroll: () => void;
 	export let name: string;
 	export let guest: boolean = false;
+	export let radioGroup: string | null = null;
 	export let announcements: Announcement[] = [];
 	export let violations: Violation[] = [];
 	export let reservations: Reservation[] = [];
@@ -77,7 +79,7 @@
 	let interval = setInterval(updateTimer, 1000);
 	$: if (count === 0) {
 		clearInterval(interval);
-		on_close();
+		on_close(radioGroup);
 	}
 </script>
 
@@ -90,7 +92,7 @@
 				</p>{/if}
 		{:else}
 			<h2>Welcome guest!</h2>
-			<p>You're all set!</p>
+			<p>You're all set! But if you have a moment, we'd appreciate your feedback...</p>
 		{/if}
 	</Row>
 
@@ -114,6 +116,22 @@
 				</Col>
 			</Row>
 		</Alert>
+	{/if}
+
+	{#if guest}
+		<Row class="text-left justify-content-center my-3">
+			<Col sm={{ size: 'auto' }}>
+				<h4>How did you hear about us?</h4>
+				{#each ['Friend/colleague/family', 'Google search', 'Protohaven booth at community event', 'Social media', 'Legacy TechShop', 'Drove/biked/walked by', 'Gift', 'Other'] as value}
+					<Input
+						type="radio"
+						bind:group={radioGroup}
+						{value}
+						label={value.charAt(0).toUpperCase() + value.slice(1)}
+					/>
+				{/each}
+			</Col>
+		</Row>
 	{/if}
 
 	{#if violations.length > 0}

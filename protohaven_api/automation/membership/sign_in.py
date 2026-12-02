@@ -239,6 +239,7 @@ def log_sign_in(data, result, meta):
         dependent_info=data["dependent_info"],
         waiver_ack=result["waiver_signed"],
         member_agreement_accepted=result["member_agreement_accepted"],
+        referrer=data.get("referrer"),
         purpose="I'm a member, just signing in!",  # Deprecated
         am_member=(data["person"] == "member"),
         full_name=meta.get("full_name") or "",
@@ -723,6 +724,6 @@ def as_guest(data):
     result["waiver_signed"] = data.get("waiver_ack", False)
     result["firstname"] = "Guest"
     meta = {"clearances": _guest_clearances(data["email"])}
-    if data.get("waiver_ack"):  # Guest completed sign-in once their waiver is accepted
+    if data.get("referrer"):  # i.e. the survey was completed or passed
         log_sign_in(data, result, meta)
     return result

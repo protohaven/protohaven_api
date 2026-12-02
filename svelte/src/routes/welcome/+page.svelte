@@ -82,6 +82,7 @@
 	let member_agreement_accepted = false;
 	let dependent_info = '';
 	let feedback: string | null = null;
+	let referrer = '';
 	let testing = false;
 	let neon_id = '';
 	let nfc_token_ids: string[] = [];
@@ -209,6 +210,7 @@
 			waiver_ack,
 			member_agreement_accepted,
 			dependent_info,
+			referrer,
 			testing
 		});
 		return new Promise<WelcomeResponse>((resolve) => {
@@ -238,6 +240,7 @@
 		wrong_time = false;
 		wrong_time_acknowledged = false;
 		wrong_time_window = '';
+		referrer = '';
 		feedback = null;
 		state = 'splash';
 		announcements = [];
@@ -248,7 +251,16 @@
 		nfc_enroll_ref = null;
 	}
 
-	function on_signin_return() {
+	function on_signin_return(survey_response?: string | null) {
+		if (survey_response) {
+			referrer = survey_response;
+		} else {
+			referrer = 'Not provided';
+		}
+		// We fire the guest registration off into the void and move on
+		if (person == 'guest') {
+			do_post();
+		}
 		if (person !== 'guest' && announcements) {
 			// Acknowledge announcements
 			post('/welcome/announcement_ack', { email });

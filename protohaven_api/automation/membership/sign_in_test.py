@@ -111,6 +111,7 @@ def test_log_sign_in(mocker):
     data = {
         "email": "a@b.com",
         "dependent_info": "none",
+        "referrer": "friend",
         "person": "member",
     }
     result = {"waiver_signed": True, "member_agreement_accepted": False}
@@ -134,6 +135,7 @@ def test_submit_airtable_signin_success(mocker):
         dependent_info="none",
         waiver_ack=True,
         member_agreement_accepted=False,
+        referrer=None,
         purpose="I'm a member, just signing in!",
         am_member=True,
         full_name="First Last",
@@ -157,6 +159,7 @@ def test_submit_airtable_signin_failure_notifies_and_raises(mocker):
         dependent_info="none",
         waiver_ack=True,
         member_agreement_accepted=False,
+        referrer=None,
         purpose="I'm a member, just signing in!",
         am_member=True,
         full_name="First Last",
@@ -595,24 +598,25 @@ def test_handle_waiver_checks_expiration(mocker):
     )
 
 
-def test_as_guest_no_waiver_ack(mocker):
-    """Guest data without a completed waiver is omitted from form submission"""
+def test_as_guest_no_referrer(mocker):
+    """Guest data with no referrer is omitted from form submission"""
     m = mocker.patch.object(s, "_apply_async")
     cached_get = mocker.patch.object(s.neon, "cached_get", return_value={})
-    got = s.as_guest({"person": "guest", "email": "a@b.com", "waiver_ack": False})
-    assert got["waiver_signed"] == False
+    got = s.as_guest({"person": "guest", "email": "a@b.com", "waiver_ack": True})
+    assert got["waiver_signed"] == True
     cached_get.assert_called_once_with("a@b.com", fetch_if_missing=False)
     m.assert_not_called()
 
 
-def test_as_guest_waiver_ack(mocker):
-    """Guest sign in is submitted once the waiver is accepted"""
+def test_as_guest_referrer(mocker):
+    """Guest sign in with referrer data is submitted"""
     m = mocker.patch.object(s, "_apply_async")
     mocker.patch.object(s.neon, "cached_get", return_value={})
     s.as_guest(
         {
             "person": "guest",
             "waiver_ack": True,
+            "referrer": "TEST",
             "email": "a@b.com",
             "dependent_info": "DEP_INFO",
         }
@@ -620,7 +624,7 @@ def test_as_guest_waiver_ack(mocker):
     m.assert_called()
 
 
-def test_as_guest_waiver_ack_logs_cached_clearances(mocker):
+def test_as_guest_referrer_logs_cached_clearances(mocker):
     """Guest sign-in clearances from the accounts cache are recorded"""
     mocker.patch.object(
         s.neon,
@@ -635,6 +639,7 @@ def test_as_guest_waiver_ack_logs_cached_clearances(mocker):
     data = {
         "person": "guest",
         "waiver_ack": True,
+        "referrer": "TEST",
         "email": "a@b.com",
         "dependent_info": "DEP_INFO",
     }
@@ -1039,6 +1044,7 @@ def test_as_member_announcements_ok(mocker):
         dependent_info="DEP_INFO",
         waiver_ack=True,
         member_agreement_accepted=False,
+        referrer=None,
         purpose="I'm a member, just signing in!",
         am_member=True,
         full_name="First Last",
@@ -1096,6 +1102,7 @@ def test_as_member_announcements_exception(mocker):
         dependent_info="DEP_INFO",
         waiver_ack=True,
         member_agreement_accepted=False,
+        referrer=None,
         purpose="I'm a member, just signing in!",
         am_member=True,
         full_name="First Last",
