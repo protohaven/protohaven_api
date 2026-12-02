@@ -37,7 +37,6 @@ describe('signin_ok', () => {
 				on_close: cy.stub().as('on_close'),
 				on_enroll: cy.stub().as('on_enroll'),
 				name: 'Ada Lovelace',
-				email: 'ada@example.com',
 				reservations
 			}
 		});
@@ -56,16 +55,10 @@ describe('signin_ok', () => {
 				on_close: cy.stub().as('on_close'),
 				on_enroll: cy.stub().as('on_enroll'),
 				name: 'Ada Lovelace',
-				email: 'ada@example.com',
 				announcements: [
 					{
 						Title: 'Notice',
-						Message: 'First line\nSecond line',
-						rec_id: 'a1',
-						response: '',
-						submitting: false,
-						submit_ok: false,
-						promise: Promise.resolve()
+						Message: 'First line\nSecond line'
 					}
 				]
 			}

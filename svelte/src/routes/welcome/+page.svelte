@@ -26,12 +26,6 @@
 	type Announcement = {
 		Title: string;
 		Message: string;
-		Survey?: string;
-		rec_id: string | number;
-		response: string;
-		submitting: boolean;
-		submit_ok: boolean;
-		promise: Promise<unknown>;
 	};
 
 	type Violation = {
@@ -208,7 +202,7 @@
 		return await submit();
 	}
 
-	function do_post(silent = false): Promise<WelcomeResponse | null> {
+	function do_post(): Promise<WelcomeResponse> {
 		// We capture the data at the time of invocation to prevent data from getting cleared asynchronously
 		let capture = JSON.stringify({
 			email,
@@ -219,24 +213,20 @@
 			referrer,
 			testing
 		});
-		return new Promise<WelcomeResponse | null>((resolve) => {
+		return new Promise<WelcomeResponse>((resolve) => {
 			const socket = open_ws('/welcome/ws');
 			socket.addEventListener('open', () => {
 				socket.send(capture);
 			});
-			if (silent) {
-				resolve(null);
-			} else {
-				socket.addEventListener('message', (event) => {
-					let data = JSON.parse(event.data);
-					if (data.pct !== undefined) {
-						progress = data;
-					} else {
-						progress = null;
-						resolve(data as WelcomeResponse);
-					}
-				});
-			}
+			socket.addEventListener('message', (event) => {
+				let data = JSON.parse(event.data);
+				if (data.pct !== undefined) {
+					progress = data;
+				} else {
+					progress = null;
+					resolve(data as WelcomeResponse);
+				}
+			});
 		});
 	}
 
@@ -269,7 +259,7 @@
 		}
 		// We fire the guest registration off into the void and move on
 		if (person == 'guest') {
-			do_post(false); // Silently
+			do_post();
 		}
 		if (person !== 'guest' && announcements) {
 			// Acknowledge announcements
@@ -281,7 +271,7 @@
 
 	async function submit() {
 		checking = true;
-		let result = (await do_post()) as WelcomeResponse;
+		let result = await do_post();
 		checking = false;
 		if (result.notfound) {
 			feedback =
@@ -397,7 +387,6 @@
 		{:else if state == 'signin_ok'}
 			<SigninOk
 				{name}
-				{email}
 				{nfc_token_ids}
 				guest={person == 'guest'}
 				{announcements}

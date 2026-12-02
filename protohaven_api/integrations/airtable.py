@@ -741,22 +741,6 @@ def get_signins_between(start, end) -> Iterable[SignInEvent | None]:
             yield SignInEvent.from_airtable(rec)
 
 
-def insert_simple_survey_response(announcement_id, email, neon_id, response):
-    """Insert a survey response from the welcome page into Airtable"""
-    return insert_records(
-        [
-            {
-                "Announcement": [announcement_id],
-                "Email": email,
-                "Neon ID": neon_id,
-                "Response": response,
-            }
-        ],
-        "people",
-        "sign_in_survey_responses",
-    )
-
-
 def get_policy_sections():
     """Gets all sections of policy that require enforcement"""
     return get_all_records("policy_enforcement", "sections")
@@ -1074,8 +1058,10 @@ class AirtableCache(WarmDict):
 
             for r in row["fields"].get("Roles", []):
                 if r in roles:
-                    row["fields"]["rec_id"] = row["id"]
-                    yield row["fields"]
+                    yield {
+                        "Title": row["fields"].get("Title"),
+                        "Message": row["fields"].get("Message"),
+                    }
                     break
 
 

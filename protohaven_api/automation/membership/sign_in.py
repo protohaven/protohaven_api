@@ -560,12 +560,7 @@ def handle_announcements(last_ack, roles: list, clearances: list, is_active, tes
         roles.append("Testing")
     if is_active:
         roles.append("Member")
-    result = list(airtable.cache.announcements_after(last_ack, roles, set(clearances)))
-    # Don't send others' survey responses to the frontend
-    for a in result:
-        if "Sign-In Survey Responses" in a:
-            del a["Sign-In Survey Responses"]
-    return result
+    return list(airtable.cache.announcements_after(last_ack, roles, set(clearances)))
 
 
 def as_member(data, send):  # pylint: disable=too-many-statements,too-many-locals

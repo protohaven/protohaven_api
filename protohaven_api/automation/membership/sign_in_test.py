@@ -474,18 +474,18 @@ def test_format_violation_for_discord(mocker):
 
 
 def test_handle_announcements_recent_last_ack(mocker):
-    """Test announcements handling with a recent last_ack. Also test that survey responses are stripped"""
+    """Test announcements handling with a recent last_ack"""
     mocker.patch.object(
         s.airtable.cache,
         "announcements_after",
         return_value=[
-            {"name": "a", "Sign-In Survey Responses": [1, 2, 3]},
+            {"Title": "a", "Message": "msg"},
         ],
     )
     assert s.handle_announcements(
         "2025-02-01T00:00:00Z", [], ["General"], False, False
     ) == [
-        {"name": "a"},
+        {"Title": "a", "Message": "msg"},
     ]
 
 
@@ -673,7 +673,6 @@ def test_as_member_notfound(mocker):
         {
             "person": "member",
             "waiver_ack": True,
-            "referrer": "TEST",
             "email": "a@b.com",
             "dependent_info": "DEP_INFO",
         },

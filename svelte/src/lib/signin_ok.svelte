@@ -12,23 +12,13 @@
 		CardTitle,
 		CardSubtitle,
 		CardBody,
-		CardFooter,
-		Spinner,
 		Badge,
 		Tooltip
 	} from '@sveltestrap/sveltestrap';
-	import { post } from '$lib/api.ts';
-	import FetchError from '$lib/fetch_error.svelte';
 
 	type Announcement = {
 		Title: string;
 		Message: string;
-		Survey?: string;
-		rec_id: string | number;
-		response: string;
-		submitting: boolean;
-		submit_ok: boolean;
-		promise: Promise<unknown>;
 	};
 
 	type Violation = {
@@ -60,7 +50,6 @@
 	export let announcements: Announcement[] = [];
 	export let violations: Violation[] = [];
 	export let reservations: Reservation[] = [];
-	export let email: string | null;
 	export let nfc_token_ids: string[] = [];
 	export let enable_nfc_enroll = false;
 
@@ -73,23 +62,6 @@
 	}
 	addEventListener('keypress', extendTimer);
 	addEventListener('mousemove', extendTimer);
-
-	function submitAnnouncementResponse(a: Announcement): Promise<unknown> {
-		a.submitting = true;
-		a.submit_ok = false;
-		announcements = announcements; // Force UI rerender
-		a.promise = post('/welcome/survey_response', {
-			rec_id: a.rec_id,
-			email,
-			response: a.response
-		})
-			.then(() => (a.submit_ok = true))
-			.finally(() => {
-				a.submitting = false;
-				announcements = announcements; // Force UI rerender
-			});
-		return a.promise;
-	}
 
 	// Group reservations by owner and area
 	$: groupedReservations = ((): [ReservationGroup, ReservationGroup] => {
@@ -186,43 +158,10 @@
 	{#if announcements.length > 0}
 		{#each announcements as a}
 			<Card class="m-2">
-				<CardHeader
-					><CardTitle>
-						{#if a.Survey}
-							<strong>Response Requested: </strong>
-						{/if}
-						{a.Title}
-					</CardTitle></CardHeader
-				>
+				<CardHeader><CardTitle>{a.Title}</CardTitle></CardHeader>
 				<CardBody>
 					<div class="announcement-message">{a.Message}</div>
-					{#if a.Survey == 'Text'}
-						<Input
-							type="text"
-							placeholder="(Optional) please type a response"
-							bind:value={a.response}
-							disabled={a.submitting || a.submit_ok}
-						></Input>
-					{/if}
 				</CardBody>
-				{#if a.Survey}
-					<CardFooter>
-						<Button
-							on:click={() => submitAnnouncementResponse(a)}
-							color="primary"
-							disabled={a.submitting || a.submit_ok || !a.response}>Submit</Button
-						>
-						{#await a.promise}
-							<Spinner />
-						{:then}
-							{#if a.submit_ok}
-								<em>Thanks for your response!</em>
-							{/if}
-						{:catch error}
-							<FetchError {error} nohelp />
-						{/await}
-					</CardFooter>
-				{/if}
 			</Card>
 		{/each}
 	{/if}
