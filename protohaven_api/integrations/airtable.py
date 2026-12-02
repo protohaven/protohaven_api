@@ -370,6 +370,7 @@ def fetch_instructor_capabilities(neon_id):
             "direct_deposit": f.get("Direct Deposit Info"),
             "bio": f.get("Bio"),
             "classes": [],
+            "private_instruction": [],
             "profile_pic": None,
         }
         log.info(str(row))
@@ -378,6 +379,8 @@ def fetch_instructor_capabilities(neon_id):
             result["classes"] = {
                 str(c[0]): c[1] for c in zip(class_ids, f["Name (from Class)"])
             }
+        if "Private Instruction" in f.keys():
+            result["private_instruction"] = _idref(row, "Private Instruction")
 
         img = (f.get("Profile Pic") or [{"url": None}])[0]
         if img:
@@ -459,6 +462,47 @@ def get_instructor_log_tool_codes():
     """Fetch tool codes used in the instructor log form"""
     codes = get_all_records("class_automation", "clearance_codes")
     return tuple(c["fields"]["Form Name"] for c in codes)
+
+
+def get_clearance_codes() -> list[dict[str, Any]]:
+    """Fetch clearance codes for private instruction preferences.
+
+    These records populate the options that instructors choose from, and the
+    selected record IDs are written to the linked Private Instruction field on
+    their Instructor Capabilities record.
+    """
+    result = []
+    for row in get_all_records("class_automation", "clearance_codes"):
+        fields = row["fields"]
+        result.append(
+            {
+                "id": str(row["id"]),
+                "code": fields.get("Code"),
+                "name": fields.get("Form Name") or fields.get("Code"),
+            }
+        )
+    return sorted(result, key=lambda c: (c["code"] or c["name"] or "").lower())
+
+
+def set_instructor_private_instruction(
+    record_id: str, clearance_code_ids: Iterable[str]
+) -> None:
+    """Set the Private Instruction field on an Instructor Capabilities record.
+
+    `clearance_code_ids` are record IDs from the Clearance Codes table.
+    """
+    status, content = update_record(
+        {
+            "Private Instruction": [_refid(str(c)) for c in clearance_code_ids],
+        },
+        "class_automation",
+        "capabilities",
+        record_id,
+    )
+    if status != 200:
+        raise RuntimeError(
+            f"Error updating private instruction for {record_id}: {content}"
+        )
 
 
 def respond_class_automation_schedule(eid: RecordID, pub: bool) -> ScheduledClass:
@@ -1070,6 +1114,7 @@ cache = AirtableCache()
 
 def get_all_instructor_capabilities_formatted():
     """Fetches and returns all instructor bios and photos from airtable/nocodb"""
+    clearance_code_names = {c["id"]: c["name"] for c in get_clearance_codes()}
     bios = []
     for inst in get_all_records("class_automation", "capabilities"):
         fields = inst["fields"]
@@ -1085,6 +1130,10 @@ def get_all_instructor_capabilities_formatted():
             "profile_pic": None,
             "classes": [],
             "clearances": fields.get("Clearances") or [],
+            "private_instruction": [],
+            "private_instruction_codes": fields.get("Code (from Private Instruction)")
+            or [],
+            "private_instruction_names": [],
             "discord_user": fields.get("Discord User"),
             "notes": fields.get("Notes"),
         }
@@ -1103,6 +1152,16 @@ def get_all_instructor_capabilities_formatted():
             bio["classes"] = {
                 str(c[0]): c[1] for c in zip(class_ids, fields["Name (from Class)"])
             }
+
+        # Handle private instruction tool links
+        if "Private Instruction" in fields.keys():
+            bio["private_instruction"] = _idref(inst, "Private Instruction")
+
+        bio["private_instruction_names"] = [
+            clearance_code_names[str(cc_id)]
+            for cc_id in bio["private_instruction"]
+            if str(cc_id) in clearance_code_names
+        ]
 
         bios.append(bio)
     return bios

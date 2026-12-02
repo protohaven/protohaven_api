@@ -24,6 +24,17 @@ function mountInstructorPage(profile: Record<string, unknown>) {
 	cy.intercept('GET', '**/instructor/class_details*', {
 		body: { schedule: [] }
 	}).as('classDetails');
+	cy.intercept('GET', '**/instructor/private_instruction*', {
+		body: {
+			options: [
+				{ id: 'cc1', code: 'WOD', name: 'Woodshop' },
+				{ id: 'cc2', code: 'MET', name: 'Metal Shop' }
+			],
+			selected: ['cc1'],
+			airtable_id: 'cap1',
+			neon_id: '123'
+		}
+	}).as('privateInstruction');
 	cy.mount(Page);
 }
 
@@ -50,6 +61,24 @@ describe('instructor dashboard', () => {
 
 		cy.get('i.bi-check-all').should('be.visible');
 		cy.get('i.bi-exclamation-triangle').should('not.exist');
+	});
+
+	it('shows private instruction preferences', () => {
+		mountInstructorPage({
+			active_membership: 'OK',
+			capabilities_listed: 'OK',
+			paperwork: 'OK',
+			discord_user: 'OK'
+		});
+
+		cy.get('a[href="#private_instruction"]').click();
+		cy.wait('@privateInstruction');
+
+		cy.contains(
+			'Select the tools you are able and willing to provide private instruction on.'
+		).should('be.visible');
+		cy.get('#private-instruction-cc1').should('be.checked');
+		cy.get('#private-instruction-cc2').should('not.be.checked');
 	});
 
 	it('shows read-only logged hours with a submission callout', () => {

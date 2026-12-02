@@ -132,6 +132,31 @@ def resolve_id_and_email(request_email: str | None) -> tuple[str, str, Response]
     return email, nid, None
 
 
+def _resolve_instructor_email() -> tuple[Optional[str], Optional[Response]]:
+    """Resolve the instructor email being viewed/edited.
+
+    Admins, education leads, and staff may pass an `email` URL parameter to
+    view or edit another instructor's preferences. Everyone else is limited
+    to their own session email.
+    """
+    target_email = request.args.get("email")
+    if target_email is not None:
+        ue = user_email().strip().lower()
+        if ue != target_email.strip().lower() and not am_role(
+            Role.ADMIN, Role.EDUCATION_LEAD, Role.STAFF
+        ):
+            return None, Response(
+                "Access Denied for admin parameter `email`", status=401
+            )
+        email = target_email
+    else:
+        email = user_email()
+        if not email:
+            return None, Response("You are not logged in.", status=401)
+
+    return email.strip().lower(), None
+
+
 @page.route("/instructor/class/templates")
 @require_login_role(
     Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
@@ -264,6 +289,71 @@ def instructor_about():
             f"Instructor data not found for email {email.lower()}", status=404
         )
     return get_instructor_readiness(inst)
+
+
+def _get_private_instruction_neon_id(
+    email: str,
+) -> tuple[Optional[str], Optional[Response]]:
+    """Resolve an instructor email to a Neon ID for private instruction edits."""
+    members = list(neon.search_members_by_email(email))
+    if len(members) == 0:
+        return None, Response(
+            f"No Neon accounts with email {email.lower()}", status=404
+        )
+    return members[0].neon_id, None
+
+
+@page.route("/instructor/private_instruction", methods=["GET"])
+@require_login_role(
+    Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
+)
+def instructor_private_instruction():
+    """Fetch private instruction options and the instructor's current selections."""
+    email, err = _resolve_instructor_email()
+    if err:
+        return err
+
+    neon_id, err = _get_private_instruction_neon_id(email)
+    if err:
+        return err
+
+    caps = airtable.fetch_instructor_capabilities(neon_id) or {}
+    return {
+        "options": airtable.get_clearance_codes(),
+        "selected": caps.get("private_instruction") or [],
+        "airtable_id": caps.get("id"),
+        "neon_id": neon_id,
+    }
+
+
+@page.route("/instructor/private_instruction", methods=["POST"])
+@require_login_role(
+    Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
+)
+def set_instructor_private_instruction():
+    """Update the instructor's private instruction tool preferences."""
+    email, err = _resolve_instructor_email()
+    if err:
+        return err
+
+    data = request.json or {}
+    if "private_instruction" not in data or not isinstance(
+        data["private_instruction"], list
+    ):
+        return Response("`private_instruction` list required in JSON body", status=400)
+
+    neon_id, err = _get_private_instruction_neon_id(email)
+    if err:
+        return err
+
+    caps = airtable.fetch_instructor_capabilities(neon_id)
+    if not caps or not caps.get("id"):
+        return Response(
+            f"Instructor capabilities record not found for {email}", status=404
+        )
+
+    airtable.set_instructor_private_instruction(caps["id"], data["private_instruction"])
+    return {"success": True}
 
 
 @page.route("/instructor")
@@ -537,22 +627,7 @@ def cancel_class():
 
 def _resolve_submissions_email() -> tuple[Optional[str], Optional[Response]]:
     """Resolve the instructor email whose submissions should be returned."""
-    target_email = request.args.get("email")
-    if target_email is not None:
-        ue = user_email()
-        if ue != target_email and not am_role(
-            Role.ADMIN, Role.EDUCATION_LEAD, Role.STAFF
-        ):
-            return None, Response(
-                "Access Denied for admin parameter `email`", status=401
-            )
-        email = target_email
-    else:
-        email = user_email()
-        if not email:
-            return None, Response("You are not logged in.", status=401)
-
-    return email.strip().lower(), None
+    return _resolve_instructor_email()
 
 
 def _sub_value(sub: dict, *keys: str) -> Any:

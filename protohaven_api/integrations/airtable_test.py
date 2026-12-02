@@ -686,6 +686,7 @@ def test_fetch_instructor_capabilities(mocker):
                 "Bio": "bio",
                 "Class": ["c1", "c2"],
                 "Name (from Class)": ["Wood", "Metal"],
+                "Private Instruction": ["cc1", "cc2"],
                 "Profile Pic": [{"url": "https://img.example/p.jpg"}],
             },
         },
@@ -694,6 +695,7 @@ def test_fetch_instructor_capabilities(mocker):
     got = a.fetch_instructor_capabilities("123")
     assert got["id"] == "cap1"
     assert got["classes"] == {"c1": "Wood", "c2": "Metal"}
+    assert got["private_instruction"] == ["cc1", "cc2"]
     assert got["profile_pic"] == "https://img.example/p.jpg"
     assert a.fetch_instructor_capabilities("nope") is None
 
@@ -765,6 +767,45 @@ def test_get_instructor_log_tool_codes(mocker):
     )
     assert a.get_instructor_log_tool_codes() == ("SBL",)
     a.get_instructor_log_tool_codes.cache_clear()
+
+
+def test_get_clearance_codes(mocker):
+    """Clearance code options are sorted and include their record IDs"""
+    mocker.patch.object(
+        a,
+        "get_all_records",
+        return_value=[
+            {"id": "cc2", "fields": {"Code": "WOD", "Form Name": "Woodshop"}},
+            {"id": "cc1", "fields": {"Code": "MET", "Form Name": "Metal Shop"}},
+            {"id": "cc3", "fields": {"Code": None, "Form Name": "Lathe"}},
+        ],
+    )
+    assert a.get_clearance_codes() == [
+        {"id": "cc3", "code": None, "name": "Lathe"},
+        {"id": "cc1", "code": "MET", "name": "Metal Shop"},
+        {"id": "cc2", "code": "WOD", "name": "Woodshop"},
+    ]
+
+
+def test_set_instructor_private_instruction(mocker):
+    """Private instruction updates convert IDs to linked record format"""
+    update = mocker.patch.object(a, "update_record", return_value=(200, "ok"))
+    mocker.patch.object(a, "_refid", side_effect=["ref1", "ref2"])
+    a.set_instructor_private_instruction("cap1", ["cc1", "cc2"])
+    update.assert_called_once_with(
+        {"Private Instruction": ["ref1", "ref2"]},
+        "class_automation",
+        "capabilities",
+        "cap1",
+    )
+
+
+def test_set_instructor_private_instruction_raises_on_error(mocker):
+    """Private instruction update surfaces Airtable errors"""
+    mocker.patch.object(a, "update_record", return_value=(400, "boom"))
+    mocker.patch.object(a, "_refid", return_value="ref1")
+    with pytest.raises(RuntimeError, match="boom"):
+        a.set_instructor_private_instruction("cap1", ["cc1"])
 
 
 def test_respond_class_automation_schedule(mocker):
@@ -1124,6 +1165,13 @@ def test_get_all_instructor_capabilities_formatted(mocker):
     mocker.patch.object(a, "get_config", return_value="http://nocodb")
     mocker.patch.object(
         a,
+        "get_clearance_codes",
+        return_value=[
+            {"id": "cc1", "code": "WOD", "name": "Woodshop"},
+        ],
+    )
+    mocker.patch.object(
+        a,
         "get_all_records",
         return_value=[
             {
@@ -1140,6 +1188,8 @@ def test_get_all_instructor_capabilities_formatted(mocker):
                     "Class": ["c1"],
                     "Name (from Class)": ["Wood"],
                     "Clearances": ["SBL"],
+                    "Private Instruction": ["cc1"],
+                    "Code (from Private Instruction)": ["WOD"],
                     "Discord User": "jane",
                     "Notes": "note",
                 },
@@ -1150,6 +1200,9 @@ def test_get_all_instructor_capabilities_formatted(mocker):
     assert got[0]["id"] == "inst1"
     assert got[0]["profile_pic"] == "http://nocodb/p.jpg"
     assert got[0]["classes"] == {"c1": "Wood"}
+    assert got[0]["private_instruction"] == ["cc1"]
+    assert got[0]["private_instruction_codes"] == ["WOD"]
+    assert got[0]["private_instruction_names"] == ["Woodshop"]
 
 
 def test_fetch_airtable_backup(mocker, tmp_path):

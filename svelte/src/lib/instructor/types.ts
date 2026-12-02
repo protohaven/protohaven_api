@@ -40,8 +40,24 @@ export interface InstructorCapability {
 	profile_pic?: string;
 	classes: Record<string, string>;
 	clearances: string[];
+	private_instruction?: string[];
+	private_instruction_codes?: string[];
+	private_instruction_names?: string[];
 	discord_user?: string;
 	notes?: string;
+}
+
+export interface ClearanceCodeOption {
+	id: string;
+	code?: string | null;
+	name?: string | null;
+}
+
+export interface PrivateInstructionData {
+	options: ClearanceCodeOption[];
+	selected: string[];
+	airtable_id?: string | null;
+	neon_id?: string | null;
 }
 
 export interface ClassTemplate {

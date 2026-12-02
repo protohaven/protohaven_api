@@ -20,6 +20,7 @@
 	import Scheduler from '$lib/instructor/scheduler.svelte';
 	import InstructorList from '$lib/instructor/instructor_list.svelte';
 	import ClassTemplates from '$lib/instructor/class_templates.svelte';
+	import PrivateInstruction from '$lib/instructor/private_instruction.svelte';
 	import FetchError from '$lib/fetch_error.svelte';
 	import { is_instructor_onboarded } from '$lib/instructor/types';
 	import type { InstructorListData } from '$lib/instructor/types';
@@ -61,6 +62,7 @@
 	const tab_titles: Record<string, string> = {
 		classes: 'Classes',
 		profile: 'Profile',
+		private_instruction: 'Private Instruction',
 		logged_hours: 'Logged Hours',
 		roster: 'Roster',
 		templates: 'Class Templates'
@@ -204,6 +206,9 @@
 			{/await}
 		</NavLink></NavItem
 	>
+	<NavItem
+		><NavLink href="#private_instruction" on:click={on_tab}>Private Instruction</NavLink></NavItem
+	>
 	<NavItem><NavLink href="#logged_hours" on:click={on_tab}>Logged Hours</NavLink></NavItem>
 	{#if admin}
 		<NavItem><NavLink href="#roster" on:click={on_tab}>Roster</NavLink></NavItem>
@@ -242,6 +247,11 @@
 					>
 
 					<ClassDetails email={p.email} {scheduler_open} />
+				{/if}
+
+				<!-- Private Instruction Tab -->
+				{#if activeTab === 'private_instruction'}
+					<PrivateInstruction email={p.email ?? ''} />
 				{/if}
 
 				<!-- Logged Hours Tab -->
