@@ -94,7 +94,7 @@ describe('signin_ok', () => {
 			}
 		});
 
-		cy.contains('Recommended Classes:').should('be.visible');
+		cy.contains('Upcoming:').should('be.visible');
 		cy.contains('Woodshop Basics').should('be.visible');
 		cy.contains('Wed, Jan 15, 10:00AM').should('be.visible');
 		cy.contains('Clearances earned: SBL').should('be.visible');

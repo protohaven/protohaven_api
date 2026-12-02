@@ -182,8 +182,8 @@
 	{#if recommendations.length > 0}
 		<Card class="m-2">
 			<CardHeader>
-				<CardTitle>Recommended Classes:</CardTitle>
-				<CardSubtitle>Upcoming Eventbrite events you might be interested in.</CardSubtitle>
+				<CardTitle>Upcoming:</CardTitle>
+				<CardSubtitle>Events you might be interested in.</CardSubtitle>
 			</CardHeader>
 			<CardBody>
 				{#each recommendations as rec}

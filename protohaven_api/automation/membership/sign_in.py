@@ -677,7 +677,7 @@ def as_member(data, send):  # pylint: disable=too-many-statements,too-many-local
         notify_async(f"Error checking storage (member #{data['email']}) - see log")
 
     try:
-        send("Finding recommended classes...", 75)
+        send("Checking upcoming events...", 75)
         result["recommendations"] = handle_recommendations(
             data["email"], meta["clearances"], now=tznow()
         )
