@@ -203,7 +203,7 @@ def techs_area_leads():
 
 DEFAULT_FORECAST_LEN = 14
 MAX_FORECAST_LEN = 60
-FORECAST_CACHE_TTL_SEC = 60
+FORECAST_CACHE_TTL_SEC = 600
 
 
 class _ForecastCache:
