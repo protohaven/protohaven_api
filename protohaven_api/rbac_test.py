@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock
 
 import pytest
+from flask import Blueprint
 
 from protohaven_api import rbac
 from protohaven_api.integrations.models import Role
@@ -28,6 +29,33 @@ def test_require_login_ok(monkeypatch):
     fn = rbac.require_login(lambda: "called")
     result = fn()
     assert result == "called"
+
+
+def test_require_login_role_allows_route_decorated_above():
+    """require_login_role accepts the supported route-then-role decorator order"""
+    rbac.set_rbac(False)
+    page = Blueprint("test", __name__)
+
+    @page.route("/correct")
+    @rbac.require_login_role(Role.ADMIN)
+    def view():
+        return "ok"
+
+    assert view() == "ok"
+
+
+def test_require_login_role_asserts_when_applied_above_route():
+    """require_login_role raises if it is applied above page.route"""
+    page = Blueprint("test", __name__)
+
+    with pytest.raises(
+        AssertionError, match="@require_login_role must be applied below @page.route"
+    ):
+
+        @rbac.require_login_role(Role.ADMIN)
+        @page.route("/wrong")
+        def view():
+            return "bad"
 
 
 def test_require_login_role_techlead_on_tech(mocker):

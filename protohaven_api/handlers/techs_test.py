@@ -11,6 +11,13 @@ from protohaven_api.rbac import set_rbac
 from protohaven_api.testing import MatchStr, d, fixture_client, setup_session
 
 
+@pytest.fixture(autouse=True)
+def clear_forecast_cache():
+    tl._forecast_cache.clear()
+    yield
+    tl._forecast_cache.clear()
+
+
 @pytest.fixture()
 def tech_client(client):
     setup_session(client, [Role.SHOP_TECH])
@@ -120,25 +127,85 @@ def test_techs_forecast_unprivileged(mocker, client):
     resp = client.get("/techs/forecast")
     assert resp.status_code == 200
     mock_generate.assert_called_once_with(
-        d(0), tl.DEFAULT_FORECAST_LEN, include_pii=False
+        d(0),
+        tl.DEFAULT_FORECAST_LEN,
+        include_pii=False,
+        include_contact_info=False,
     )
 
     # Test with date parameter
+    tl._forecast_cache.clear()
     mock_generate.reset_mock()
     client.get("/techs/forecast?date=" + d(0).isoformat())
     mock_generate.assert_called_once_with(
-        d(0), tl.DEFAULT_FORECAST_LEN, include_pii=False
+        d(0),
+        tl.DEFAULT_FORECAST_LEN,
+        include_pii=False,
+        include_contact_info=False,
     )
 
     # Test with custom days
+    tl._forecast_cache.clear()
     mock_generate.reset_mock()
     client.get("/techs/forecast?days=7")
-    mock_generate.assert_called_once_with(d(0), 7, include_pii=False)
+    mock_generate.assert_called_once_with(
+        d(0), 7, include_pii=False, include_contact_info=False
+    )
 
     # Test with invalid days
     resp = client.get("/techs/forecast?days=0")
     assert resp.status_code == 400
     assert b"Nonzero days required" in resp.data
+
+    # Test with excessive days
+    resp = client.get(f"/techs/forecast?days={tl.MAX_FORECAST_LEN + 1}")
+    assert resp.status_code == 400
+    assert b"must not exceed" in resp.data
+
+
+def test_techs_forecast_caches_identical_requests(mocker, client):
+    """Identical forecast requests reuse the TTL cache."""
+    mock_generate = mocker.patch.object(
+        tl.tauto, "generate", return_value={"calendar_view": []}
+    )
+    mocker.patch.object(tl, "tznow", return_value=d(0))
+
+    client.get("/techs/forecast")
+    client.get("/techs/forecast")
+
+    mock_generate.assert_called_once()
+
+
+def test_techs_forecast_cache_invalidated_on_override(mocker, tech_client):
+    """Saving an override invalidates the cached calendar."""
+    mock_generate = mocker.patch.object(
+        tl.tauto, "generate", return_value={"calendar_view": []}
+    )
+    mocker.patch.object(tl, "tznow", return_value=d(0))
+    mocker.patch.object(tl.airtable, "get_forecast_override", return_value=None)
+    mocker.patch.object(
+        tl.airtable, "set_forecast_override", return_value=(200, "Success")
+    )
+    mocker.patch.object(tl.comms, "send_discord_message")
+
+    tech_client.get("/techs/forecast")
+    assert mock_generate.call_count == 1
+
+    rep = tech_client.post(
+        "/techs/forecast/override",
+        json={
+            "fullname": "John Doe",
+            "date": "2025-01-01",
+            "ap": "AM",
+            "techs": ["Tech1"],
+            "orig": [],
+            "received_at": "2025-01-01T12:00:00.000Z",
+        },
+    )
+    assert rep.status_code == 200
+
+    tech_client.get("/techs/forecast")
+    assert mock_generate.call_count == 2
 
 
 def test_techs_forecast_as_tech(mocker, tech_client):
@@ -165,7 +232,10 @@ def test_techs_forecast_as_tech(mocker, tech_client):
     mocker.patch.object(tl, "tznow", return_value=d(0))
     resp = tech_client.get("/techs/forecast")
     mock_generate.assert_called_once_with(
-        d(0), tl.DEFAULT_FORECAST_LEN, include_pii=True
+        d(0),
+        tl.DEFAULT_FORECAST_LEN,
+        include_pii=True,
+        include_contact_info=False,
     )
     assert resp.json["calendar_view"][0] == {
         "AM": {"people": ["John Doe", "Jane Smith"]},
@@ -914,8 +984,21 @@ def test_techs_storage_subscriptions(mocker):
     )
     ws = mocker.MagicMock()
     tl.storage_sub_sock(ws)
-    resp = [json.loads(c.args[0]) for c in ws.send.mock_calls]
-    resp = [r for r in resp if "log_info" not in r]
+    messages = [json.loads(c.args[0]) for c in ws.send.mock_calls]
+    log_infos = [r["log_info"] for r in messages if "log_info" in r]
+    for expected in [
+        "Starting storage subscription fetch",
+        "Loaded Square subscription plans",
+        "Loaded Square customer directory",
+        "Loaded Square unpaid invoices",
+        "Loaded Airtable storage agreements",
+        "Fetched 1 plans, 1 customers, 1 unpaid invoices, and 0 Airtable agreements",
+        "Fetching Square subscriptions",
+        "Loaded 2 Square subscriptions",
+        "Done",
+    ]:
+        assert expected in log_infos
+    resp = [r for r in messages if "log_info" not in r]
     assert resp == [
         {
             "id": "111",

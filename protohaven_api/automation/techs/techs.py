@@ -4,6 +4,7 @@ import datetime
 import logging
 import re
 from collections import defaultdict
+from concurrent import futures
 from typing import NotRequired, Optional, TypedDict, cast
 
 from holidays.countries.united_states import UnitedStates
@@ -84,18 +85,30 @@ def _calendar_badge_color(num_people):
     return "danger"
 
 
-def _resolve_name_to_member(name: str) -> Member | None:
+def _name_key(name: str) -> str:
+    """Normalize a tech name for local map lookups."""
+    return re.sub(r" +", " ", re.sub(r"\(.*\)", "", name)).strip().lower()
+
+
+def _resolve_name_to_member(
+    name: str, member_map: dict[str, Member] | None = None
+) -> Member | None:
     """Resolve a tech name string to a Member object.
-    Returns None if not found in Neon (guest tech)."""
-    name = re.sub(r"\(.*\)", "", name)  # remove pronouns for matching purposes
-    name = re.sub(r" +", " ", name)  # prevent double-space issues
-    mm = list(neon.cached_find_best_match(name))
+
+    Prefers the already-fetched shop tech member map when available, then
+    falls back to Neon's fuzzy member cache. Returns None if not found in
+    Neon (guest tech)."""
+    key = _name_key(name)
+    if member_map and key in member_map:
+        return member_map[key]
+
+    mm = list(neon.cached_find_best_match(key))
     log.info(f"Seeking match for tech {name}")
     for m in mm:
         # Checking with removed pronouns
         candidate = re.sub(r"\(.*\)", "", m.name).strip().lower()
         log.info(f"Candidate {candidate} vs {name.strip().lower()}")
-        if candidate == name.strip().lower():
+        if candidate == key:
             return mm[0]
     return None
 
@@ -127,47 +140,45 @@ def _is_delta_format(entries: list[str]) -> bool:
 
 
 def _apply_delta_overrides(
-    shift_people: list[Member], ovr_entries: list[str]
+    shift_people: list[Member],
+    ovr_entries: list[str],
+    member_map: dict[str, Member] | None = None,
 ) -> list[Member]:
     """Apply delta-format overrides on top of shift_people.
 
     Entries are '+' for additions, '-' for removals."""
     result: list[Member] = list(shift_people)
-    names_lower = {p.name.strip().lower() for p in result}
+    names_lower = {_name_key(p.name) for p in result}
 
     for entry in ovr_entries:
         if not entry:
             continue
         prefix = entry[0]
         name = entry[1:].strip()
-        raw_name = re.sub(r"\(.*\)", "", name).strip().lower()
+        raw_name = _name_key(name)
 
         if prefix == "+" and raw_name not in names_lower:
-            member = _resolve_name_to_member(name)
+            member = _resolve_name_to_member(name, member_map)
             if member is None:
                 member = _create_guest_member(name)
             result.append(member)
             names_lower.add(raw_name)
         elif prefix == "-":
-            result = [
-                p
-                for p in result
-                if re.sub(r"\(.*\)", "", p.name).strip().lower() != raw_name
-            ]
-            names_lower = {
-                re.sub(r"\(.*\)", "", p.name).strip().lower() for p in result
-            }
+            result = [p for p in result if _name_key(p.name) != raw_name]
+            names_lower = {_name_key(p.name) for p in result}
 
     return result
 
 
-def _resolve_legacy_overrides(ovr_entries: list[str]) -> list[Member]:
+def _resolve_legacy_overrides(
+    ovr_entries: list[str], member_map: dict[str, Member] | None = None
+) -> list[Member]:
     """Resolve legacy (absolute) override entries into Member objects."""
     result: list[Member] = []
     for p in ovr_entries:
         p_clean = re.sub(r"\(.*\)", "", p)  # remove pronouns
-        p_clean = re.sub(r" +", " ", p_clean)  # prevent double-space
-        member = _resolve_name_to_member(p_clean)
+        p_clean = re.sub(r" +", " ", p_clean).strip()  # prevent double-space
+        member = _resolve_name_to_member(p_clean, member_map)
         if member is None:
             member = _create_guest_member(p_clean)
         result.append(member)
@@ -178,6 +189,7 @@ def resolve_overrides(
     overrides: dict[str, airtable.ForecastOverride],
     shift: str,
     shift_people: list[Member],
+    member_map: dict[str, Member] | None = None,
 ) -> tuple[str | None, list[Member], str | None]:
     """Translate overrides into Member instances.
 
@@ -197,13 +209,21 @@ def resolve_overrides(
         return None, [], None
 
     if _is_delta_format(ovr_entries):
-        return ovr_id, _apply_delta_overrides(shift_people, ovr_entries), ovr_editor
+        return (
+            ovr_id,
+            _apply_delta_overrides(shift_people, ovr_entries, member_map),
+            ovr_editor,
+        )
 
-    return ovr_id, _resolve_legacy_overrides(ovr_entries), ovr_editor
+    return ovr_id, _resolve_legacy_overrides(ovr_entries, member_map), ovr_editor
 
 
 def create_calendar_view(  # pylint: disable=too-many-locals, too-many-nested-blocks
-    start_date, shift_map, overrides, forecast_len
+    start_date,
+    shift_map,
+    overrides,
+    forecast_len,
+    member_map: dict[str, Member] | None = None,
 ) -> CalendarView:
     """Create a calendar view of tech shifts, respecting overrides and holidays"""
     calendar_view: CalendarView = []
@@ -227,7 +247,7 @@ def create_calendar_view(  # pylint: disable=too-many-locals, too-many-nested-bl
                     shift_people.append(p)
 
             ovr_id, ovr_people, ovr_editor = resolve_overrides(
-                overrides, f"{dstr} {ap}", shift_people
+                overrides, f"{dstr} {ap}", shift_people, member_map
             )
 
             final_people = ovr_people if ovr_id else shift_people
@@ -259,11 +279,20 @@ def create_calendar_view(  # pylint: disable=too-many-locals, too-many-nested-bl
     return calendar_view
 
 
-def generate(date, forecast_len, include_pii=False):
+def generate(
+    date,
+    forecast_len,
+    include_pii=False,
+    include_contact_info=None,
+):
     """Provide advance notice of the level of staffing of tech shifts"""
+    if include_contact_info is None:
+        # Preserve historical include_pii=True behavior for callers that
+        # still expect the old, wider field set.
+        include_contact_info = include_pii
+
     tech_fields = [
         "First Name",
-        neon.CustomField.AREA_LEAD,
         neon.CustomField.SHOP_TECH_SHIFT,
         neon.CustomField.SHOP_TECH_FIRST_DAY,
         neon.CustomField.SHOP_TECH_LAST_DAY,
@@ -273,6 +302,9 @@ def generate(date, forecast_len, include_pii=False):
             "Last Name",
             "Preferred Name",
             neon.CustomField.PRONOUNS,
+        ]
+    if include_contact_info:
+        tech_fields += [
             "Email 1",
             neon.CustomField.CLEARANCES,
             neon.CustomField.INTEREST,
@@ -280,12 +312,29 @@ def generate(date, forecast_len, include_pii=False):
         ]
 
     date = date.replace(hour=0, minute=0, second=0, microsecond=0)
-    overrides = dict(airtable.get_forecast_overrides(include_pii))
-    techs = list(neon.search_members_with_role(Role.SHOP_TECH, tech_fields))
+    end = (date + datetime.timedelta(days=forecast_len - 1)).replace(
+        hour=23, minute=59, second=59, microsecond=999999
+    )
+
+    with futures.ThreadPoolExecutor(max_workers=2) as ex:
+        overrides_future = ex.submit(
+            lambda: dict(
+                airtable.get_forecast_overrides(include_pii, start=date, end=end)
+            )
+        )
+        techs_future = ex.submit(
+            lambda: list(neon.search_members_with_role(Role.SHOP_TECH, tech_fields))
+        )
+        overrides = overrides_future.result()
+        techs = techs_future.result()
+
     shift_map = defaultdict(list)
+    member_map = {_name_key(t.name): t for t in techs if t.name}
     for t in techs:
         shift_map[t.shop_tech_shift].append(t)
 
     return {
-        "calendar_view": create_calendar_view(date, shift_map, overrides, forecast_len),
+        "calendar_view": create_calendar_view(
+            date, shift_map, overrides, forecast_len, member_map
+        ),
     }

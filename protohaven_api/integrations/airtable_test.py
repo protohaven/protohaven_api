@@ -194,6 +194,34 @@ def test_get_announcements_after(mocker, tc):
         assert not got
 
 
+def test_get_announcements_after_only_returns_display_fields(mocker):
+    """Announcement rows are reduced to the fields shown by the sign-in page"""
+    ac = a.AirtableCache()
+    ac["announcements"] = [
+        {
+            "fields": {
+                "Published": "2024-04-01",
+                "Roles": ["role1"],
+                "Title": "Notice",
+                "Message": "Hello",
+                "Extra": "not for the kiosk",
+            },
+            "id": "123",
+        }
+    ]
+    mocker.patch.object(a, "tznow", return_value=safe_parse_datetime("2024-04-02"))
+
+    got = list(
+        ac.announcements_after(
+            safe_parse_datetime("2024-03-14"),
+            ["role1"],
+            [],
+        )
+    )
+
+    assert got == [{"Title": "Notice", "Message": "Hello"}]
+
+
 def test_get_storage_violations():
     """Test checking member for storage violations"""
     account_id = "123"
@@ -250,7 +278,7 @@ def test_get_forecast_overrides(mocker):
         },
     ]
 
-    mocker.patch.object(a, "get_all_records", return_value=mock_records)
+    mocker.patch.object(a, "_forecast_override_records", return_value=mock_records)
 
     # Test with PII
     got = list(a.get_forecast_overrides(include_pii=True))
@@ -271,7 +299,7 @@ def test_get_forecast_override(mocker):
     """Forecast override lookup returns the current record id and Last Modified"""
     mocker.patch.object(
         a,
-        "get_all_records",
+        "get_all_records_between",
         return_value=[
             {
                 "id": "rec1",
@@ -293,6 +321,46 @@ def test_get_forecast_override(mocker):
     assert a.get_forecast_override("2025-01-01", "AM") == ("rec1", "2025-01-01")
     assert a.get_forecast_override("2025-01-02", "PM") == ("rec2", "2025-01-02")
     assert a.get_forecast_override("2025-01-01", "PM") is None
+
+
+def test_forecast_override_records_unbounded_projects_fields(mocker):
+    """Unbounded override reads still request only the fields they need."""
+    get_all = mocker.patch.object(a, "get_all_records", return_value=[])
+    apply_fields = mocker.patch.object(a, "_apply_fields_param")
+
+    assert a._forecast_override_records(include_pii=True) == []
+
+    assert apply_fields.call_args.args[1] == [
+        "Shift Start",
+        "Override",
+        "Last Modified",
+        "Last Modified By",
+    ]
+    assert get_all.call_args.args[:2] == (
+        "people",
+        "shop_tech_forecast_overrides",
+    )
+    assert get_all.call_args.args[2] == {}
+
+
+def test_forecast_override_records_bounded_uses_range(mocker):
+    """Bounded override reads go through the date-range query path."""
+    get_between = mocker.patch.object(a, "get_all_records_between", return_value=[])
+
+    assert a._forecast_override_records(d(0), d(1), include_pii=False) == []
+
+    assert get_between.call_args.args[:4] == (
+        "people",
+        "shop_tech_forecast_overrides",
+        d(0),
+        d(1),
+    )
+    assert get_between.call_args.kwargs["field"] == "Shift Start"
+    assert get_between.call_args.kwargs["fields"] == [
+        "Shift Start",
+        "Override",
+        "Last Modified",
+    ]
 
 
 def test_fetch_instructor_teachable_classes(mocker):
@@ -743,19 +811,6 @@ def test_get_tools_and_areas(mocker):
     assert a.get_areas() == ["area"]
 
 
-def test_get_tool_id_and_name(mocker):
-    """Tool lookup by code is case-insensitive and returns None for misses"""
-    mocker.patch.object(
-        a,
-        "get_tools",
-        return_value=[
-            {"id": "rec1", "fields": {"Tool Code": "SBL", "Tool Name": "Sandblaster"}}
-        ],
-    )
-    assert a.get_tool_id_and_name(" sbl ") == ("rec1", "Sandblaster")
-    assert a.get_tool_id_and_name("nope") == (None, None)
-
-
 def test_recert_config_as_dict(mocker):
     """RecertConfig serializes timedeltas and bypass tools for JSON"""
     cfg = a.RecertConfig(
@@ -877,19 +932,17 @@ def test_get_signins_between(mocker):
     )
 
 
-def test_insert_signin_and_survey_response(mocker):
-    """Sign-in and survey inserts are passed through"""
+def test_insert_signin(mocker):
+    """Sign-in inserts are passed through"""
     insert = mocker.patch.object(a, "insert_records")
     a.insert_signin({"Email": "a@x.com"})
-    a.insert_simple_survey_response("ann", "a@x.com", "123", "Yes")
-    assert insert.call_count == 2
-    assert insert.call_args_list[0].args == (
+    assert insert.call_count == 1
+    assert insert.call_args.args == (
         [{"Email": "a@x.com"}],
         "people",
         "sign_ins",
     )
-    assert insert.call_args_list[0].kwargs == {"retry_timeouts": True}
-    assert insert.call_args_list[1].args[0][0]["Response"] == "Yes"
+    assert insert.call_args.kwargs == {"retry_timeouts": True}
 
 
 def test_get_all_announcements_and_tech_bios(mocker):

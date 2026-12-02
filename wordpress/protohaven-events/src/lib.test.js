@@ -1,4 +1,4 @@
-import { dateFromInputValue, extraFromName, fetch_events, LEVELS, process } from './lib';
+import { dateEndFromInputValue, dateFromInputValue, ET_TIME_ZONE, extraFromName, fetch_events, LEVELS, process } from './lib';
 
 describe('extraFromName', () => {
 	test('parses area, level, title, and parenthetical suffix', () => {
@@ -38,19 +38,46 @@ describe('LEVELS', () => {
 	});
 });
 
+function easternParts(d) {
+	const parts = new Intl.DateTimeFormat('en-US', {
+		timeZone: ET_TIME_ZONE,
+		year: 'numeric',
+		month: '2-digit',
+		day: '2-digit',
+		hour: '2-digit',
+		minute: '2-digit',
+		second: '2-digit',
+		hour12: false,
+	}).formatToParts(d);
+	return Object.fromEntries(parts.map((p) => [p.type, p.value]));
+}
+
 describe('dateFromInputValue', () => {
 	test('returns null for an empty value', () => {
 		expect(dateFromInputValue('')).toBeNull();
 		expect(dateFromInputValue(null)).toBeNull();
 	});
 
-	test('parses yyyy-mm-dd as local midnight', () => {
+	test('parses yyyy-mm-dd as midnight in Eastern time', () => {
 		const d = dateFromInputValue('2024-10-24');
-		expect(d.getFullYear()).toBe(2024);
-		expect(d.getMonth()).toBe(9); // October is zero-indexed
-		expect(d.getDate()).toBe(24);
-		expect(d.getHours()).toBe(0);
-		expect(d.getMinutes()).toBe(0);
+		const parts = easternParts(d);
+		expect(parts.year).toBe('2024');
+		expect(parts.month).toBe('10');
+		expect(parts.day).toBe('24');
+		expect(parts.hour).toBe('00');
+		expect(parts.minute).toBe('00');
+		expect(parts.second).toBe('00');
+	});
+
+	test('parses yyyy-mm-dd end dates as the last millisecond in Eastern time', () => {
+		const d = dateEndFromInputValue('2024-10-24');
+		const parts = easternParts(d);
+		expect(parts.year).toBe('2024');
+		expect(parts.month).toBe('10');
+		expect(parts.day).toBe('24');
+		expect(parts.hour).toBe('23');
+		expect(parts.minute).toBe('59');
+		expect(parts.second).toBe('59');
 	});
 });
 

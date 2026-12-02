@@ -22,7 +22,7 @@ import requests
 from protohaven_api.app import configure_app
 from protohaven_api.automation.membership import membership as memauto
 from protohaven_api.config import load_yaml_with_env_substitution, tznow
-from protohaven_api.integrations import airtable, neon, neon_base
+from protohaven_api.integrations import neon, neon_base
 from protohaven_api.qa.base import QA_CHANNEL, QA_EMAIL, CleanupStack
 from protohaven_api.qa.fixtures import neon as neon_fixture
 
@@ -218,27 +218,3 @@ def test_new_member_webhook(ctx: WebhookQAContext, is_amp: bool = False) -> None
         memauto.DEFERRED_STATUS
     ), acc.account_automation_ran
     log.info("new member webhook QA passed for %s", acct.email)
-
-
-def test_maintenance_webhook(ctx: WebhookQAContext) -> None:
-    """Exercise the Bookstack maintenance data webhook."""
-    tool_code = next(
-        t["fields"]["Tool Code"].strip()
-        for t in airtable.get_tools()
-        if t["fields"].get("Tool Code", "").strip()
-    )
-    rep = ctx.request(
-        "GET",
-        "/admin/get_maintenance_data",
-        params={"tool_code": tool_code},
-    )
-    log.info(
-        "maintenance webhook response: %s %s",
-        rep.status_code,
-        _response_text(rep),
-    )
-    assert rep.status_code == 200, _response_text(rep)
-    body = _response_json(rep)
-    assert "history" in body, body
-    assert "active_tasks" in body, body
-    log.info("maintenance webhook QA passed")

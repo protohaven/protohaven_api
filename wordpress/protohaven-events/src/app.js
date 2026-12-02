@@ -1,4 +1,4 @@
-import { get_event_tickets, process, fetch_events, LEVELS, dateFromInputValue } from './lib';
+import { get_event_tickets, process, fetch_events, LEVELS, dateFromInputValue, dateEndFromInputValue } from './lib';
 import {Item} from './item';
 import { useEffect, useState } from '@wordpress/element';
 
@@ -147,10 +147,7 @@ export function App( { imgSize, initialData } ) {
 				}}/>
 				&nbsp;to&nbsp;
 				<input type="date" id="ph-end" onChange={(e) => {
-					let to_date = dateFromInputValue(e.target.value);
-					if (to_date) {
-						to_date.setHours(23, 59, 59, 999); // Inclusive
-					}
+					const to_date = dateEndFromInputValue(e.target.value);
 					setFilters({...filters, to_date});
 				}}/>
 			</div>

@@ -208,7 +208,7 @@ Theme::listen(ThemeEvents::WEB_MIDDLEWARE_BEFORE, function(Request $request) {
     // and would dump the user on a bare JSON page after OAuth login.
     $path = request()->path();
     $isApiPath = preg_match(
-        '#^(approvals/[^/]+/[^/]+/\d+|maintenance_history|maintenance_data|class_docs_report|tool_docs_report|backups/dump_)#',
+        '#^(approvals/[^/]+/[^/]+/\d+|maintenance_data|class_docs_report|tool_docs_report|backups/dump_)#',
         $path
     );
     if (!$isApiPath) {

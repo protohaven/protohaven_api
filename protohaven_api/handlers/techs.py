@@ -5,6 +5,8 @@ import datetime
 import json
 import logging
 import re
+import threading
+import time
 from collections import defaultdict
 from concurrent import futures
 from functools import lru_cache
@@ -200,6 +202,42 @@ def techs_area_leads():
 
 
 DEFAULT_FORECAST_LEN = 14
+MAX_FORECAST_LEN = 60
+FORECAST_CACHE_TTL_SEC = 600
+
+
+class _ForecastCache:
+    """Small thread-safe TTL cache for forecast responses."""
+
+    def __init__(self, ttl_sec: float):
+        self.ttl_sec = ttl_sec
+        self.data: dict[Any, tuple[Any, float]] = {}
+        self.lock = threading.Lock()
+
+    def get(self, key):
+        """Return a cached value, or None when missing/expired."""
+        with self.lock:
+            entry = self.data.get(key)
+            if entry is None:
+                return None
+            value, expires = entry
+            if time.monotonic() < expires:
+                return value
+            self.data.pop(key, None)
+            return None
+
+    def set(self, key, value):
+        """Store a value with the configured TTL."""
+        with self.lock:
+            self.data[key] = (value, time.monotonic() + self.ttl_sec)
+
+    def clear(self):
+        """Clear all cached values."""
+        with self.lock:
+            self.data.clear()
+
+
+_forecast_cache = _ForecastCache(FORECAST_CACHE_TTL_SEC)
 
 
 @page.route("/techs/forecast")
@@ -214,8 +252,22 @@ def techs_forecast():
     forecast_len = int(request.args.get("days", DEFAULT_FORECAST_LEN))
     if forecast_len <= 0:
         return Response("Nonzero days required for forecast", status=400)
+    if forecast_len > MAX_FORECAST_LEN:
+        return Response(
+            f"Forecast length must not exceed {MAX_FORECAST_LEN} days", status=400
+        )
+
+    include_pii = am_role(Role.SHOP_TECH) or am_lead_role()
+    cache_key = (date.strftime("%Y-%m-%d"), forecast_len, include_pii)
+    cached = _forecast_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     result = tauto.generate(
-        date, forecast_len, include_pii=am_role(Role.SHOP_TECH) or am_lead_role()
+        date,
+        forecast_len,
+        include_pii=include_pii,
+        include_contact_info=False,
     )
     # Extract names from Member class objects
     for d in result["calendar_view"]:
@@ -223,6 +275,7 @@ def techs_forecast():
             d[ap]["people"] = [p.name for p in d[ap]["people"]]
             if "ovr" in d[ap]:
                 d[ap]["ovr"]["orig"] = [p.name for p in d[ap]["ovr"]["orig"]]
+    _forecast_cache.set(cache_key, result)
     return result
 
 
@@ -323,10 +376,12 @@ def techs_forecast_override():  # pylint: disable=too-many-return-statements
         )
         if status != 200:
             return Response(content, status=status)
+        _forecast_cache.clear()
         _notify_override(fullname, f"{date} {ap}", techs)
         return content
     if request.method == "DELETE":
         ret = airtable.delete_forecast_override(data["id"])
+        _forecast_cache.clear()
         if ret:
             _notify_override(fullname, f"{date} {ap}", orig)
         return ret
@@ -638,7 +693,7 @@ def setup_sock_routes(app):
     sock.route("/techs/storage_subscriptions")(storage_sub_sock)
 
 
-def storage_sub_sock(ws):  # pylint: disable=too-many-locals
+def storage_sub_sock(ws):  # pylint: disable=too-many-locals,too-many-statements
     """Fetch tabular data about storage subscriptions in Square
 
     This offers a more "storage forward" interface vs Square, which is only
@@ -654,36 +709,55 @@ def storage_sub_sock(ws):  # pylint: disable=too-many-locals
         log.info(s)
         ws.send(json.dumps({"log_info": s}))
 
-    _ws_log("Async fetching subscription data")
+    _ws_log("Starting storage subscription fetch")
     all_fetches = []
+    pending: dict[futures.Future[Any], str] = {}
     with futures.ThreadPoolExecutor() as executor:
-        all_fetches.append(executor.submit(sales.get_subscription_plan_map))
-        # We need the email despite PII limitations in order to lookup membership info
-        all_fetches.append(
-            executor.submit(
-                sales.get_customer_name_map, include_pii=True, include_email=True
-            )
-        )
-        all_fetches.append(executor.submit(sales.get_unpaid_invoices_by_id))
-        all_fetches.append(executor.submit(airtable.get_storage_agreements))
 
-    not_done: set[futures.Future[Any]] = set(all_fetches)
-    while True:
-        _, not_done = futures.wait(not_done)
-        if len(not_done) <= 0:
-            break
-        _ws_log(f"Awaiting {len(not_done)} data fetches")
+        def _submit(name, fn, *args, **kwargs):
+            fut = executor.submit(fn, *args, **kwargs)
+            all_fetches.append(fut)
+            pending[fut] = name
+
+        _submit("Square subscription plans", sales.get_subscription_plan_map)
+        # We need the email despite PII limitations in order to lookup membership info
+        _submit(
+            "Square customer directory",
+            sales.get_customer_name_map,
+            include_pii=True,
+            include_email=True,
+        )
+
+        def _get_unpaid_invoices():
+            return dict(sales.get_unpaid_invoices_by_id())
+
+        def _get_storage_agreements():
+            return list(airtable.get_storage_agreements())
+
+        _submit("Square unpaid invoices", _get_unpaid_invoices)
+        _submit("Airtable storage agreements", _get_storage_agreements)
+
+        while pending:
+            done, _ = futures.wait(pending, timeout=1)
+            for fut in done:
+                name = pending.pop(fut)
+                try:
+                    fut.result()
+                except Exception:
+                    _ws_log(f"Failed loading {name}")
+                    raise
+                _ws_log(f"Loaded {name}")
+            if pending:
+                _ws_log(f"Still loading {', '.join(pending.values())}")
 
     sub_plan_map, cust_map, unpaid_invoices, storage_agreements = [
         f.result() for f in all_fetches
     ]
-    storage_agreements = list(storage_agreements)
-    unpaid_invoices = dict(unpaid_invoices)
-    _ws_log("Data fetches complete, parsing")
-    log.info(f"Fetched map of {len(sub_plan_map)} subscriptions")
-    log.info(f"Fetched {len(cust_map)} customers")
-    log.info(f"Fetched {len(unpaid_invoices)} unpaid invoices")
-    log.info(f"Fetched {len(storage_agreements)} storage agreements")
+    _ws_log(
+        f"Fetched {len(sub_plan_map)} plans, {len(cust_map)} customers, "
+        f"{len(unpaid_invoices)} unpaid invoices, and "
+        f"{len(storage_agreements)} Airtable agreements"
+    )
     for a in storage_agreements:
         ws.send(
             json.dumps(
@@ -713,6 +787,8 @@ def storage_sub_sock(ws):  # pylint: disable=too-many-locals
             )
         )
     log.info("Fetching and looping through subscriptions")
+    _ws_log("Fetching Square subscriptions")
+    n_loaded = 0
     for sub in sales.get_subscriptions():
         unpaid = [i for i in (sub.get("invoice_ids") or []) if i in unpaid_invoices]
 
@@ -768,6 +844,11 @@ def storage_sub_sock(ws):  # pylint: disable=too-many-locals
                 }
             )
         )
+        n_loaded += 1
+        if n_loaded % 10 == 0:
+            _ws_log(f"Loaded {n_loaded} Square subscriptions")
+    if n_loaded:
+        _ws_log(f"Loaded {n_loaded} Square subscriptions")
     _ws_log("Done")
     ws.close()
 
