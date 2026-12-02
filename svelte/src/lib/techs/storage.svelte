@@ -277,10 +277,15 @@
 				>
 			</div>
 			{#if sub_note_editing}
-				<Spinner /> {sub_fetch_status}
+				<Spinner /> Saving subscription note...
 			{/if}
 			{#if fetching}
-				<Spinner /> Loading storage subscriptions... this may take up to a minute
+				<div class="d-flex align-items-center gap-2">
+					<Spinner />
+					<span>
+						{sub_fetch_status || 'Loading storage subscriptions... this may take up to a minute'}
+					</span>
+				</div>
 			{/if}
 			<Toast
 				class="me-1"

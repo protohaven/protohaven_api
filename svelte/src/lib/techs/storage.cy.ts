@@ -71,6 +71,25 @@ describe('techs storage', () => {
 		cy.contains('Ada Lovelace (ada@example.com)').should('be.visible');
 	});
 
+	it('shows live handler status while loading subscriptions', () => {
+		const { socket } = stubWebSocket();
+		mountStorage();
+
+		cy.contains('Loading storage subscriptions... this may take up to a minute').should(
+			'be.visible'
+		);
+
+		cy.window().then(() => {
+			socket.emit('message', JSON.stringify({ log_info: 'Fetching Square subscriptions' }));
+		});
+		cy.contains('Fetching Square subscriptions').should('be.visible');
+
+		cy.window().then(() => {
+			socket.emit('message', JSON.stringify({ log_info: 'Loaded 10 Square subscriptions' }));
+		});
+		cy.contains('Loaded 10 Square subscriptions').should('be.visible');
+	});
+
 	it('shows active subscriptions but no email or unpaid invoices for non-leads', () => {
 		const { socket } = stubWebSocket();
 		mountStorage();

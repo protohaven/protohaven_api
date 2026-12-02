@@ -914,8 +914,21 @@ def test_techs_storage_subscriptions(mocker):
     )
     ws = mocker.MagicMock()
     tl.storage_sub_sock(ws)
-    resp = [json.loads(c.args[0]) for c in ws.send.mock_calls]
-    resp = [r for r in resp if "log_info" not in r]
+    messages = [json.loads(c.args[0]) for c in ws.send.mock_calls]
+    log_infos = [r["log_info"] for r in messages if "log_info" in r]
+    for expected in [
+        "Starting storage subscription fetch",
+        "Loaded Square subscription plans",
+        "Loaded Square customer directory",
+        "Loaded Square unpaid invoices",
+        "Loaded Airtable storage agreements",
+        "Fetched 1 plans, 1 customers, 1 unpaid invoices, and 0 Airtable agreements",
+        "Fetching Square subscriptions",
+        "Loaded 2 Square subscriptions",
+        "Done",
+    ]:
+        assert expected in log_infos
+    resp = [r for r in messages if "log_info" not in r]
     assert resp == [
         {
             "id": "111",
