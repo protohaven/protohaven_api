@@ -86,6 +86,27 @@ describe('instructor class card', () => {
 		cy.contains('No log submissions yet').should('not.exist');
 	});
 
+	it('copies a shareable Eventbrite link for a scheduled class', () => {
+		cy.window().then((win) => {
+			const writeText = cy.stub().resolves();
+			Object.defineProperty(win.navigator, 'clipboard', {
+				value: { writeText },
+				configurable: true
+			});
+			cy.wrap(writeText).as('writeText');
+		});
+
+		mountClassCard();
+		cy.contains('button', 'Copy link').click();
+		cy.get('@writeText').should('be.calledWith', 'https://www.eventbrite.com/e/111/');
+		cy.contains('button', 'Link copied!').should('be.visible');
+	});
+
+	it('does not show a copy link for proposed classes', () => {
+		mountProposedClass();
+		cy.contains('button', 'Copy link').should('not.exist');
+	});
+
 	it('posts a cancel request for the scheduled class', () => {
 		cy.intercept('POST', '**/instructor/class/cancel', {
 			body: {
