@@ -900,6 +900,19 @@ class Event:  # pylint: disable=too-many-public-methods
             }
 
     @property
+    def price(self) -> float | None:
+        """Return the General Admission ticket price for this event, if known."""
+        if not self.eventbrite_data:
+            return None
+        tickets = list(self.ticket_options)
+        if not tickets:
+            return None
+        for t in tickets:
+            if t["name"] in ("General", "General Admission"):
+                return t["price"]
+        return tickets[0]["price"]
+
+    @property
     def image_url(self):
         """Extracts and returns the URL to the image for the class"""
         if self.eventbrite_data:
@@ -917,6 +930,18 @@ class Event:  # pylint: disable=too-many-public-methods
                 return [s] if s else []
             return s or []
         return []
+
+    @property
+    def clearances(self) -> list[str]:
+        """Returns clearances this event provides, from Airtable data"""
+        if not self.airtable_data:
+            return []
+        s = self.airtable_data.get("fields", {}).get(
+            "Form Name (from Clearance) (from Class)"
+        )
+        if isinstance(s, str):
+            return [s.strip()] if s.strip() else []
+        return [str(v).strip() for v in (s or []) if v and str(v).strip()]
 
     @property
     def display_category(self) -> str | None:
