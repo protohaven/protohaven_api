@@ -314,6 +314,7 @@ def test_shop_tech_applications(mocker, cli):
     got = cli("shop_tech_applications", [])[0]
     assert got["target"] == "#tech-automation"
     assert got["subject"] == MatchStr("shop tech")
+    assert "Complete the Asana task" in got["body"]
 
 
 def test_instructor_applications(mocker, cli):

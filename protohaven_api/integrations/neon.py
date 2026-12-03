@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from os.path import getsize
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 import rapidfuzz
 
@@ -536,6 +536,7 @@ class AccountCache(WarmDict):
     def __init__(self):
         super().__init__()
         self.by_booked_id = {}  # 1:1 mapping of user IDs in booked to users in Neon
+        self.by_discord_user = {}  # Discord username -> dict of Neon accounts
         self.fuzzy = {}
 
     def _value_has_active_membership(self, v):
@@ -601,6 +602,13 @@ class AccountCache(WarmDict):
         if a.booked_id:
             self.by_booked_id[a.booked_id] = a
 
+        discord_user = getattr(a, "discord_user", None)
+        if isinstance(discord_user, str) and discord_user.strip():
+            key = discord_user.strip().lower()
+            discord_accounts = self.by_discord_user.get(key, {})
+            discord_accounts[a.neon_id] = a
+            self.by_discord_user[key] = discord_accounts
+
     def refresh(self):
         """Refresh values; called every REFRESH_PD"""
         self.log.info("Beginning AccountCache refresh")
@@ -619,6 +627,11 @@ class AccountCache(WarmDict):
     def neon_id_from_booked_id(self, booked_id: int) -> str:
         """Fetches the Neon ID associated with a Booked user ID"""
         return self.by_booked_id[booked_id].neon_id
+
+    def get_by_discord_user(self, discord_user: str) -> dict[str, Member]:
+        """Fetches Neon accounts associated with a Discord username"""
+        with self.mu:
+            return self.by_discord_user.get(str(discord_user).strip().lower(), {})
 
     def _find_best_match_internal(self, search_string, top_n, score_cutoff):
         """Find and return the top_n best matches to the key in `self` based on a search string."""
@@ -708,6 +721,26 @@ def cached_neon_id_from_booked_id(booked_id: int) -> str:
     return str(data["neon_id"])
 
 
+def cached_get_by_discord_user(discord_user: str) -> dict[str, Member]:
+    """Query the cache server for members by Discord username.
+
+    Falls back to local neon.cache if cache_server is not enabled in config.
+
+    Args:
+        discord_user: The Discord username associated with a Neon account
+
+    Returns:
+        Dict mapping Neon IDs to Member objects, or empty dict if not found
+    """
+    if not get_config("cache_server/enabled", False, as_bool=True):
+        return cache.get_by_discord_user(discord_user)
+
+    data = get_connector().cache_server_request(
+        "/get_by_discord_user", {"discord_user": discord_user}
+    )
+    return {neon_id: Member(**m) for neon_id, m in data.items()}
+
+
 def cached_get(email: str, fetch_if_missing: bool = True) -> dict[str, Member]:
     """Query the cache server for members by email.
 
@@ -732,3 +765,40 @@ def cached_get(email: str, fetch_if_missing: bool = True) -> dict[str, Member]:
 
     data = get_connector().cache_server_request("/get", params)
     return {neon_id: Member(**m) for neon_id, m in data.items()}
+
+
+def cached_membership_and_roles(email: str) -> dict[str, Any]:
+    """Best-effort Neon membership status and role names for an email.
+
+    Returns normalized status (guest, active, or inactive) and sorted,
+    deduplicated role names across all accounts matching the email.
+    """
+    status = "guest"
+    roles: list[str] = []
+    if email:
+        try:
+            accounts = cached_get(email) or {}
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Membership lookups are best-effort; don't hide the attendee list
+            # if Neon or the cache server is unavailable.
+            log.warning("Failed to fetch Neon membership for %s", email)
+            accounts = {}
+        if accounts:
+            statuses = [
+                (m.account_current_membership_status or "").lower()
+                for m in accounts.values()
+            ]
+            if any(s in ("active", "future") for s in statuses):
+                status = "active"
+            else:
+                status = "inactive"
+            roles = sorted(
+                {
+                    r["name"]
+                    for m in accounts.values()
+                    if isinstance(m.roles, list)
+                    for r in m.roles
+                    if isinstance(r, dict) and r.get("name")
+                }
+            )
+    return {"membership_status": status, "roles": roles}

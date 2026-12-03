@@ -69,4 +69,43 @@ describe('signin_ok', () => {
 			.should('have.css', 'white-space', 'pre-line')
 			.and('contain.text', 'First line\nSecond line');
 	});
+
+	const recommendations = [
+		{
+			id: 'c1',
+			name: 'Woodshop Basics',
+			description: 'Learn woodshop safety',
+			start: '2025-01-15T10:00:00-05:00',
+			humanized_start: 'Wed, Jan 15, 10:00AM',
+			areas: ['Woodshop'],
+			clearances: ['SBL'],
+			url: 'https://www.eventbrite.com/e/1/',
+			image_url: null,
+			price: 50,
+			discount_pct: 20,
+			discounted_price: 40
+		}
+	];
+
+	it('displays recommended classes', () => {
+		cy.mount(SigninOk, {
+			props: {
+				on_close: cy.stub().as('on_close'),
+				on_enroll: cy.stub().as('on_enroll'),
+				name: 'Ada Lovelace',
+				recommendations
+			}
+		});
+
+		cy.contains('Upcoming:').should('be.visible');
+		cy.contains('Woodshop Basics').should('be.visible');
+		cy.contains('Wed, Jan 15, 10:00AM').should('be.visible');
+		cy.contains('Clearances earned: SBL').should('be.visible');
+		cy.contains('$50.00').should('be.visible');
+		cy.contains('$40.00 for members (20% off)').should('be.visible');
+		cy.contains('If you need a clearance fast, we offer').should('be.visible');
+		cy.contains('a', 'Private Instruction')
+			.should('have.attr', 'href')
+			.and('eq', 'https://form.asana.com/?k=YXgO7epJe3brNGLS6sOw7A&d=1199692158232291');
+	});
 });

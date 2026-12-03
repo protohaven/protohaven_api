@@ -31,6 +31,8 @@
 		phone?: string;
 		is_volunteer?: boolean;
 		neon_id?: string | number;
+		membership_status?: string;
+		roles?: string[];
 	}
 
 	interface EventItem {
@@ -244,6 +246,21 @@
 												{#if attendee.phone}
 													<div>Phone: {attendee.phone}</div>
 												{/if}
+												{#if attendee.membership_status}
+													<div>
+														Membership:
+														<span
+															class="badge ms-1 {attendee.membership_status === 'active'
+																? 'bg-success'
+																: attendee.membership_status === 'inactive'
+																	? 'bg-warning'
+																	: 'bg-info'}">{attendee.membership_status}</span
+														>
+													</div>
+												{/if}
+												{#if attendee.roles && attendee.roles.length > 0}
+													<div>Roles: {attendee.roles.join(', ')}</div>
+												{/if}
 											</li>
 										{/each}
 									</ul>
@@ -333,7 +350,7 @@
 							</Row>
 							<Row>
 								<Col md="12" class="d-flex justify-content-end">
-									<Button on:click={new_tech_event} type="submit" color="primary">Submit</Button>
+									<Button on:click={new_tech_event} type="button" color="primary">Submit</Button>
 								</Col>
 							</Row>
 						</FormGroup>

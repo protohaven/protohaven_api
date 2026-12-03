@@ -512,6 +512,7 @@ def test_cleanup_orphaned_class_reservations_no_classes(mocker):
     c = r.Commands()
     mocker.patch.object(r, "eauto")
     mocker.patch.object(r, "booked")
+    mocker.patch.object(r.airtable, "get_class_automation_schedule", return_value=[])
     mocker.patch.object(r, "tznow", return_value=d(0))
     r.eauto.fetch_upcoming_events.return_value = []
     r.booked.get_automation_reservations.return_value = []
@@ -526,6 +527,7 @@ def test_cleanup_orphaned_class_reservations(mocker):
     mocker.patch.object(r, "eauto")
     mocker.patch.object(r, "booked")
     mocker.patch.object(r, "print_yaml")
+    mocker.patch.object(r.airtable, "get_class_automation_schedule", return_value=[])
     mocker.patch.object(r, "tznow", return_value=d(0, 10))
 
     event = mocker.MagicMock()
@@ -570,12 +572,57 @@ def test_cleanup_orphaned_class_reservations(mocker):
     r.booked.delete_reservation.assert_called_once_with("R2")
 
 
+def test_cleanup_orphaned_class_reservations_includes_airtable_class_info(mocker):
+    """Cleanup messages identify the Airtable class tied to an orphan."""
+    c = r.Commands()
+    mocker.patch.object(r, "eauto")
+    mocker.patch.object(r, "booked")
+    mocker.patch.object(r, "print_yaml")
+    mocker.patch.object(r, "tznow", return_value=d(0, 10))
+
+    event = mocker.MagicMock()
+    event.airtable_data = True
+    event.event_id = "e1"
+    event.name = "Published Class"
+    event.start_date = d(1, 9)
+    event.end_date = d(1, 12)
+    event.areas = ["Woodshop"]
+    event.sessions = [(d(1, 10), d(1, 12))]
+    r.eauto.fetch_upcoming_events.return_value = [event]
+
+    orphan_class = mocker.MagicMock()
+    orphan_class.name = "Canceled Class"
+    orphan_class.instructor_name = "Jane Doe"
+    orphan_class.areas = ["Woodshop"]
+    orphan_class.sessions = [(d(1, 13), d(1, 15))]
+    mocker.patch.object(
+        r.airtable, "get_class_automation_schedule", return_value=[orphan_class]
+    )
+
+    r.booked.get_resource_area_map.return_value = {"Woodshop": [5]}
+    r.booked.get_automation_reservations.return_value = [
+        {
+            "resourceId": 5,
+            "referenceNumber": "R2",
+            "resourceName": "Woodshop - Saw",
+            "startDate": d(1, 13),
+            "title": "Canceled Class",
+        }
+    ]
+
+    c.cleanup_orphaned_class_reservations([], mocker.MagicMock())
+
+    msgs = r.print_yaml.call_args.args[0]
+    assert "Canceled Class (Instructor: Jane Doe)" in msgs[0].body
+
+
 def test_cleanup_orphaned_class_reservations_falls_back_to_eventbrite_times(mocker):
     """Reservations match Eventbrite start times when Airtable sessions are empty."""
     c = r.Commands()
     mocker.patch.object(r, "eauto")
     mocker.patch.object(r, "booked")
     mocker.patch.object(r, "print_yaml")
+    mocker.patch.object(r.airtable, "get_class_automation_schedule", return_value=[])
     mocker.patch.object(r, "tznow", return_value=d(0, 10))
 
     event = mocker.MagicMock()
@@ -615,6 +662,7 @@ def test_cleanup_orphaned_class_reservations_max_and_delete_error(mocker):
     mocker.patch.object(r, "eauto")
     mocker.patch.object(r, "booked")
     mocker.patch.object(r, "print_yaml")
+    mocker.patch.object(r.airtable, "get_class_automation_schedule", return_value=[])
     mocker.patch.object(r, "tznow", return_value=d(0, 10))
 
     event = mocker.MagicMock()

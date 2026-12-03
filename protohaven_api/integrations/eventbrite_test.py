@@ -633,7 +633,7 @@ def test_delete_event_unsafe(mocker):
     got = e.delete_event_unsafe("event_1")
 
     assert got == {"deleted": True}
-    mock_conn.eventbrite_request.assert_called_once_with("DELETE", "/events/event_1")
+    mock_conn.eventbrite_request.assert_called_once_with("DELETE", "/events/event_1/")
 
 
 def test_set_event_scheduled_state_publish(mocker):

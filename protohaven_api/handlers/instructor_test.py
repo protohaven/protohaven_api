@@ -134,7 +134,10 @@ def test_instructor_class_attendees(inst_client, mocker):
         instructor.neon,
         "cached_get",
         return_value={
-            "123": mocker.MagicMock(account_current_membership_status="Active")
+            "123": mocker.MagicMock(
+                account_current_membership_status="Active",
+                roles=[{"name": "Instructor"}, {"name": "Shop Tech"}],
+            )
         },
     )
     result = inst_client.get("/instructor/class/attendees?id=12345")
@@ -145,6 +148,7 @@ def test_instructor_class_attendees(inst_client, mocker):
     assert rep[0]["user_id"] == 123
     assert rep[0]["email"] == "attendee@example.com"
     assert rep[0]["membership_status"] == "active"
+    assert rep[0]["roles"] == ["Instructor", "Shop Tech"]
     assert rep[0]["registration_status"] == "SUCCEEDED"
     assert rep[0]["registration_date"] == "YYYY-MM-DD"
 
@@ -188,6 +192,7 @@ def test_instructor_class_attendees_membership_statuses(mocker, inst_client):
     assert result.status_code == 200
     rep = json.loads(result.data.decode("utf8"))
     assert [a["membership_status"] for a in rep] == ["active", "inactive", "guest"]
+    assert [a["roles"] for a in rep] == [[], [], []]
 
 
 def test_instructor_about_from_session(inst_client, mocker):
@@ -586,6 +591,67 @@ def test_instructor_logged_hours(mocker, inst_client):
     data = json.loads(response.data)
     assert len(data["logs"]) == 1
     assert data["logs"][0]["class_name"] == "Ceramics 101"
+
+
+def test_instructor_private_instruction_get(mocker, inst_client):
+    """Instructors can fetch their current private instruction selections."""
+    mocker.patch.object(
+        instructor.neon,
+        "search_members_by_email",
+        return_value=[mocker.MagicMock(neon_id="123")],
+    )
+    mocker.patch.object(
+        instructor.airtable,
+        "fetch_instructor_capabilities",
+        return_value={"id": "cap1", "private_instruction": ["cc1"]},
+    )
+    mocker.patch.object(
+        instructor.airtable,
+        "get_clearance_codes",
+        return_value=[{"id": "cc1", "code": "WOD", "name": "Woodshop"}],
+    )
+
+    response = inst_client.get("/instructor/private_instruction")
+    assert response.status_code == 200
+    assert response.json == {
+        "options": [{"id": "cc1", "code": "WOD", "name": "Woodshop"}],
+        "selected": ["cc1"],
+        "airtable_id": "cap1",
+        "neon_id": "123",
+    }
+
+
+def test_instructor_private_instruction_post(mocker, inst_client):
+    """Instructors can save their private instruction selections."""
+    mocker.patch.object(
+        instructor.neon,
+        "search_members_by_email",
+        return_value=[mocker.MagicMock(neon_id="123")],
+    )
+    mocker.patch.object(
+        instructor.airtable,
+        "fetch_instructor_capabilities",
+        return_value={"id": "cap1", "private_instruction": []},
+    )
+    update = mocker.patch.object(
+        instructor.airtable, "set_instructor_private_instruction"
+    )
+
+    response = inst_client.post(
+        "/instructor/private_instruction",
+        json={"private_instruction": ["cc1", "cc2"]},
+    )
+    assert response.status_code == 200
+    assert response.json == {"success": True}
+    update.assert_called_once_with("cap1", ["cc1", "cc2"])
+
+
+def test_instructor_private_instruction_post_requires_list(mocker, inst_client):
+    """Private instruction saves are rejected without a list body."""
+    response = inst_client.post(
+        "/instructor/private_instruction", json={"private_instruction": "cc1"}
+    )
+    assert response.status_code == 400
 
 
 def test_instructor_list(mocker, lead_client):

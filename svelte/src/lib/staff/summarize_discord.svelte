@@ -24,6 +24,7 @@
 
 	interface MediaItem {
 		author: string;
+		membership_status: string;
 		ref: string;
 		link: string;
 		type: 'image' | 'video';
@@ -99,19 +100,33 @@
 				messageLog[d.channel] = [];
 			}
 			if (d.type === 'individual') {
-				messageLog[d.channel].push(`${d.created_at} ${d.author}: ${d.content}`);
+				messageLog[d.channel].push(
+					`${d.created_at} [${d.membership_status}] ${d.author}: ${d.content}`
+				);
 				console.log(d.links);
 				for (const l of d.images) {
 					if (!mediaLog[d.channel]) {
 						mediaLog[d.channel] = [];
 					}
-					mediaLog[d.channel].push({ author: d.author, ref: d.ref, link: l, type: 'image' });
+					mediaLog[d.channel].push({
+						author: d.author,
+						membership_status: d.membership_status,
+						ref: d.ref,
+						link: l,
+						type: 'image'
+					});
 				}
 				for (const l of d.videos) {
 					if (!mediaLog[d.channel]) {
 						mediaLog[d.channel] = [];
 					}
-					mediaLog[d.channel].push({ author: d.author, ref: d.ref, link: l, type: 'video' });
+					mediaLog[d.channel].push({
+						author: d.author,
+						membership_status: d.membership_status,
+						ref: d.ref,
+						link: l,
+						type: 'video'
+					});
 				}
 				messageLog = messageLog;
 				mediaLog = mediaLog;
@@ -211,7 +226,9 @@
 								</video>
 							{/if}
 						</a>
-						<em>Credit <a href={l.ref} target="_blank">{l.author}</a></em>
+						<em>
+							Credit <a href={l.ref} target="_blank">{l.author}</a> ({l.membership_status})
+						</em>
 					</p>
 				{/each}
 			{/each}

@@ -42,6 +42,24 @@
 
 	type ReservationGroup = Record<string, Reservation[]>;
 
+	type Recommendation = {
+		id: string;
+		name: string;
+		description: string;
+		start: string;
+		humanized_start: string;
+		areas: string[];
+		clearances: string[];
+		url: string;
+		image_url: string | null;
+		price: number | null;
+		discount_pct: number;
+		discounted_price: number | null;
+	};
+
+	const PRIVATE_INSTRUCTION_URL =
+		'https://form.asana.com/?k=YXgO7epJe3brNGLS6sOw7A&d=1199692158232291';
+
 	export let on_close: (response: string | null) => void;
 	export let on_enroll: () => void;
 	export let name: string;
@@ -50,6 +68,7 @@
 	export let announcements: Announcement[] = [];
 	export let violations: Violation[] = [];
 	export let reservations: Reservation[] = [];
+	export let recommendations: Recommendation[] = [];
 	export let nfc_token_ids: string[] = [];
 	export let enable_nfc_enroll = false;
 
@@ -80,6 +99,11 @@
 	$: if (count === 0) {
 		clearInterval(interval);
 		on_close(radioGroup);
+	}
+
+	function fmtPrice(price: number | null) {
+		if (price === null) return '';
+		return price.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 	}
 </script>
 
@@ -165,6 +189,47 @@
 			</Card>
 		{/each}
 	{/if}
+
+	{#if recommendations.length > 0}
+		<Card class="m-2">
+			<CardHeader>
+				<CardTitle>Upcoming:</CardTitle>
+				<CardSubtitle>Events you might be interested in.</CardSubtitle>
+			</CardHeader>
+			<CardBody>
+				{#each recommendations as rec}
+					<div class="recommendation mb-2">
+						<a href={rec.url} target="_blank" rel="noreferrer">
+							<strong>{rec.name}</strong>
+						</a>
+						<div class="text-muted">
+							{rec.humanized_start}
+						</div>
+						{#if rec.clearances && rec.clearances.length > 0}
+							<div class="text-muted">Clearances earned: {rec.clearances.join(', ')}</div>
+						{/if}
+						{#if rec.price !== null}
+							<div>
+								<strong>{fmtPrice(rec.price)}</strong>
+								{#if rec.discount_pct > 0 && rec.discounted_price !== null}
+									<span class="text-success">
+										&middot; {fmtPrice(rec.discounted_price)} for members ({rec.discount_pct}% off)
+									</span>
+								{/if}
+							</div>
+						{/if}
+					</div>
+				{/each}
+			</CardBody>
+		</Card>
+	{/if}
+
+	<Card class="m-2">
+		<CardBody>
+			If you need a clearance fast, we offer
+			<a href={PRIVATE_INSTRUCTION_URL} target="_blank" rel="noreferrer"> Private Instruction </a>
+		</CardBody>
+	</Card>
 
 	{#if !guest && reservations.length > 0}
 		<Card class="m-2">

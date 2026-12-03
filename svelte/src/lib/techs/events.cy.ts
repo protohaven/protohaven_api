@@ -13,7 +13,9 @@ const adminEvent = {
 		{
 			name: 'Ada Lovelace',
 			email: 'ada@example.com',
-			phone: '(412) 555-0100'
+			phone: '(412) 555-0100',
+			membership_status: 'active',
+			roles: ['Shop Tech', 'Instructor']
 		}
 	]
 };
@@ -38,12 +40,15 @@ function mountEvents() {
 }
 
 describe('techs events', () => {
-	it('shows registrant name, email, and phone to admins', () => {
+	it('shows registrant name, email, phone, and Neon info to admins', () => {
 		mountEvents();
 
 		cy.contains('Ada Lovelace').should('be.visible');
 		cy.contains('Email: ada@example.com').should('be.visible');
 		cy.contains('Phone: (412) 555-0100').should('be.visible');
+		cy.contains('Membership:').should('be.visible');
+		cy.contains('active').should('be.visible');
+		cy.contains('Roles: Shop Tech, Instructor').should('be.visible');
 	});
 
 	it('hides registrant phone details from non-admins', () => {

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import {
 		Tooltip,
+		Button,
 		Card,
 		CardHeader,
 		CardTitle,
@@ -15,6 +16,7 @@
 		DropdownToggle,
 		Alert
 	} from '@sveltestrap/sveltestrap';
+	import { onDestroy } from 'svelte';
 	import { get, post } from '$lib/api.ts';
 	import FetchError from '../fetch_error.svelte';
 
@@ -38,6 +40,7 @@
 		registration_status?: string;
 		registration_date?: string;
 		membership_status?: 'guest' | 'active' | 'inactive';
+		roles?: string[];
 	}
 
 	interface EventState {
@@ -52,6 +55,14 @@
 	let meta_promise: Promise<ClassData> = Promise.resolve(c_init);
 
 	let attendees: Attendee[] = [];
+	let copied = false;
+	let copy_timer: ReturnType<typeof setTimeout> | null = null;
+
+	onDestroy(() => {
+		if (copy_timer) {
+			clearTimeout(copy_timer);
+		}
+	});
 
 	function fetch_event_state(data: ClassData): Promise<EventState> | null {
 		if (data.event_id) {
@@ -131,6 +142,37 @@
 		meta_promise = post('/instructor/class/cancel', { class_id });
 		promise = meta_promise.then(fetch_attendees);
 		event_state_promise = meta_promise.then(fetch_event_state);
+	}
+
+	function eventbrite_url(event_id: string | null | undefined): string | null {
+		if (!event_id) {
+			return null;
+		}
+		return `https://www.eventbrite.com/e/${event_id}/`;
+	}
+
+	async function copy_link(event_id: string | null | undefined) {
+		const url = eventbrite_url(event_id);
+		if (!url) {
+			return;
+		}
+
+		try {
+			await navigator.clipboard.writeText(url);
+		} catch (err) {
+			console.warn('Failed to copy class link:', err);
+			window.prompt('Copy this link to share your class:', url);
+			return;
+		}
+
+		copied = true;
+		if (copy_timer) {
+			clearTimeout(copy_timer);
+		}
+		copy_timer = setTimeout(() => {
+			copied = false;
+			copy_timer = null;
+		}, 2000);
 	}
 </script>
 
@@ -223,6 +265,9 @@
 													: 'bg-info'}">{a.membership_status}</span
 										>
 									{/if}
+									{#if a.roles && a.roles.length > 0}
+										<span class="ms-2">Roles: {a.roles.join(', ')}</span>
+									{/if}
 									{#if a.registration_date}
 										registered {a.registration_date}
 									{/if}
@@ -293,7 +338,18 @@
 				{/if}
 			</CardText>
 		</CardBody>
-		<CardFooter class="d-flex">
+		<CardFooter class="d-flex align-items-center">
+			{#if c.event_id}
+				<Button
+					color="link"
+					class="px-0 me-auto"
+					on:click={() => copy_link(c.event_id)}
+					title="Copy the Eventbrite link for this class"
+				>
+					<i class="bi bi-link-45deg"></i>
+					{copied ? 'Link copied!' : 'Copy link'}
+				</Button>
+			{/if}
 			<Dropdown autoClose={true}>
 				<DropdownToggle caret>Actions</DropdownToggle>
 				<DropdownMenu>
