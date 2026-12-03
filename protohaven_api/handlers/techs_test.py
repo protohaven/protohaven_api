@@ -1300,6 +1300,79 @@ def test_techs_storage_subscriptions_airtable_agreement(mocker):
     ]
 
 
+def test_techs_storage_subscriptions_airtable_agreement_missing_dates(mocker):
+    """Airtable agreements without dates are shown with Unknown dates"""
+    mocker.patch.object(tl, "am_lead_role", return_value=True)
+    mocker.patch.object(tl.sales, "get_subscription_plan_map", return_value={})
+    mocker.patch.object(tl.sales, "get_customer_name_map", return_value={})
+    mocker.patch.object(tl.sales, "get_unpaid_invoices_by_id", return_value=[])
+    mocker.patch.object(tl.sales, "get_subscriptions", return_value=[])
+    mocker.patch.object(
+        tl.airtable,
+        "get_storage_agreements",
+        return_value=[
+            {
+                "id": "ag1",
+                "Start Date": None,
+                "End Date": None,
+                "Name": "Storage Agreement",
+                "Email": "sa@example.com",
+                "Storage ID": "S1",
+                "Type": "Cage",
+                "Details": "top row",
+            }
+        ],
+    )
+
+    ws = mocker.MagicMock()
+    tl.storage_sub_sock(ws)
+    resp = [json.loads(c.args[0]) for c in ws.send.mock_calls]
+    resp = [r for r in resp if "log_info" not in r]
+    assert resp == [
+        {
+            "id": "ag1",
+            "status": "ACTIVE",
+            "created_at": "",
+            "start_date": "Unknown",
+            "charged_through_date": "Unknown",
+            "monthly_billing_anchor_date": "unknown",
+            "customer": "Storage Agreement",
+            "email": "sa@example.com",
+            "plan": "Non-Square Agreement",
+            "price": 0,
+            "membership_status": "N/A",
+            "note": json.dumps(
+                {
+                    "storage_id": "S1",
+                    "storage_type": "Cage",
+                    "storage_detail": "top row",
+                }
+            ),
+            "unpaid": [],
+        }
+    ]
+
+
+def test_techs_storage_subscriptions_fetch_error(mocker):
+    """Storage subscription fetch errors are sent to the websocket client"""
+    mocker.patch.object(tl, "am_lead_role", return_value=True)
+    mocker.patch.object(
+        tl.sales,
+        "get_subscription_plan_map",
+        side_effect=RuntimeError("boom"),
+    )
+    mocker.patch.object(tl.sales, "get_customer_name_map", return_value={})
+    mocker.patch.object(tl.sales, "get_unpaid_invoices_by_id", return_value=[])
+    mocker.patch.object(tl.airtable, "get_storage_agreements", return_value=[])
+
+    ws = mocker.MagicMock()
+    with pytest.raises(RuntimeError, match="boom"):
+        tl.storage_sub_sock(ws)
+    messages = [json.loads(c.args[0]) for c in ws.send.mock_calls]
+    assert {"log_info": "Failed loading Square subscription plans"} in messages
+    assert {"error": "Square subscription plans: boom"} in messages
+
+
 def test_techs_storage_subscriptions_unauthorized(mocker):
     """The storage subscriptions websocket rejects logged-out users"""
     mocker.patch.object(tl, "am_lead_role", return_value=False)

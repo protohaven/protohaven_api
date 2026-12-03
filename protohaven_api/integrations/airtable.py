@@ -995,11 +995,20 @@ def get_latest_passing_quizzes_by_email_and_tool(
 def get_storage_agreements() -> Iterable[dict[str, Any]]:
     """Gets all storage agreements from Airtable"""
     for row in get_all_records("people", "storage_agreements"):
+        fields = row["fields"]
         yield {
-            **row["fields"],
+            **fields,
             "id": row["id"],
-            "Start Date": safe_parse_datetime(row["fields"]["Start Date"]),
-            "End Date": safe_parse_datetime(row["fields"]["End Date"]),
+            "Start Date": (
+                safe_parse_datetime(fields["Start Date"])
+                if fields.get("Start Date")
+                else None
+            ),
+            "End Date": (
+                safe_parse_datetime(fields["End Date"])
+                if fields.get("End Date")
+                else None
+            ),
         }
 
 

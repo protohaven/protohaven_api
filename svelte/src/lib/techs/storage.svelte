@@ -1,5 +1,6 @@
 <script type="typescript" lang="ts">
 	import {
+		Alert,
 		Badge,
 		Toast,
 		Popover,
@@ -45,6 +46,8 @@
 	}
 
 	let fetching = false;
+	let fetch_error = '';
+	let fetch_complete = false;
 
 	interface ToastMessage {
 		color: string;
@@ -104,23 +107,32 @@
 	function get_subs() {
 		fetching = true;
 		sub_fetch_status = '';
+		fetch_error = '';
+		fetch_complete = false;
 		console.log('get_subs');
 		const socket = open_ws('/techs/storage_subscriptions');
 		socket.addEventListener('close', (event) => {
 			console.log(event);
 			fetching = false;
 			loaded = true;
+			if (!fetch_complete && !fetch_error) {
+				fetch_error =
+					sub_fetch_status || 'Connection closed before storage subscriptions finished loading';
+			}
 		});
 		subs = [];
 		includes_email = false;
 		socket.addEventListener('message', (event) => {
 			let d = JSON.parse(event.data);
 			if (d.error) {
-				alert(d.error);
+				fetch_error = d.error;
 				return;
 			}
 			if (d.log_info) {
 				sub_fetch_status = d.log_info;
+				if (d.log_info === 'Done') {
+					fetch_complete = true;
+				}
 				console.log(sub_fetch_status);
 				return;
 			}
@@ -286,6 +298,12 @@
 						{sub_fetch_status || 'Loading storage subscriptions... this may take up to a minute'}
 					</span>
 				</div>
+			{/if}
+			{#if fetch_error}
+				<Alert color="danger" class="my-2">
+					<div><strong>Error loading storage subscriptions:</strong> {fetch_error}</div>
+					<Button color="primary" size="sm" class="mt-2" on:click={get_subs}>Retry</Button>
+				</Alert>
 			{/if}
 			<Toast
 				class="me-1"

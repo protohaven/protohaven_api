@@ -743,8 +743,9 @@ def storage_sub_sock(ws):  # pylint: disable=too-many-locals,too-many-statements
                 name = pending.pop(fut)
                 try:
                     fut.result()
-                except Exception:
+                except Exception as e:
                     _ws_log(f"Failed loading {name}")
+                    ws.send(json.dumps({"error": f"{name}: {e}"}))
                     raise
                 _ws_log(f"Loaded {name}")
             if pending:
@@ -759,14 +760,20 @@ def storage_sub_sock(ws):  # pylint: disable=too-many-locals,too-many-statements
         f"{len(storage_agreements)} Airtable agreements"
     )
     for a in storage_agreements:
+        start_date = a["Start Date"]
+        end_date = a["End Date"]
         ws.send(
             json.dumps(
                 {
                     "id": a["id"],
                     "status": "ACTIVE",
-                    "created_at": a["Start Date"].isoformat(),
-                    "start_date": a["Start Date"].strftime("%Y-%m-%d"),
-                    "charged_through_date": a["End Date"].strftime("%Y-%m-%d"),
+                    "created_at": start_date.isoformat() if start_date else "",
+                    "start_date": start_date.strftime("%Y-%m-%d")
+                    if start_date
+                    else "Unknown",
+                    "charged_through_date": end_date.strftime("%Y-%m-%d")
+                    if end_date
+                    else "Unknown",
                     "monthly_billing_anchor_date": "unknown",
                     "customer": a.get("Name") or "N/A",
                     "email": (
