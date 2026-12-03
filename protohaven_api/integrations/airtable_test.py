@@ -242,7 +242,7 @@ def test_get_storage_violations():
 def test_create_fees_batched(mocker):
     """Ensure that create_fees does not overload insert_records' max
     batch size"""
-    m = mocker.patch.object(a, "_refid", side_effect=lambda x: x)
+    m = mocker.patch.object(a, "_refid", side_effect=lambda x, base, tbl: x)
     m = mocker.patch.object(a, "insert_records", return_value="ok")
     a.create_fees([["123", 5, 1] for i in range(20)])
     assert len(m.mock_calls) == 2
@@ -330,7 +330,11 @@ def test_forecast_override_records_unbounded_projects_fields(mocker):
 
     assert a._forecast_override_records(include_pii=True) == []
 
-    assert apply_fields.call_args.args[1] == [
+    assert apply_fields.call_args.args[:2] == (
+        "people",
+        "shop_tech_forecast_overrides",
+    )
+    assert apply_fields.call_args.args[3] == [
         "Shift Start",
         "Override",
         "Last Modified",
