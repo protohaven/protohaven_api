@@ -1,6 +1,6 @@
 """Tests for QA CLI commands."""
 
-# pylint: disable=missing-function-docstring
+# pylint: disable=missing-function-docstring,protected-access
 
 import logging
 
@@ -24,7 +24,7 @@ def test_cronicle_qa_runs_non_destructive_jobs(mocker, cli):
     ctx = mocker.Mock()
     init_connector = mocker.patch.object(C, "init_connector")
     mocker.patch.object(C, "CronicleClient")
-    mocker.patch.object(C, "QAContext", return_value=ctx)
+    qa_ctx = mocker.patch.object(C, "QAContext", return_value=ctx)
     mocker.patch.object(C.registry, "ALL_JOBS", [spec])
     verify = mocker.patch.object(C.verify, "verify_no_qa_neon_accounts")
     advance = mocker.patch.object(C, "send_advance_notice")
@@ -46,12 +46,88 @@ def test_cronicle_qa_runs_non_destructive_jobs(mocker, cli):
     C.CronicleClient.assert_called_once_with(  # pylint: disable=no-member
         C.get_config("cronicle/base_url") or "https://cron.protohaven.org/", "key"
     )
+    qa_ctx.assert_called_once_with(
+        client=C.CronicleClient.return_value,  # pylint: disable=no-member
+        image="img",
+        drive_folder_id=None,
+    )
     spec.fn.assert_called_once_with(ctx)
     verify.assert_not_called()
     advance.assert_not_called()
     ack.assert_not_called()
     summary.assert_not_called()
     assert ctx.cleanup.cleanup.call_count == 2
+
+
+def test_default_image_uses_cronicle_image_env(mocker):
+    mocker.patch.dict(
+        C.os.environ,
+        {"IMAGE": "protohaven_api:v0.40.1"},
+    )
+
+    assert C._default_image() == "protohaven_api:v0.40.1"
+
+
+def test_default_image_returns_none_without_cronicle_image_env(mocker):
+    mocker.patch.dict(C.os.environ, {}, clear=True)
+
+    assert C._default_image() is None
+
+
+def test_cronicle_qa_defaults_to_tagged_image(mocker, cli):
+    spec = mocker.Mock()
+    spec.name = "readonly_job"
+    spec.destructive = False
+    spec.fn = mocker.Mock()
+
+    ctx = mocker.Mock()
+    mocker.patch.object(C, "init_connector")
+    mocker.patch.object(C, "CronicleClient")
+    qa_ctx = mocker.patch.object(C, "QAContext", return_value=ctx)
+    mocker.patch.object(C.registry, "ALL_JOBS", [spec])
+    mocker.patch.object(C.verify, "verify_no_qa_neon_accounts")
+    mocker.patch.object(C, "send_advance_notice")
+    mocker.patch.object(C, "request_acknowledgment")
+    mocker.patch.object(C, "send_summary_notice")
+    mocker.patch.object(C, "_default_image", return_value="protohaven_api:v0.40.1")
+
+    cli(
+        "cronicle_qa",
+        ["--api_key=key", "--no-advance-notice", "--skip-verify"],
+        parse_yaml=False,
+    )
+
+    qa_ctx.assert_called_once_with(
+        client=C.CronicleClient.return_value,  # pylint: disable=no-member
+        image="protohaven_api:v0.40.1",
+        drive_folder_id=None,
+    )
+
+
+def test_cronicle_qa_requires_image_without_tagged_release(mocker, cli):
+    spec = mocker.Mock()
+    spec.name = "readonly_job"
+    spec.destructive = False
+    spec.fn = mocker.Mock()
+
+    mocker.patch.object(C, "init_connector")
+    mocker.patch.object(C, "CronicleClient")
+    qa_ctx = mocker.patch.object(C, "QAContext")
+    mocker.patch.object(C.registry, "ALL_JOBS", [spec])
+    mocker.patch.object(C, "_default_image", return_value=None)
+    fail = mocker.patch.object(C, "_fail", side_effect=SystemExit(1))
+
+    with pytest.raises(SystemExit):
+        cli(
+            "cronicle_qa",
+            ["--api_key=key", "--no-advance-notice", "--skip-verify"],
+            parse_yaml=False,
+        )
+
+    qa_ctx.assert_not_called()
+    fail.assert_called_once_with(
+        "--image is required when IMAGE is not set in the environment"
+    )
 
 
 def test_cronicle_qa_sends_summary_after_advance_notice(mocker, cli):

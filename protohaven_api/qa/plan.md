@@ -53,8 +53,12 @@ protohaven_api/qa/
 The QA suite is run from the CLI:
 
 ```shell
-python3 -m protohaven_api.cli cronicle_qa --api_key=... --image=...
+python3 -m protohaven_api.cli cronicle_qa --api_key=... [--image=...]
 ```
+
+`--image` defaults to the Cronicle-provided `IMAGE` environment variable
+(e.g. `protohaven_api:v0.40.1`). Override it to run QA against a different
+image.
 
 ## 3. Shared QA behavior
 

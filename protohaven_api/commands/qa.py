@@ -1,8 +1,11 @@
 """CLI commands for post-deploy QA."""
 
+# pylint: disable=invalid-name
+
 import argparse
 import base64
 import logging
+import os
 import sys
 from typing import Any
 
@@ -35,6 +38,15 @@ def _fail(msg: str) -> None:
     sys.exit(1)
 
 
+def _default_image() -> str | None:
+    """Return the Docker image this Cronicle job is running as.
+
+    Cronicle exposes the image selected for the current job as the ``IMAGE``
+    environment variable.
+    """
+    return (os.getenv("IMAGE") or "").strip() or None
+
+
 def _cronicle_log_links(client: CronicleClient, last_result: Any) -> str:
     """Return a console-friendly Cronicle log link suffix for a failed job."""
     if last_result is None or not getattr(last_result, "job_ids", None):
@@ -64,9 +76,9 @@ class Commands:
         ),
         arg(
             "--image",
-            help="Docker image to run on Cronicle prod server",
+            help="Docker image to run on Cronicle prod server (default: $IMAGE)",
             type=str,
-            required=True,
+            default=None,
         ),
         arg(
             "--job",
@@ -142,6 +154,10 @@ class Commands:
             log.info("No jobs selected")
             return
 
+        image = args.image or _default_image()
+        if not image:
+            _fail("--image is required when IMAGE is not set in the environment")
+
         client = CronicleClient(
             args.base_url
             or get_config("cronicle/base_url")
@@ -150,7 +166,7 @@ class Commands:
         )
         ctx = QAContext(
             client=client,
-            image=args.image,
+            image=image,
             drive_folder_id=args.drive_folder_id,
         )
 
