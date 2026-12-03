@@ -354,6 +354,7 @@ wyze:
   email: "hello@protohaven.org"
   password: ${WYZE_PASSWORD}
   expiration: "02-05 2027 00:38:05"
+  cache_ttl_sec: 30.0
 bookstack:
   api_key: ${PH_BOOKSTACK_API_KEY}
   base_url: ${PH_BOOKSTACK_URL}
