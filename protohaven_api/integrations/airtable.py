@@ -886,7 +886,6 @@ def get_policy_violations():
     return [v for v in rows if v["fields"].get("Onset")]
 
 
-
 def get_policy_fees():
     """Returns all fees in the table"""
     rows = get_all_records("policy_enforcement", "fees")
