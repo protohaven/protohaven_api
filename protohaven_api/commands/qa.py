@@ -19,10 +19,13 @@ from protohaven_api.qa.base import CleanupError, QAContext
 from protohaven_api.qa.comms import (
     request_acknowledgment,
     send_advance_notice,
+    send_stale_image_notice,
     send_summary_notice,
 )
 
 log = logging.getLogger("cli.qa")
+
+QA_CRONICLE_EVENT_ID = "emv5kcx2o4z"
 
 
 def _default_api_key() -> str:
@@ -45,6 +48,39 @@ def _default_image() -> str | None:
     environment variable.
     """
     return (os.getenv("IMAGE") or "").strip() or None
+
+
+def _event_docker_image(row: dict[str, Any]) -> str | None:
+    """Return the configured Docker image for a Cronicle event, if any."""
+    params = row.get("params") or {}
+    if not isinstance(params, dict):
+        return None
+    for key, value in params.items():
+        if str(key).upper() == "IMAGE":
+            return str(value or "").strip() or None
+    return None
+
+
+def _is_docker_event(row: dict[str, Any]) -> bool:
+    """Return True if a Cronicle event runs via the Docker plugin."""
+    if "docker" in str(row.get("plugin") or "").lower():
+        return True
+    if "docker" in str(row.get("plugin_title") or "").lower():
+        return True
+    return _event_docker_image(row) is not None
+
+
+def _stale_docker_image_events(ctx: QAContext, image: str) -> list[dict[str, Any]]:
+    """Return Docker events that are configured with a different image."""
+    stale: list[dict[str, Any]] = []
+    for row in ctx.schedule().values():
+        if row.get("id") == QA_CRONICLE_EVENT_ID:
+            continue
+        if not _is_docker_event(row):
+            continue
+        if _event_docker_image(row) != image:
+            stale.append(row)
+    return stale
 
 
 def _cronicle_log_links(client: CronicleClient, last_result: Any) -> str:
@@ -169,6 +205,9 @@ class Commands:
             image=image,
             drive_folder_id=args.drive_folder_id,
         )
+
+        stale_image_events = _stale_docker_image_events(ctx, image)
+        send_stale_image_notice(image, stale_image_events)
 
         if not args.no_advance_notice:
             send_advance_notice(

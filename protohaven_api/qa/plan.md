@@ -60,6 +60,10 @@ python3 -m protohaven_api.cli cronicle_qa --api_key=... [--image=...]
 (e.g. `protohaven_api:v0.40.1`). Override it to run QA against a different
 image.
 
+Before running jobs, `cronicle_qa` scans the Cronicle schedule for Docker
+events whose configured image does not match the active image (excluding the
+QA job itself, `emv5kcx2o4z`) and sends a reminder to `#qa-automation`.
+
 ## 3. Shared QA behavior
 
 ### 3.1 Communication overrides

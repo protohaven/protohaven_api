@@ -30,6 +30,8 @@ def test_cronicle_qa_runs_non_destructive_jobs(mocker, cli):
     advance = mocker.patch.object(C, "send_advance_notice")
     ack = mocker.patch.object(C, "request_acknowledgment")
     summary = mocker.patch.object(C, "send_summary_notice")
+    stale = mocker.patch.object(C, "_stale_docker_image_events", return_value=[])
+    stale_notice = mocker.patch.object(C, "send_stale_image_notice")
 
     cli(
         "cronicle_qa",
@@ -51,6 +53,8 @@ def test_cronicle_qa_runs_non_destructive_jobs(mocker, cli):
         image="img",
         drive_folder_id=None,
     )
+    stale.assert_called_once_with(ctx, "img")
+    stale_notice.assert_called_once_with("img", [])
     spec.fn.assert_called_once_with(ctx)
     verify.assert_not_called()
     advance.assert_not_called()
@@ -74,6 +78,83 @@ def test_default_image_returns_none_without_cronicle_image_env(mocker):
     assert C._default_image() is None
 
 
+def test_stale_docker_image_events_excludes_self_and_non_docker(mocker):
+    ctx = mocker.Mock()
+    ctx.schedule.return_value = {
+        "self": {
+            "id": C.QA_CRONICLE_EVENT_ID,
+            "plugin": "docker",
+            "params": {"IMAGE": "old"},
+        },
+        "docker_old": {
+            "id": "docker_old",
+            "plugin": "docker",
+            "params": {"IMAGE": "old"},
+        },
+        "docker_current": {
+            "id": "docker_current",
+            "plugin": "docker",
+            "params": {"IMAGE": "protohaven_api:current"},
+        },
+        "docker_missing": {
+            "id": "docker_missing",
+            "plugin": "docker",
+            "params": {},
+        },
+        "shell": {
+            "id": "shell",
+            "plugin": "shellplug",
+            "params": {"ARGS": "--help"},
+        },
+    }
+
+    got = C._stale_docker_image_events(ctx, "protohaven_api:current")
+
+    assert [row["id"] for row in got] == ["docker_old", "docker_missing"]
+
+
+def test_stale_docker_image_events_uses_plugin_title(mocker):
+    ctx = mocker.Mock()
+    ctx.schedule.return_value = {
+        "evt1": {
+            "id": "evt1",
+            "plugin": "plug1",
+            "plugin_title": "Docker Runner",
+            "params": {"IMAGE": "old"},
+        }
+    }
+
+    assert [row["id"] for row in C._stale_docker_image_events(ctx, "new")] == ["evt1"]
+
+
+def test_cronicle_qa_sends_stale_image_notice(mocker, cli):
+    spec = mocker.Mock()
+    spec.name = "readonly_job"
+    spec.destructive = False
+    spec.fn = mocker.Mock()
+
+    ctx = mocker.Mock()
+    stale = [{"id": "evt1", "title": "Event One"}]
+    mocker.patch.object(C, "init_connector")
+    mocker.patch.object(C, "CronicleClient")
+    mocker.patch.object(C, "QAContext", return_value=ctx)
+    mocker.patch.object(C.registry, "ALL_JOBS", [spec])
+    mocker.patch.object(C.verify, "verify_no_qa_neon_accounts")
+    mocker.patch.object(C, "send_advance_notice")
+    mocker.patch.object(C, "request_acknowledgment")
+    mocker.patch.object(C, "send_summary_notice")
+    mocker.patch.object(C, "_stale_docker_image_events", return_value=stale)
+    notice = mocker.patch.object(C, "send_stale_image_notice")
+
+    cli(
+        "cronicle_qa",
+        ["--api_key=key", "--image=img", "--no-advance-notice", "--skip-verify"],
+        parse_yaml=False,
+    )
+
+    notice.assert_called_once_with("img", stale)
+
+
 def test_cronicle_qa_defaults_to_tagged_image(mocker, cli):
     spec = mocker.Mock()
     spec.name = "readonly_job"
@@ -90,6 +171,8 @@ def test_cronicle_qa_defaults_to_tagged_image(mocker, cli):
     mocker.patch.object(C, "request_acknowledgment")
     mocker.patch.object(C, "send_summary_notice")
     mocker.patch.object(C, "_default_image", return_value="protohaven_api:v0.40.1")
+    mocker.patch.object(C, "_stale_docker_image_events", return_value=[])
+    mocker.patch.object(C, "send_stale_image_notice")
 
     cli(
         "cronicle_qa",
@@ -145,6 +228,8 @@ def test_cronicle_qa_sends_summary_after_advance_notice(mocker, cli):
     advance = mocker.patch.object(C, "send_advance_notice")
     mocker.patch.object(C, "request_acknowledgment")
     summary = mocker.patch.object(C, "send_summary_notice")
+    mocker.patch.object(C, "_stale_docker_image_events", return_value=[])
+    mocker.patch.object(C, "send_stale_image_notice")
 
     cli(
         "cronicle_qa",
@@ -174,6 +259,8 @@ def test_cronicle_qa_failure_logs_job_link_without_job_log_text(mocker, caplog):
     mocker.patch.object(C, "send_advance_notice")
     mocker.patch.object(C, "request_acknowledgment")
     mocker.patch.object(C, "send_summary_notice")
+    mocker.patch.object(C, "_stale_docker_image_events", return_value=[])
+    mocker.patch.object(C, "send_stale_image_notice")
     mocker.patch.object(C.sys, "exit")
 
     def fail(job_id):
