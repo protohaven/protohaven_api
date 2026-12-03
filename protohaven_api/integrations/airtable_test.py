@@ -1132,12 +1132,6 @@ def test_policy_sections_violations_and_fees(mocker):
     assert len(a.get_policy_fees()) == 1
 
 
-def test_pay_fee_not_implemented():
-    """Fee payment is not implemented"""
-    with pytest.raises(NotImplementedError):
-        a.pay_fee("f1")
-
-
 def test_delete_forecast_override(mocker):
     """Forecast override delete returns content"""
     delete = mocker.patch.object(a, "delete_record", return_value=(200, "ok"))
@@ -1295,11 +1289,8 @@ def test_get_all_instructor_capabilities_formatted(mocker):
                     "Profile Pic": [{"path": "p.jpg"}],
                     "Class": ["c1"],
                     "Name (from Class)": ["Wood"],
-                    "Clearances": ["SBL"],
                     "Private Instruction": ["cc1"],
                     "Code (from Private Instruction)": ["WOD"],
-                    "Discord User": "jane",
-                    "Notes": "note",
                 },
             }
         ],

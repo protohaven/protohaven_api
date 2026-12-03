@@ -881,11 +881,6 @@ def create_fees(fees, batch_size=10):
     return rep
 
 
-def pay_fee(fee_id):
-    """Mark fee as paid"""
-    raise NotImplementedError()
-
-
 def _day_trunc(d):
     return d.replace(hour=0, minute=0, second=0, microsecond=0)
 
@@ -1164,13 +1159,10 @@ def get_all_instructor_capabilities_formatted():
             "bio": fields.get("Bio"),
             "profile_pic": None,
             "classes": [],
-            "clearances": fields.get("Clearances") or [],
             "private_instruction": [],
             "private_instruction_codes": fields.get("Code (from Private Instruction)")
             or [],
             "private_instruction_names": [],
-            "discord_user": fields.get("Discord User"),
-            "notes": fields.get("Notes"),
         }
 
         # Handle profile picture

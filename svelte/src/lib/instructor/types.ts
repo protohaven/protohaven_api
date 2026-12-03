@@ -39,12 +39,9 @@ export interface InstructorCapability {
 	bio?: string;
 	profile_pic?: string;
 	classes: Record<string, string>;
-	clearances: string[];
 	private_instruction?: string[];
 	private_instruction_codes?: string[];
 	private_instruction_names?: string[];
-	discord_user?: string;
-	notes?: string;
 }
 
 export interface ClearanceCodeOption {
