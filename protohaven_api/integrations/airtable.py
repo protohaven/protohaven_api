@@ -491,7 +491,9 @@ def append_classes_to_schedule(payload):
     assert isinstance(payload, list)
     if linked_schedule_fields_enabled():
         for row_payload in payload:  # Ensure correct format for linking
-            row_payload["Class"] = [_refid(i) for i in row_payload["Class"]]
+            row_payload["Class"] = [
+                _refid(i, "class_automation", "schedule") for i in row_payload["Class"]
+            ]
     else:
         payload = [_unlinked_schedule_payload(row_payload) for row_payload in payload]
     return insert_records(payload, "class_automation", "schedule")
@@ -560,7 +562,10 @@ def set_instructor_private_instruction(
     """
     status, content = update_record(
         {
-            "Private Instruction": [_refid(str(c)) for c in clearance_code_ids],
+            "Private Instruction": [
+                _refid(str(c), "class_automation", "capabilities")
+                for c in clearance_code_ids
+            ],
         },
         "class_automation",
         "capabilities",
@@ -873,7 +878,10 @@ def open_violation(  # pylint: disable=too-many-arguments,too-many-positional-ar
             {
                 "Reporter": reporter,
                 "Suspect": suspect,
-                "Relevant Sections": [_refid(section_map[int(s)]) for s in sections],
+                "Relevant Sections": [
+                    _refid(section_map[int(s)], "policy_enforcement", "violations")
+                    for s in sections
+                ],
                 "Evidence": evidence,
                 "Onset": onset.isoformat(),
                 "Daily Fee": fee,
@@ -913,7 +921,11 @@ def get_policy_fees():
 def create_fees(fees, batch_size=10):
     """Create fees for each violation and fee amount in the map"""
     data = [
-        {"Created": t, "Violation": [_refid(vid)], "Amount": amt}
+        {
+            "Created": t,
+            "Violation": [_refid(vid, "policy_enforcement", "fees")],
+            "Amount": amt,
+        }
         for vid, amt, t in fees
     ]
     for i in range(0, len(data), batch_size):
@@ -960,7 +972,7 @@ def _forecast_override_records(start=None, end=None, include_pii=False):
         )
 
     params: dict[str, Any] = {}
-    _apply_fields_param(params, fields)
+    _apply_fields_param("people", "shop_tech_forecast_overrides", params, fields)
     return get_all_records("people", "shop_tech_forecast_overrides", params)
 
 

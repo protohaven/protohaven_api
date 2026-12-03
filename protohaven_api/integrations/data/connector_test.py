@@ -5,6 +5,7 @@ import json
 import pytest
 
 from protohaven_api.integrations.data import connector as con
+from protohaven_api.integrations.data import dev_connector as devcon
 
 
 @pytest.fixture(name="c")
@@ -193,11 +194,11 @@ def test_bookstack_request_success(mocker):
     mocker.patch.object(
         con,
         "get_config",
-        side_effect=lambda v: {  # pylint: disable=unnecessary-lambda
+        side_effect=lambda v, default=None: {  # pylint: disable=unnecessary-lambda
             "bookstack/base_url": "http://example.com",
             "bookstack/api_key": "test-api-key",  # pragma: allowlist secret
             "connector/timeout": 5.0,
-        }.get(v),
+        }.get(v, default),
     )
     mock_request = mocker.patch.object(
         con.requests,
@@ -222,11 +223,11 @@ def test_bookstack_request_failure(mocker):
     mocker.patch.object(
         con,
         "get_config",
-        side_effect=lambda v: {  # pylint: disable=unnecessary-lambda
+        side_effect=lambda v, default=None: {  # pylint: disable=unnecessary-lambda
             "bookstack/base_url": "http://example.com",
             "bookstack/api_key": "test-api-key",  # pragma: allowlist secret
             "connector/timeout": 5.0,
-        }.get(v),
+        }.get(v, default),
     )
     mocker.patch.object(
         con.requests,
@@ -342,3 +343,82 @@ def test_cache_server_request_http_error(mocker):
     connector = con.Connector()
     with pytest.raises(RuntimeError, match="returned 500"):
         connector.cache_server_request("/get", {"key": "foo"})
+
+
+def test_parse_nocodb_tables():
+    """connector/nocodb_tables is parsed as a whitespace-tolerant CSV set."""
+    # pylint: disable=protected-access
+    assert con.Connector._parse_nocodb_tables(None) == set()
+    assert con.Connector._parse_nocodb_tables("") == set()
+    assert con.Connector._parse_nocodb_tables("sign_ins, tools") == {
+        "sign_ins",
+        "tools",
+    }
+    assert con.Connector._parse_nocodb_tables("people/sign_ins, sign_ins") == {
+        "people/sign_ins",
+        "sign_ins",
+    }
+
+
+def test_connector_db_format_routes_configured_tables(mocker):
+    """Connector routes configured table names to NocoDB, defaulting to Airtable."""
+    mocker.patch.object(
+        con,
+        "get_config",
+        side_effect={
+            "connector/timeout": 5.0,
+            "connector/backup_timeout": 300.0,
+            "connector/num_attempts": 3,
+            "connector/max_retry_delay_sec": 1.0,
+            "connector/nocodb_tables": "sign_ins, people/recertification",
+        }.get,
+    )
+
+    c = con.Connector()
+    assert c.db_format("people", "sign_ins") == "nocodb"
+    assert c.db_format("people", "recertification") == "nocodb"
+    assert c.db_format("people", "storage_agreements") == "airtable"
+    assert c.db_format() == "airtable"
+
+
+def test_connector_db_format_uses_db_mode_for_unlisted_tables(mocker):
+    """Unlisted tables follow general/db_mode instead of a hard-coded format."""
+    mocker.patch.object(
+        con,
+        "get_config",
+        side_effect={
+            "connector/timeout": 5.0,
+            "connector/backup_timeout": 300.0,
+            "connector/num_attempts": 3,
+            "connector/max_retry_delay_sec": 1.0,
+            "connector/nocodb_tables": "sign_ins",
+            "general/db_mode": "nocodb",
+        }.get,
+    )
+
+    c = con.Connector()
+    assert c.db_format("people", "sign_ins") == "nocodb"
+    assert c.db_format("people", "storage_agreements") == "nocodb"
+
+
+def test_dev_connector_db_format_ignores_nocodb_tables(mocker):
+    """DevConnector keeps the global db_mode behavior, ignoring per-table routing."""
+    mocker.patch.object(
+        con,
+        "get_config",
+        side_effect={
+            "connector/timeout": 5.0,
+            "connector/backup_timeout": 300.0,
+            "connector/num_attempts": 3,
+            "connector/max_retry_delay_sec": 1.0,
+            "connector/nocodb_tables": "sign_ins",
+        }.get,
+    )
+    mocker.patch.object(
+        devcon,
+        "get_config",
+        side_effect={"general/db_mode": "airtable"}.get,
+    )
+
+    c = devcon.DevConnector()
+    assert c.db_format("people", "sign_ins") == "airtable"

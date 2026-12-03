@@ -129,6 +129,9 @@ connector:
   backup_timeout: 300.0
   num_attempts: 3
   max_retry_delay_sec: 3.0
+  # CSV of table names to force through NocoDB when using Connector.
+  # Other tables follow general/db_mode; DevConnector ignores this setting.
+  nocodb_tables: "${NOCODB_TABLES}"
 nocodb:
   requests:
     url: "${NOCODB_SCHEME}://${NOCODB_HOST}:${NOCODB_PORT}"
