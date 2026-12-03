@@ -116,14 +116,15 @@ class Connector:  # pylint: disable=too-many-public-methods
         """Return the format to use for DB calls.
 
         Connector routes table names listed in ``connector/nocodb_tables`` to
-        NocoDB. All other tables (and calls without a table) go to Airtable.
+        NocoDB. Other tables follow ``general/db_mode``, defaulting to Airtable
+        when that value is unset.
         """
         if tbl is not None and (
             tbl in self.nocodb_tables
             or (base is not None and f"{base}/{tbl}" in self.nocodb_tables)
         ):
             return "nocodb"
-        return "airtable"
+        return get_config("general/db_mode") or "airtable"
 
     def db_request(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self, mode, base, tbl, rec=None, params=None, data=None, retry_timeouts=False

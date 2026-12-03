@@ -361,7 +361,7 @@ def test_parse_nocodb_tables():
 
 
 def test_connector_db_format_routes_configured_tables(mocker):
-    """Connector routes configured table names to NocoDB and defaults to Airtable."""
+    """Connector routes configured table names to NocoDB, defaulting to Airtable."""
     mocker.patch.object(
         con,
         "get_config",
@@ -379,6 +379,26 @@ def test_connector_db_format_routes_configured_tables(mocker):
     assert c.db_format("people", "recertification") == "nocodb"
     assert c.db_format("people", "storage_agreements") == "airtable"
     assert c.db_format() == "airtable"
+
+
+def test_connector_db_format_uses_db_mode_for_unlisted_tables(mocker):
+    """Unlisted tables follow general/db_mode instead of a hard-coded format."""
+    mocker.patch.object(
+        con,
+        "get_config",
+        side_effect={
+            "connector/timeout": 5.0,
+            "connector/backup_timeout": 300.0,
+            "connector/num_attempts": 3,
+            "connector/max_retry_delay_sec": 1.0,
+            "connector/nocodb_tables": "sign_ins",
+            "general/db_mode": "nocodb",
+        }.get,
+    )
+
+    c = con.Connector()
+    assert c.db_format("people", "sign_ins") == "nocodb"
+    assert c.db_format("people", "storage_agreements") == "nocodb"
 
 
 def test_dev_connector_db_format_ignores_nocodb_tables(mocker):
