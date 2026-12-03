@@ -588,6 +588,41 @@ def test_event_sessions_falls_back_when_days_lookup_is_zero():
     ]
 
 
+def test_event_unlinked_schedule_fields(mocker):
+    """Event reads plain field names when Schedule is unlinked."""
+    mocker.patch.object(models, "schedule_field", side_effect=lambda name: name)
+    evt = Event()
+    evt.set_airtable_data(
+        {
+            "fields": {
+                "Email": "a@b.com",
+                "Instructor": "Instructor Name",
+                "Sessions": "2025-01-01T18:00:00-05:00",
+                "Hours": "3",
+                "Days": "0",
+                "Name (from Area)": "Woodshop",
+                "Form Name (from Clearance)": ["SBL"],
+                "Category": "Wood",
+                "Level": "Beginner",
+                "Supply Cost": "10.00",
+            }
+        }
+    )
+
+    assert evt.areas == ["Woodshop"]
+    assert evt.clearances == ["SBL"]
+    assert evt.display_category == "Wood"
+    assert evt.display_level == "Beginner"
+    assert evt.supply_cost == "10.00"
+    assert evt.sessions == [
+        (
+            datetime.datetime.fromisoformat("2025-01-01T18:00:00-05:00"),
+            datetime.datetime.fromisoformat("2025-01-01T18:00:00-05:00")
+            + datetime.timedelta(hours=3),
+        )
+    ]
+
+
 def test_event_url():
     """Confirm Eventbrite URL building behavior"""
     e = Event()

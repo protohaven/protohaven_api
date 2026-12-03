@@ -15,6 +15,7 @@ from protohaven_api.integrations import (
     neon,
 )
 from protohaven_api.integrations.models import Role
+from protohaven_api.integrations.schedule_fields import schedule_field
 from protohaven_api.qa.base import (
     QAContext,
     assert_log_contains,
@@ -188,7 +189,7 @@ def test_cleanup_orphaned_class_reservations(ctx: QAContext):
         lambda: eventbrite.delete_event_unsafe(event_id),
     )
 
-    areas = raw["fields"].get("Name (from Area) (from Class)") or []
+    areas = raw["fields"].get(schedule_field("Name (from Area)")) or []
     if isinstance(areas, str):
         areas = [areas]
     assert areas, "No area available on copied schedule row"

@@ -495,6 +495,46 @@ def test_from_schedule(mocker):
     assert result.form_fmt_hours(999) == "8"
 
 
+def test_from_schedule_unlinked(mocker):
+    """Unlinked Schedule rows read plain field names and text Class values."""
+    mocker.patch.object(a, "schedule_field", side_effect=lambda name: name)
+    row = {
+        "id": "rec456",
+        "fields": {
+            "Class": "Test Class",
+            "Hours": 3,
+            "Sessions": f"{d(6, 10).isoformat()},{d(7, 10).isoformat()}",
+            "Name": "Test Class",
+            "Period": 7,
+            "Capacity": 12,
+            "Supply State": "In stock",
+            "Name (from Area)": ["Woodshop"],
+            "Image Link": "https://example.com/unlinked.jpg",
+            "Form Name (from Clearance)": ["Safety Training"],
+            "Price": 80,
+            "Email": "instructor@example.com",
+            "Instructor": "Jane Doe",
+            "Summary (max 140 chars)": "Summary",
+            "Short Description": "A short description",
+            "What you Will Create": "A wooden box",
+            "What to Bring/Wear": "Safety glasses",
+            "Clearances Earned": "Woodshop clearance",
+            "Age Requirement": "18+",
+        },
+    }
+
+    result = a.ScheduledClass.from_schedule(row)
+    assert result.class_id == "Test Class"
+    assert result.name == "Test Class"
+    assert result.hours == [3, 3]
+    assert result.capacity == 12
+    assert result.image_link == "https://example.com/unlinked.jpg"
+    assert result.price == 80
+    assert result.areas == ["Woodshop"]
+    assert result.clearances == ["Safety Training"]
+    assert result.description["Short Description"] == "A short description"
+
+
 def test_from_template(mocker):
     """Test converting an airtable template row into Class"""
     row = {
@@ -712,6 +752,86 @@ def test_get_all_class_templates_and_get_class_template(mocker):
     )
     assert a.get_class_template("cls1") == "Class"
     assert a.get_class_template("nope") is None
+
+
+def test_get_class_template_raw_falls_back_to_name(mocker):
+    """Unlinked rows may reference a class template by name instead of ID."""
+    rows = [
+        {"id": "cls1", "fields": {"Name": "Woodworking Basics"}},
+        {"id": "cls2", "fields": {"Name": "Metalworking"}},
+    ]
+    mocker.patch.object(a, "get_all_records", return_value=rows)
+
+    assert a.get_class_template_raw("cls2") == rows[1]
+    assert a.get_class_template_raw("Woodworking Basics") == rows[0]
+    assert a.get_class_template_raw("missing") is None
+
+
+def test_append_classes_to_schedule_unlinked(mocker):
+    """Unlinked inserts copy template fields onto the Schedule row."""
+    mocker.patch.object(a, "linked_schedule_fields_enabled", return_value=False)
+    mocker.patch.object(
+        a,
+        "get_class_template_raw",
+        return_value={
+            "id": "c1",
+            "fields": {
+                "Name": "Woodworking Basics",
+                "Hours": 3,
+                "Days": 1,
+                "Period": 7,
+                "Capacity": 6,
+                "Name (from Area)": ["Woodshop"],
+                "Image Link": "https://img.example/x.jpg",
+                "Form Name (from Clearance)": ["SBL"],
+                "Price": 100,
+                "Short Description": "Learn woodworking",
+                "Summary (max 140 chars)": "A summary",
+                "What you Will Create": "A box",
+                "What to Bring/Wear": "Glasses",
+                "Clearances Earned": "SBL",
+                "Age Requirement": "18+",
+                "Supply Cost": 10,
+                "Category": "Wood",
+                "Level": "Beginner",
+            },
+        },
+    )
+    insert = mocker.patch.object(a, "insert_records")
+    payload = [{"Instructor": "Jane", "Email": "j@x", "Sessions": "s", "Class": ["c1"]}]
+
+    a.append_classes_to_schedule(payload)
+
+    insert.assert_called_once_with(
+        [
+            {
+                "Instructor": "Jane",
+                "Email": "j@x",
+                "Sessions": "s",
+                "Class": "Woodworking Basics",
+                "Name": "Woodworking Basics",
+                "Hours": 3,
+                "Days": 1,
+                "Period": 7,
+                "Capacity": 6,
+                "Name (from Area)": ["Woodshop"],
+                "Image Link": "https://img.example/x.jpg",
+                "Form Name (from Clearance)": ["SBL"],
+                "Price": 100,
+                "Short Description": "Learn woodworking",
+                "Summary (max 140 chars)": "A summary",
+                "What you Will Create": "A box",
+                "What to Bring/Wear": "Glasses",
+                "Clearances Earned": "SBL",
+                "Age Requirement": "18+",
+                "Supply Cost": 10,
+                "Category": "Wood",
+                "Level": "Beginner",
+            }
+        ],
+        "class_automation",
+        "schedule",
+    )
 
 
 def test_append_classes_to_schedule(mocker):
