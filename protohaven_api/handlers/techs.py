@@ -774,12 +774,12 @@ def storage_sub_sock(ws):  # pylint: disable=too-many-locals,too-many-statements
                     "id": a["id"],
                     "status": "ACTIVE",
                     "created_at": start_date.isoformat() if start_date else "",
-                    "start_date": start_date.strftime("%Y-%m-%d")
-                    if start_date
-                    else "Unknown",
-                    "charged_through_date": end_date.strftime("%Y-%m-%d")
-                    if end_date
-                    else "Unknown",
+                    "start_date": (
+                        start_date.strftime("%Y-%m-%d") if start_date else "Unknown"
+                    ),
+                    "charged_through_date": (
+                        end_date.strftime("%Y-%m-%d") if end_date else "Unknown"
+                    ),
                     "monthly_billing_anchor_date": "unknown",
                     "customer": a.get("Name") or "N/A",
                     "email": (
