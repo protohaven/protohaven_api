@@ -129,6 +129,9 @@ connector:
   backup_timeout: 300.0
   num_attempts: 3
   max_retry_delay_sec: 3.0
+  # CSV of table names to route through NocoDB instead of Airtable when using Connector.
+  # DevConnector ignores this setting and continues to use general/db_mode.
+  nocodb_tables: "${NOCODB_TABLES}"
 nocodb:
   requests:
     url: "${NOCODB_SCHEME}://${NOCODB_HOST}:${NOCODB_PORT}"

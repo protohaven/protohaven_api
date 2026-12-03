@@ -3,7 +3,9 @@
 import logging
 from functools import lru_cache
 from json import loads
+from typing import Literal
 
+from protohaven_api.config import get_config
 from protohaven_api.integrations.data import (
     dev_booked,
     dev_discord,
@@ -24,6 +26,17 @@ class DevConnector(Connector):
     def __init__(self):
         Connector.__init__(self)
         log.warning("DevConnector in use; mutations will not reach production")
+
+    @lru_cache(maxsize=1)
+    def db_format(
+        self, base: str | None = None, tbl: str | None = None
+    ) -> Literal["nocodb"] | Literal["airtable"]:
+        """DevConnector retains the previous global db_mode behavior.
+
+        Per-table routing from ``connector/nocodb_tables`` deliberately does
+        not apply in dev mode.
+        """
+        return get_config("general/db_mode") or "nocodb"
 
     def _must_json(self, fn, *args, **kwargs):
         resp = fn(*args, **kwargs)

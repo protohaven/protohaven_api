@@ -202,7 +202,7 @@ def create_violation(
                 "Notes": notes,
                 "Relevant Sections": [
                     airtable_base._refid(
-                        section["id"]
+                        section["id"], "policy_enforcement", "violations"
                     )  # pylint: disable=protected-access
                 ],
             }

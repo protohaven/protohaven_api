@@ -32,9 +32,9 @@ def _idref(rec: dict[str, Any], field: str) -> list[str]:
     return vv
 
 
-def _refid(id_ref: str) -> dict[str, int] | str:
+def _refid(id_ref: str, base: str, tbl: str) -> dict[str, int] | str:
     """Use the correct Airtable/Nocodb format when inserting records with linked fields"""
-    if get_connector().db_format() == "nocodb":
+    if get_connector().db_format(base, tbl) == "nocodb":
         return {"id": int(id_ref)}
     return id_ref
 
@@ -58,7 +58,9 @@ def get_airtable_schema(base):
 NOCODB_PAGE_SIZE = 1000
 
 
-def _apply_fields_param(params: dict, fields: Iterable[str] | None):
+def _apply_fields_param(
+    base: str, tbl: str, params: dict, fields: Iterable[str] | None
+):
     """Apply field projection to a list-records query.
 
     NocoDB takes `fields` as a comma-separated string; Airtable expects
@@ -67,7 +69,7 @@ def _apply_fields_param(params: dict, fields: Iterable[str] | None):
     if not fields:
         return
     fields = list(fields)
-    if get_connector().db_format() == "nocodb":
+    if get_connector().db_format(base, tbl) == "nocodb":
         params["fields"] = ",".join(fields)
     else:
         params["fields[]"] = fields
@@ -88,7 +90,7 @@ def get_all_records(
     records: list[dict[str, Any]] = []
     s = ""
     params = dict(params or {})
-    if get_connector().db_format() == "nocodb":
+    if get_connector().db_format(base, tbl) == "nocodb":
         params.setdefault("pageSize", NOCODB_PAGE_SIZE)
     prev_page = None
     while True:
@@ -108,7 +110,7 @@ def get_all_records(
                 content,
             )
         data = content
-        if get_connector().db_format() == "nocodb":
+        if get_connector().db_format(base, tbl) == "nocodb":
             records += data["records"]
             if "next" not in data:
                 break
@@ -154,8 +156,8 @@ def get_all_records_between(  # pylint: disable=too-many-arguments,too-many-posi
     if not end_date:
         return get_all_records_after(base, tbl, start_date, field, fields)
 
-    _apply_fields_param(params, fields)
-    if get_connector().db_format() == "nocodb":
+    _apply_fields_param(base, tbl, params, fields)
+    if get_connector().db_format(base, tbl) == "nocodb":
         params["where"] = (
             f"({field},le,exactDate,{end_date.isoformat()})~and({field},ge,exactDate,{start_date.isoformat()})"  # pylint: disable=line-too-long
         )
@@ -173,8 +175,8 @@ def get_all_records_after(
     """Returns a list of all records in the table with the
     Created field timestamp after a certain date"""
     params: dict[str, Any] = {}
-    _apply_fields_param(params, fields)
-    if get_connector().db_format() == "nocodb":
+    _apply_fields_param(base, tbl, params, fields)
+    if get_connector().db_format(base, tbl) == "nocodb":
         params["where"] = f"({field},ge,exactDate,{after_date.isoformat()})"
     else:
         params["filterByFormula"] = f"IS_AFTER({{{field}}},'{after_date.isoformat()}')"
@@ -194,7 +196,7 @@ def insert_records(records, base, tbl, retry_timeouts=False):
     assert len(records) <= 10
 
     post_data: Any = [{"fields": d} for d in records]
-    if get_connector().db_format() != "nocodb":
+    if get_connector().db_format(base, tbl) != "nocodb":
         post_data = {"records": post_data}
     return get_connector().db_request(
         "POST", base, tbl, data=post_data, retry_timeouts=retry_timeouts
@@ -207,11 +209,11 @@ def update_record(data, base, tbl, rec):
     up to a max of 10. We could modify this to better batch data requests in the future.
     """
     post_data: Any = [{"id": rec, "fields": data}]
-    if get_connector().db_format() != "nocodb":
+    if get_connector().db_format(base, tbl) != "nocodb":
         post_data = {"records": post_data}
 
     result = get_connector().db_request("PATCH", base, tbl, data=post_data)
-    if get_connector().db_format() != "nocodb":
+    if get_connector().db_format(base, tbl) != "nocodb":
         return result
 
     # Nocodb doesn't return the rest of the object on an update, so we have to
@@ -225,6 +227,6 @@ def delete_record(base, tbl, rec):
     Note that this uses a NocoDB API endpoint that supports multiple records,
     up to a max of 10. We could modify this to better batch data requests in the future.
     """
-    if get_connector().db_format() == "nocodb":
+    if get_connector().db_format(base, tbl) == "nocodb":
         return get_connector().db_request("DELETE", base, tbl, data=[{"id": rec}])
     return get_connector().db_request("DELETE", base, tbl, rec=rec)

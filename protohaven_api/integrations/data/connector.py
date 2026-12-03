@@ -41,6 +41,16 @@ class Connector:  # pylint: disable=too-many-public-methods
         self.backup_timeout = get_config("connector/backup_timeout")
         self.max_attempts = get_config("connector/num_attempts")
         self.max_retry_delay_sec = get_config("connector/max_retry_delay_sec")
+        self.nocodb_tables = self._parse_nocodb_tables(
+            get_config("connector/nocodb_tables", "")
+        )
+
+    @staticmethod
+    def _parse_nocodb_tables(raw: Any) -> set[str]:
+        """Parse the connector/nocodb_tables CSV value into a set of table names."""
+        if raw is None:
+            return set()
+        return {s.strip() for s in str(raw).split(",") if s.strip()}
 
     def neon_request(self, api_key, *args, **kwargs):
         """Make a neon request"""
@@ -77,7 +87,7 @@ class Connector:  # pylint: disable=too-many-public-methods
     def _construct_db_request_url_and_headers(
         self, base: str, tbl: str, rec: str | None, params: dict[str, Any] | None
     ):
-        fmt = self.db_format()
+        fmt = self.db_format(base, tbl)
         if fmt == "airtable":
             cfg = get_config("airtable")
             path = f"{cfg['data'][base]['base_id']}/{cfg['data'][base][tbl]}"
@@ -100,10 +110,20 @@ class Connector:  # pylint: disable=too-many-public-methods
             return urljoin(cfg["requests"]["url"], path), headers
         raise RuntimeError(f"unhandled DB format: {fmt}")
 
-    @lru_cache(maxsize=1)
-    def db_format(self) -> Literal["nocodb"] | Literal["airtable"]:
-        """Returns the format of DB calls; the response is different between Airtable and Nocodb"""
-        return get_config("general/db_mode") or "nocodb"
+    def db_format(
+        self, base: str | None = None, tbl: str | None = None
+    ) -> Literal["nocodb"] | Literal["airtable"]:
+        """Return the format to use for DB calls.
+
+        Connector routes table names listed in ``connector/nocodb_tables`` to
+        NocoDB. All other tables (and calls without a table) go to Airtable.
+        """
+        if tbl is not None and (
+            tbl in self.nocodb_tables
+            or (base is not None and f"{base}/{tbl}" in self.nocodb_tables)
+        ):
+            return "nocodb"
+        return "airtable"
 
     def db_request(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self, mode, base, tbl, rec=None, params=None, data=None, retry_timeouts=False
