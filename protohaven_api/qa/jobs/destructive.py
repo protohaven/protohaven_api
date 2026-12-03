@@ -13,7 +13,10 @@ from protohaven_api.integrations import (
     neon,
 )
 from protohaven_api.integrations.models import Role
-from protohaven_api.integrations.schedule_fields import schedule_field
+from protohaven_api.integrations.schedule_fields import (
+    schedule_event_id_field,
+    schedule_field,
+)
 from protohaven_api.qa.base import (
     QAContext,
     assert_log_contains,
@@ -170,7 +173,7 @@ def test_cleanup_orphaned_class_reservations(ctx: QAContext):
         "Instructor": raw["fields"].get("Instructor"),
         "Instructor ID": raw["fields"].get("Instructor ID"),
         "Email": raw["fields"].get("Email"),
-        "Neon ID": event_id,
+        schedule_event_id_field(): event_id,
         "Sessions": start.isoformat(),
         "Confirmed": tznow().isoformat(),
         "Rejected": "",

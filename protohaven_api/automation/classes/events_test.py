@@ -87,7 +87,11 @@ def test_fetch_upcoming_events_attendees_callable(mocker):
 
 
 def test_airtable_merge_prefers_event_id_then_neon_id(mocker):
-    """Airtable rows match Event ID first and fall back to Neon ID"""
+    """Airtable rows match the configured event-ID field first, then legacy."""
+    mocker.patch.object(eauto, "schedule_event_id_field", return_value="Event ID")
+    mocker.patch.object(
+        eauto, "schedule_event_id_field_legacy", return_value="Neon ID"
+    )
     mocker.patch.object(eauto, "tznow", return_value=d(0))
     eb_event = mocker.Mock(end_date=d(1), event_id="eb_1", published=True)
     legacy_event = mocker.Mock(end_date=d(2), event_id="neon_1", published=True)

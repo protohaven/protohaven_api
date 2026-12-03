@@ -42,6 +42,8 @@ from protohaven_api.integrations.models import (
 from protohaven_api.integrations.schedule_fields import (
     SCHEDULE_TEMPLATE_FIELDS,
     linked_schedule_fields_enabled,
+    schedule_event_id_field,
+    schedule_event_id_field_legacy,
     schedule_field,
 )
 
@@ -168,7 +170,9 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
             class_id=(
                 str(class_ids[0]) if class_ids else _unwrap(f, schedule_field("Name"))
             ),
-            event_id=f.get("Neon ID") or f.get("Event ID") or None,
+            event_id=f.get(schedule_event_id_field())
+            or f.get(schedule_event_id_field_legacy())
+            or None,
             name=_unwrap(f, schedule_field("Name")),
             hours=hours,
             period=datetime.timedelta(
