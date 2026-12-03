@@ -346,6 +346,28 @@ def set_instructor_private_instruction():
     return {"success": True}
 
 
+@page.route("/instructor/notes", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def set_instructor_notes():
+    """Update roster notes on an Instructor Capabilities record."""
+    data = request.json or {}
+    record_id = data.get("id")
+    notes = data.get("notes")
+    if not record_id or not isinstance(notes, str):
+        return Response(
+            "`id` and string `notes` are required in JSON body", status=400
+        )
+
+    airtable.set_instructor_notes(record_id, notes)
+    return {"success": True}
+
+
 @page.route("/instructor")
 @require_login_role(Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF)
 def instructor_class():

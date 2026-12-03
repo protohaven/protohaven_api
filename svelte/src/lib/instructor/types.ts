@@ -37,6 +37,7 @@ export interface InstructorCapability {
 	w9?: string;
 	direct_deposit?: string;
 	bio?: string;
+	notes?: string;
 	profile_pic?: string;
 	classes: Record<string, string>;
 	private_instruction?: string[];

@@ -26,7 +26,6 @@ const data: InstructorListData = {
 			neon_id: null,
 			active: true,
 			classes: {},
-			clearances: []
 		},
 		{
 			id: 'cap-bob',
@@ -39,7 +38,6 @@ const data: InstructorListData = {
 			bio: '',
 			profile_pic: '',
 			classes: {},
-			clearances: [],
 			private_instruction_names: ['Metal Shop']
 		},
 		{
@@ -53,7 +51,6 @@ const data: InstructorListData = {
 			bio: 'A bio',
 			profile_pic: 'pic-url',
 			classes: {},
-			clearances: [],
 			private_instruction_names: ['Woodshop', 'Metal Shop']
 		}
 	]

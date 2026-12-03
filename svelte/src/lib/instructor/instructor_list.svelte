@@ -77,6 +77,9 @@
 	let private_instruction_filter = '';
 	let private_instruction_options: string[] = [];
 	let visible_capabilities: InstructorCapability[] = [];
+	let editing_notes_for: string | null = null;
+	let notes_draft = '';
+	let saving_notes = false;
 
 	// Debounced search function
 	const debouncedSearch = debounce(() => {
@@ -221,6 +224,40 @@
 			})
 			.finally(() => {
 				enrolling = false;
+			});
+	}
+	function start_edit_notes(inst: InstructorCapability) {
+		editing_notes_for = inst.id;
+		notes_draft = inst.notes || '';
+	}
+
+	function cancel_edit_notes() {
+		editing_notes_for = null;
+		notes_draft = '';
+	}
+
+	function save_notes(inst: InstructorCapability) {
+		saving_notes = true;
+		post('/instructor/notes', {
+			id: inst.id,
+			notes: notes_draft
+		})
+			.then(() => {
+				capabilities = capabilities.map((c) =>
+					c.id === inst.id ? { ...c, notes: notes_draft } : c
+				);
+				editing_notes_for = null;
+				toast_msg = {
+					color: 'success',
+					msg: `Notes updated for ${inst.name}.`,
+					title: 'Notes saved'
+				};
+			})
+			.catch((error) => {
+				toast_msg = handleApiError(error, 'save instructor notes');
+			})
+			.finally(() => {
+				saving_notes = false;
 			});
 	}
 </script>
@@ -461,6 +498,7 @@
 						<th>Paperwork</th>
 						<th>Classes</th>
 						<th>Private Instruction</th>
+						<th>Notes</th>
 						<th>Actions</th>
 						<th></th>
 					</tr>
@@ -517,6 +555,52 @@
 									</div>
 								{:else}
 									—
+								{/if}
+							</td>
+							<td style="max-width: 240px;">
+								{#if editing_notes_for === inst.id}
+									<div class="d-flex flex-column">
+										<Input
+											type="textarea"
+											bind:value={notes_draft}
+											disabled={saving_notes}
+											aria-label={`Edit notes for ${inst.name}`}
+										/>
+										<div class="d-flex mt-1">
+											<Button
+												color="primary"
+												size="sm"
+												on:click={() => save_notes(inst)}
+												disabled={saving_notes}
+												aria-label={`Save notes for ${inst.name}`}
+											>
+												Save
+											</Button>
+											<Button
+												color="secondary"
+												size="sm"
+												on:click={cancel_edit_notes}
+												disabled={saving_notes}
+												class="ms-1"
+												aria-label={`Cancel editing notes for ${inst.name}`}
+											>
+												Cancel
+											</Button>
+										</div>
+									</div>
+								{:else}
+									<div style="white-space: pre-wrap;">{inst.notes || '—'}</div>
+									{#if admin}
+										<Button
+											color="link"
+											size="sm"
+											on:click={() => start_edit_notes(inst)}
+											disabled={saving_notes}
+											aria-label={`Edit notes for ${inst.name}`}
+										>
+											Edit
+										</Button>
+									{/if}
 								{/if}
 							</td>
 							<td>

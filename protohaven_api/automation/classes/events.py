@@ -130,11 +130,7 @@ def _as_list(value):
 
 def _tool_areas(fields):
     """Extract area names from an Airtable tool row."""
-    areas = set()
-    for key in ("Name (from Shop Area)", "Areas", "Area"):
-        for area in _as_list(fields.get(key)):
-            areas.add(_norm(area))
-    return areas
+    return {_norm(area) for area in _as_list(fields.get("Name (from Shop Area)"))}
 
 
 def _event_areas(evt):

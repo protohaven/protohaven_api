@@ -572,6 +572,20 @@ def set_instructor_private_instruction(
         )
 
 
+def set_instructor_notes(record_id: str, notes: str) -> None:
+    """Set the Notes field on an Instructor Capabilities record."""
+    status, content = update_record(
+        {"Notes": notes},
+        "class_automation",
+        "capabilities",
+        record_id,
+    )
+    if status != 200:
+        raise RuntimeError(
+            f"Error updating instructor notes for {record_id}: {content}"
+        )
+
+
 def respond_class_automation_schedule(eid: RecordID, pub: bool) -> ScheduledClass:
     """Confirm or unconfirm a row in the Schedule table of class automation"""
     t = tznow().isoformat()
@@ -1157,6 +1171,7 @@ def get_all_instructor_capabilities_formatted():
             "w9": fields.get("W9 Form"),
             "direct_deposit": fields.get("Direct Deposit Info"),
             "bio": fields.get("Bio"),
+            "notes": fields.get("Notes") or "",
             "profile_pic": None,
             "classes": [],
             "private_instruction": [],

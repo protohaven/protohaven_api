@@ -928,6 +928,25 @@ def test_set_instructor_private_instruction_raises_on_error(mocker):
         a.set_instructor_private_instruction("cap1", ["cc1"])
 
 
+def test_set_instructor_notes(mocker):
+    """Instructor notes update the capabilities record"""
+    update = mocker.patch.object(a, "update_record", return_value=(200, "ok"))
+    a.set_instructor_notes("cap1", "new note")
+    update.assert_called_once_with(
+        {"Notes": "new note"},
+        "class_automation",
+        "capabilities",
+        "cap1",
+    )
+
+
+def test_set_instructor_notes_raises_on_error(mocker):
+    """Instructor notes update surfaces Airtable errors"""
+    mocker.patch.object(a, "update_record", return_value=(400, "boom"))
+    with pytest.raises(RuntimeError, match="boom"):
+        a.set_instructor_notes("cap1", "new note")
+
+
 def test_respond_class_automation_schedule(mocker):
     """Schedule confirm/reject updates the correct field"""
     mocker.patch.object(a, "tznow", return_value=d(0))
@@ -1286,6 +1305,7 @@ def test_get_all_instructor_capabilities_formatted(mocker):
                     "W9 Form": "w9",
                     "Direct Deposit Info": "dd",
                     "Bio": "bio",
+                    "Notes": "note",
                     "Profile Pic": [{"path": "p.jpg"}],
                     "Class": ["c1"],
                     "Name (from Class)": ["Wood"],
@@ -1302,6 +1322,7 @@ def test_get_all_instructor_capabilities_formatted(mocker):
     assert got[0]["private_instruction"] == ["cc1"]
     assert got[0]["private_instruction_codes"] == ["WOD"]
     assert got[0]["private_instruction_names"] == ["Woodshop"]
+    assert got[0]["notes"] == "note"
 
 
 def test_fetch_airtable_backup(mocker, tmp_path):
