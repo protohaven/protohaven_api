@@ -107,7 +107,6 @@ describe('techs storage', () => {
 	});
 
 	it('does not render subscription data when the websocket reports permission denied', () => {
-		cy.stub(window, 'alert').as('alert');
 		const { socket } = stubWebSocket();
 		mountStorage();
 
@@ -116,7 +115,8 @@ describe('techs storage', () => {
 			socket.close();
 		});
 
-		cy.get('@alert').should('have.been.calledWith', 'permission denied');
+		cy.contains('Error loading storage subscriptions: permission denied').should('be.visible');
+		cy.contains('button', 'Retry').should('be.visible');
 		cy.get('tbody tr').should('have.length', 0);
 	});
 

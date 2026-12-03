@@ -1150,6 +1150,24 @@ def test_get_storage_agreements(mocker):
     assert got[0]["End Date"] == d(10)
 
 
+def test_get_storage_agreements_missing_dates(mocker):
+    """Storage agreements without start/end dates do not crash the fetch"""
+    mocker.patch.object(
+        a,
+        "get_all_records",
+        return_value=[
+            {
+                "id": "s1",
+                "fields": {"Note": "n"},
+            }
+        ],
+    )
+    got = list(a.get_storage_agreements())
+    assert got[0]["id"] == "s1"
+    assert got[0]["Start Date"] is None
+    assert got[0]["End Date"] is None
+
+
 def test_airtable_cache_refresh(mocker):
     """Cache refresh loads announcements and violations"""
     mocker.patch.object(a, "get_all_announcements", return_value=["ann"])
