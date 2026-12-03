@@ -233,9 +233,13 @@ describe('instructor class card', () => {
 
 		cy.contains('John Doe (john@example.com)').should('be.visible');
 		cy.contains('registered 2025-01-15').should('be.visible');
-		cy.contains('span.badge.bg-success', 'active').should('be.visible');
+		cy.contains('span.badge.bg-success', 'active')
+			.should('be.visible')
+			.and('have.attr', 'title', 'Active or future Neon membership on file');
 		cy.contains('Roles: Instructor, Shop Tech').should('be.visible');
-		cy.contains('span.badge.bg-info', 'guest').should('be.visible');
+		cy.contains('span.badge.bg-info', 'guest')
+			.should('be.visible')
+			.and('have.attr', 'title', 'No Neon membership data found');
 	});
 
 	it('opens the pre-filled log form with attendee names and clearances', () => {

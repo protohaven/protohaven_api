@@ -174,6 +174,7 @@ def test_instructor_class_attendees_membership_statuses(mocker, inst_client):
             attendee("active@example.com", 111),
             attendee("inactive@example.com", 222),
             attendee("guest@example.com", 333),
+            attendee("nomembership@example.com", 444),
         ],
     )
 
@@ -184,6 +185,8 @@ def test_instructor_class_attendees_membership_statuses(mocker, inst_client):
             return {
                 "222": mocker.MagicMock(account_current_membership_status="Inactive")
             }
+        if email == "nomembership@example.com":
+            return {"444": mocker.MagicMock(account_current_membership_status=None)}
         return {}
 
     mocker.patch.object(instructor.neon, "cached_get", side_effect=cached_get)
@@ -191,8 +194,13 @@ def test_instructor_class_attendees_membership_statuses(mocker, inst_client):
     result = inst_client.get("/instructor/class/attendees?id=375402919237")
     assert result.status_code == 200
     rep = json.loads(result.data.decode("utf8"))
-    assert [a["membership_status"] for a in rep] == ["active", "inactive", "guest"]
-    assert [a["roles"] for a in rep] == [[], [], []]
+    assert [a["membership_status"] for a in rep] == [
+        "active",
+        "inactive",
+        "guest",
+        "guest",
+    ]
+    assert [a["roles"] for a in rep] == [[], [], [], []]
 
 
 def test_instructor_about_from_session(inst_client, mocker):
@@ -537,6 +545,7 @@ def test_instructor_logged_hours(mocker, inst_client):
             instructor.CLEARANCE_HDR: "Woodshop",
             instructor.TOOLS_HDR: "Table Saw",
             instructor.PASS_HDR: "student@example.com",
+            "Do you wish to donate your time?": "No",
             "Neon Event ID (please ignore)": "EVENT123",
         },
         {
@@ -547,6 +556,7 @@ def test_instructor_logged_hours(mocker, inst_client):
             "Scheduled Class Hours": "4",
             instructor.TOOLS_HDR: "Metal Chopsaw",
             instructor.PASS_HDR: "N/A",
+            "Do you wish to donate your time?": "Yes",
             # No Neon Event ID should still be included in logged-hours view.
         },
         {
@@ -574,6 +584,7 @@ def test_instructor_logged_hours(mocker, inst_client):
     assert latest["hours"] == "4"
     assert latest["tools"] == "Metal Chopsaw"
     assert latest["students_passed"] == "N/A"
+    assert latest["volunteer"] == "Yes"
     assert latest["event_id"] == ""
 
     assert older["class_name"] == "Woodworking 101"
@@ -582,6 +593,7 @@ def test_instructor_logged_hours(mocker, inst_client):
     assert older["clearances"] == "Woodshop"
     assert older["tools"] == "Table Saw"
     assert older["students_passed"] == "student@example.com"
+    assert older["volunteer"] == "No"
     assert older["event_id"] == "EVENT123"
 
     # Admins may request another instructor's log history.

@@ -787,10 +787,11 @@ def cached_membership_and_roles(email: str) -> dict[str, Any]:
             statuses = [
                 (m.account_current_membership_status or "").lower()
                 for m in accounts.values()
+                if (m.account_current_membership_status or "").strip()
             ]
             if any(s in ("active", "future") for s in statuses):
                 status = "active"
-            else:
+            elif statuses:
                 status = "inactive"
             roles = sorted(
                 {
