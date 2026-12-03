@@ -37,7 +37,6 @@ SCHEDULE_TEMPLATE_FIELDS = (
     "Supply Cost",
     "Category",
     "Level",
-    "Eventbrite",
 )
 
 

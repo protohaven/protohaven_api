@@ -1132,36 +1132,6 @@ def test_policy_sections_violations_and_fees(mocker):
     assert len(a.get_policy_fees()) == 1
 
 
-def test_open_violation(mocker):
-    """Opening a violation maps section names to linked record IDs"""
-    mocker.patch.object(
-        a,
-        "get_policy_sections",
-        return_value=[{"fields": {"id": 1}, "id": "sec1"}],
-    )
-    mocker.patch.object(a, "_refid", return_value="ref1")
-    insert = mocker.patch.object(a, "insert_records")
-    a.open_violation("rep", "sus", ["1"], "evidence", d(0), 10, "notes")
-    assert insert.call_args.args[0][0]["Relevant Sections"] == ["ref1"]
-    assert insert.call_args.args[0][0]["Daily Fee"] == 10
-
-
-def test_close_violation_success_and_error(mocker):
-    """Closing a violation updates the matching record and rejects ambiguity"""
-    mocker.patch.object(
-        a,
-        "get_policy_violations",
-        return_value=[{"id": "v1", "fields": {"Instance #": "I1"}}],
-    )
-    update = mocker.patch.object(a, "update_record")
-    a.close_violation("I1", "closer", d(0), "sus", "notes")
-    assert update.call_args.args[0]["Closer"] == "closer"
-
-    mocker.patch.object(a, "get_policy_violations", return_value=[])
-    with pytest.raises(RuntimeError, match="No matching violation"):
-        a.close_violation("I1", "closer", d(0), "sus", "notes")
-
-
 def test_pay_fee_not_implemented():
     """Fee payment is not implemented"""
     with pytest.raises(NotImplementedError):

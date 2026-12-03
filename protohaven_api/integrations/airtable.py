@@ -863,47 +863,6 @@ def get_policy_violations():
     return [v for v in rows if v["fields"].get("Onset")]
 
 
-def open_violation(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    reporter, suspect, sections, evidence, onset, fee, notes
-):
-    """Opens a new violation with a fee schedule"""
-    section_map = {s["fields"]["id"]: s["id"] for s in get_policy_sections()}
-    return insert_records(
-        [
-            {
-                "Reporter": reporter,
-                "Suspect": suspect,
-                "Relevant Sections": [_refid(section_map[int(s)]) for s in sections],
-                "Evidence": evidence,
-                "Onset": onset.isoformat(),
-                "Daily Fee": fee,
-                "Notes": notes,
-            }
-        ],
-        "policy_enforcement",
-        "violations",
-    )
-
-
-def close_violation(instance, closer, resolution, suspect, notes):
-    """Close out a violation, with potentially some notes"""
-    match = [
-        p for p in get_policy_violations() if p["fields"]["Instance #"] == instance
-    ]
-    if len(match) != 1:
-        raise RuntimeError(
-            "No matching violation with instance number " + str(instance)
-        )
-    data = {
-        "Closer": closer,
-        "Closing Notes": notes,
-        "Resolution": resolution.isoformat(),
-    }
-    if suspect is not None:
-        data["Suspect"] = suspect
-    return update_record(data, "policy_enforcement", "violations", match[0]["id"])
-
-
 def get_policy_fees():
     """Returns all fees in the table"""
     rows = get_all_records("policy_enforcement", "fees")

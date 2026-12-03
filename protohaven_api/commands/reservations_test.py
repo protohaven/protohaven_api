@@ -128,9 +128,11 @@ def test_sync_reservable_tool_success(mocker):
     c._area_colors.cache_clear()
     mocker.patch.object(r, "airtable")
     mocker.patch.object(r, "booked")
+    mocker.patch.object(r, "neon")
     r.airtable.get_areas.return_value = [
         {"fields": {"Name": "Woodshop", "Color": "red"}}
     ]
+    r.neon.resolve_clearance_code_full.return_value = "SBL: Sandblaster"
     r.booked.get_resource.return_value = {"resourceId": 5}
     stage = mocker.patch.object(
         r.booked, "stage_tool_update", return_value=("updated", ["change"])
@@ -144,7 +146,6 @@ def test_sync_reservable_tool_success(mocker):
                 "Tool Name": "Saw",
                 "Name (from Shop Area)": ["Woodshop"],
                 "BookedResourceId": 5,
-                "Clearance Code (from Clearance Required)": ["SBL"],
                 "Tool Code": "SAW",
                 "Current Status": "Green",
             },

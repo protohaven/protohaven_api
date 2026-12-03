@@ -20,7 +20,6 @@ from protohaven_api.integrations import (
     neon,
 )
 from protohaven_api.integrations.models import Role
-from protohaven_api.integrations.schedule_fields import schedule_field
 from protohaven_api.qa.base import (
     QAContext,
     assert_log_contains,
@@ -198,7 +197,7 @@ def test_sync_tools(ctx: QAContext):
     assert_sent_discord(applied)
 
 
-def _copyable_eventbrite_row():
+def _copyable_schedule_row():
     for row in airtable.get_class_automation_schedule_raw():
         f = row["fields"]
         if (
@@ -206,14 +205,13 @@ def _copyable_eventbrite_row():
             and f.get("Instructor")
             and f.get("Email")
             and f.get("Sessions")
-            and f.get(schedule_field("Eventbrite"))
         ):
             return row
-    raise AssertionError("No Eventbrite-enabled class schedule row to copy")
+    raise AssertionError("No copyable class schedule row found")
 
 
 def test_post_classes(ctx: QAContext):
-    raw = _copyable_eventbrite_row()
+    raw = _copyable_schedule_row()
     start = (tznow() + datetime.timedelta(days=30)).replace(
         hour=18, minute=0, second=0, microsecond=0
     )
