@@ -20,6 +20,7 @@ from protohaven_api.integrations import (
     neon,
 )
 from protohaven_api.integrations.models import Role
+from protohaven_api.integrations.schedule_fields import schedule_field
 from protohaven_api.qa.base import (
     QAContext,
     assert_log_contains,
@@ -205,7 +206,7 @@ def _copyable_eventbrite_row():
             and f.get("Instructor")
             and f.get("Email")
             and f.get("Sessions")
-            and f.get("Eventbrite (from Class)")
+            and f.get(schedule_field("Eventbrite"))
         ):
             return row
     raise AssertionError("No Eventbrite-enabled class schedule row to copy")

@@ -39,6 +39,11 @@ from protohaven_api.integrations.models import (
     SignInEvent,
     ToolCode,
 )
+from protohaven_api.integrations.schedule_fields import (
+    SCHEDULE_TEMPLATE_FIELDS,
+    linked_schedule_fields_enabled,
+    schedule_field,
+)
 
 log = logging.getLogger("integrations.airtable")
 
@@ -139,8 +144,8 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
         """Converts airtable schedule row into ScheduledClass"""
         f = row["fields"]
         hours = Class.resolve_hours(
-            _unwrap(f, "Hours (from Class)"),
-            _unwrap(f, "Days (from Class)"),
+            _unwrap(f, schedule_field("Hours")),
+            _unwrap(f, schedule_field("Days")),
         )
         if not hours:
             raise RuntimeError(
@@ -157,37 +162,37 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
         sessions = [
             (d, d + datetime.timedelta(hours=hours[i])) for i, d in enumerate(starts)
         ]
-        class_ids: list[str | None] = [None]
-        if "Class" in f.keys():
-            class_ids = _idref(row, "Class")
+        class_ids = _class_refs(row)
         return cls(
             schedule_id=str(row["id"]),
-            class_id=str(class_ids[0]),
+            class_id=(
+                str(class_ids[0]) if class_ids else _unwrap(f, schedule_field("Name"))
+            ),
             event_id=f.get("Neon ID") or f.get("Event ID") or None,
-            name=_unwrap(f, "Name (from Class)"),
+            name=_unwrap(f, schedule_field("Name")),
             hours=hours,
             period=datetime.timedelta(
-                days=int(_unwrap(f, "Period (from Class)") or 0),
+                days=int(_unwrap(f, schedule_field("Period")) or 0),
             ),
-            capacity=int(_unwrap(f, "Capacity (from Class)") or 0),
+            capacity=int(_unwrap(f, schedule_field("Capacity")) or 0),
             supply_state=f.get("Supply State") or "Unknown supply state",
-            areas=f.get("Name (from Area) (from Class)") or [],
+            areas=f.get(schedule_field("Name (from Area)")) or [],
             confirmed=(
                 safe_parse_datetime(f.get("Confirmed")) if f.get("Confirmed") else None
             ),
             rejected=(
                 safe_parse_datetime(f.get("Rejected")) if f.get("Rejected") else None
             ),
-            image_link=_unwrap(f, "Image Link (from Class)"),
-            clearances=f.get("Form Name (from Clearance) (from Class)") or [],
-            price=int(_unwrap(f, "Price (from Class)") or 0),
+            image_link=_unwrap(f, schedule_field("Image Link")),
+            clearances=f.get(schedule_field("Form Name (from Clearance)")) or [],
+            price=int(_unwrap(f, schedule_field("Price")) or 0),
             instructor_name=f.get("Instructor") or "",
             instructor_email=(f.get("Email") or "").strip().lower(),
             instructor_id=f.get("Instructor ID") or "",
             sessions=sessions,
             volunteer=f.get("Volunteer") or False,
             description={
-                k: _unwrap(f, k + " (from Class)") or ""
+                k: _unwrap(f, schedule_field(k)) or ""
                 for k in (
                     "Summary (max 140 chars)",
                     "Short Description",
@@ -289,6 +294,25 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
         }
 
 
+def _class_refs(row):
+    """Return normalized class references from a Schedule row.
+
+    Linked Schedule rows store ``Class`` as Airtable/NocoDB record IDs.
+    Unlinked rows may store the class name as a string instead.
+    """
+    class_ref = row["fields"].get("Class")
+    if class_ref is None:
+        return []
+    if isinstance(class_ref, dict):
+        return [str(class_ref.get("id", class_ref))]
+    if not isinstance(class_ref, list):
+        return [str(class_ref)]
+    return [
+        str(ref.get("id", ref)) if isinstance(ref, dict) else str(ref)
+        for ref in class_ref
+    ]
+
+
 def _unwrap(row, field):
     """Lookup fields in Airtable vs Nocodb may be differently configured
     (e.g. many-to-many vs one-to-many). This causes a difference in
@@ -303,9 +327,11 @@ def _unwrap(row, field):
 def get_class_automation_schedule_raw(include_rejected=True) -> Iterable[dict]:
     """Grab the current automated class schedule, raw data"""
     for row in get_all_records("class_automation", "schedule"):
-        if not row["fields"].get("Class"):
-            continue  # Empty/unlinked row; probably garbage
-        if not row["fields"].get("Rejected") or include_rejected:
+        fields = row["fields"]
+        if not fields.get("Class"):
+            if linked_schedule_fields_enabled() or not fields.get("Sessions"):
+                continue  # Empty/unlinked row; probably garbage
+        if not fields.get("Rejected") or include_rejected:
             yield row
 
 
@@ -422,11 +448,52 @@ def get_class_template(cls_id: RecordID) -> Class:
     return None
 
 
+def get_class_template_raw(cls_id: RecordID) -> dict | None:
+    """Fetches the raw Airtable fields for a class template.
+
+    Accepts either a Class Template record ID (linked mode) or class name
+    (unlinked mode).
+    """
+    name_match = None
+    for row in get_all_records("class_automation", "classes"):
+        if str(row["id"]) == str(cls_id):
+            return row
+        if name_match is None and str(row["fields"].get("Name")) == str(cls_id):
+            name_match = row
+    return name_match
+
+
+def _unlinked_schedule_payload(payload: dict) -> dict:
+    """Build a Schedule payload for unlinked Class Template fields.
+
+    Unlinked Schedule rows cannot rely on Airtable lookup fields, so copy the
+    class template values into the row at insert time.
+    """
+    cls_refs = _class_refs({"fields": {"Class": payload.get("Class")}})
+    if not cls_refs:
+        raise RuntimeError("Cannot add unlinked Schedule row without a Class reference")
+
+    template = get_class_template_raw(cls_refs[0])
+    if not template:
+        raise RuntimeError(f"Class template {cls_refs[0]} not found")
+
+    result = {key: value for key, value in payload.items() if key != "Class"}
+    fields = template["fields"]
+    result["Class"] = _unwrap(fields, "Name")
+    for field in SCHEDULE_TEMPLATE_FIELDS:
+        if field in fields:
+            result[field] = fields[field]
+    return result
+
+
 def append_classes_to_schedule(payload):
     """Takes {Instructor, Email, Sessions, [Class]} and adds to schedule"""
     assert isinstance(payload, list)
-    for c in payload:  # Ensure correct format for linking
-        c["Class"] = [_refid(i) for i in c["Class"]]
+    if linked_schedule_fields_enabled():
+        for row_payload in payload:  # Ensure correct format for linking
+            row_payload["Class"] = [_refid(i) for i in row_payload["Class"]]
+    else:
+        payload = [_unlinked_schedule_payload(row_payload) for row_payload in payload]
     return insert_records(payload, "class_automation", "schedule")
 
 

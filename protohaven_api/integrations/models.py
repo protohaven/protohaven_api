@@ -13,6 +13,7 @@ from dateutil import parser as dateparser
 from dateutil import tz as dtz
 
 from protohaven_api.config import safe_parse_datetime, tz, tznow
+from protohaven_api.integrations.schedule_fields import schedule_field
 
 log = logging.getLogger("integrations.models")
 
@@ -924,7 +925,7 @@ class Event:  # pylint: disable=too-many-public-methods
         """Returns the list of areas for this event from Airtable data"""
         if self.airtable_data:
             s = self.airtable_data.get("fields", {}).get(
-                "Name (from Area) (from Class)"
+                schedule_field("Name (from Area)")
             )
             if isinstance(s, str):
                 return [s] if s else []
@@ -937,7 +938,7 @@ class Event:  # pylint: disable=too-many-public-methods
         if not self.airtable_data:
             return []
         s = self.airtable_data.get("fields", {}).get(
-            "Form Name (from Clearance) (from Class)"
+            schedule_field("Form Name (from Clearance)")
         )
         if isinstance(s, str):
             return [s.strip()] if s.strip() else []
@@ -948,7 +949,7 @@ class Event:  # pylint: disable=too-many-public-methods
         """Returns text for display in a black label over the class,
         when exploring the class browser"""
         if self.airtable_data:
-            return self.airtable_data.get("fields", {}).get("Category (from Class)")
+            return self.airtable_data.get("fields", {}).get(schedule_field("Category"))
         return None
 
     @property
@@ -956,7 +957,7 @@ class Event:  # pylint: disable=too-many-public-methods
         """Returns info on what level of class is being taught, e.g. "Beginner Skills"
         when exploring the class browser"""
         if self.airtable_data:
-            return self.airtable_data.get("fields", {}).get("Level (from Class)")
+            return self.airtable_data.get("fields", {}).get(schedule_field("Level"))
         return None
 
     @property
@@ -983,8 +984,8 @@ class Event:  # pylint: disable=too-many-public-methods
             return []
 
         # Get hours from Airtable data
-        hours_str = fields.get("Hours (from Class)")
-        days_str = fields.get("Days (from Class)")
+        hours_str = fields.get(schedule_field("Hours"))
+        days_str = fields.get(schedule_field("Days"))
 
         # Use the same logic as Class.resolve_hours
         hours = []
@@ -1048,7 +1049,7 @@ class Event:  # pylint: disable=too-many-public-methods
         airtable_fields = {
             "instructor_email": "Email",
             "instructor_name": "Instructor",
-            "supply_cost": "Supply Cost (from Class)",
+            "supply_cost": schedule_field("Supply Cost"),
             "volunteer": "Volunteer",
             "supply_state": "Supply State",
         }
