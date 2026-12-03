@@ -321,7 +321,7 @@ def delete_event_unsafe(event_id: EventbriteID):
     Note that per the API reference,
     "To delete an Event, the Event must not have any pending or completed orders."
     """
-    url = f"/events/{event_id}"
+    url = f"/events/{event_id}/"
     return get_connector().eventbrite_request("DELETE", url)
 
 
