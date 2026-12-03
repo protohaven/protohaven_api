@@ -30,7 +30,7 @@ NeonID = str
 AreaID = str
 ToolCode = str  # e.g. "FRG1". Comes from Tools & Equipment table
 ClearanceCodeShort = str  # e.g. "FRG". Prefix of ClearanceCodeFull
-ClearanceCodeFull = str  # e.g. "FRG: Forge". Comes from Clearances table
+ClearanceCodeFull = str  # e.g. "FRG: Forge". Comes from the Clearance Codes table
 
 
 @dataclass

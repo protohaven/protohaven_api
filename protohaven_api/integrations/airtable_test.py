@@ -932,6 +932,25 @@ def test_set_instructor_private_instruction_raises_on_error(mocker):
         a.set_instructor_private_instruction("cap1", ["cc1"])
 
 
+def test_set_instructor_notes(mocker):
+    """Instructor notes update the capabilities record"""
+    update = mocker.patch.object(a, "update_record", return_value=(200, "ok"))
+    a.set_instructor_notes("cap1", "new note")
+    update.assert_called_once_with(
+        {"Notes": "new note"},
+        "class_automation",
+        "capabilities",
+        "cap1",
+    )
+
+
+def test_set_instructor_notes_raises_on_error(mocker):
+    """Instructor notes update surfaces Airtable errors"""
+    mocker.patch.object(a, "update_record", return_value=(400, "boom"))
+    with pytest.raises(RuntimeError, match="boom"):
+        a.set_instructor_notes("cap1", "new note")
+
+
 def test_respond_class_automation_schedule(mocker):
     """Schedule confirm/reject updates the correct field"""
     mocker.patch.object(a, "tznow", return_value=d(0))
@@ -1136,42 +1155,6 @@ def test_policy_sections_violations_and_fees(mocker):
     assert len(a.get_policy_fees()) == 1
 
 
-def test_open_violation(mocker):
-    """Opening a violation maps section names to linked record IDs"""
-    mocker.patch.object(
-        a,
-        "get_policy_sections",
-        return_value=[{"fields": {"id": 1}, "id": "sec1"}],
-    )
-    mocker.patch.object(a, "_refid", return_value="ref1")
-    insert = mocker.patch.object(a, "insert_records")
-    a.open_violation("rep", "sus", ["1"], "evidence", d(0), 10, "notes")
-    assert insert.call_args.args[0][0]["Relevant Sections"] == ["ref1"]
-    assert insert.call_args.args[0][0]["Daily Fee"] == 10
-
-
-def test_close_violation_success_and_error(mocker):
-    """Closing a violation updates the matching record and rejects ambiguity"""
-    mocker.patch.object(
-        a,
-        "get_policy_violations",
-        return_value=[{"id": "v1", "fields": {"Instance #": "I1"}}],
-    )
-    update = mocker.patch.object(a, "update_record")
-    a.close_violation("I1", "closer", d(0), "sus", "notes")
-    assert update.call_args.args[0]["Closer"] == "closer"
-
-    mocker.patch.object(a, "get_policy_violations", return_value=[])
-    with pytest.raises(RuntimeError, match="No matching violation"):
-        a.close_violation("I1", "closer", d(0), "sus", "notes")
-
-
-def test_pay_fee_not_implemented():
-    """Fee payment is not implemented"""
-    with pytest.raises(NotImplementedError):
-        a.pay_fee("f1")
-
-
 def test_delete_forecast_override(mocker):
     """Forecast override delete returns content"""
     delete = mocker.patch.object(a, "delete_record", return_value=(200, "ok"))
@@ -1326,14 +1309,12 @@ def test_get_all_instructor_capabilities_formatted(mocker):
                     "W9 Form": "w9",
                     "Direct Deposit Info": "dd",
                     "Bio": "bio",
+                    "Notes": "note",
                     "Profile Pic": [{"path": "p.jpg"}],
                     "Class": ["c1"],
                     "Name (from Class)": ["Wood"],
-                    "Clearances": ["SBL"],
                     "Private Instruction": ["cc1"],
                     "Code (from Private Instruction)": ["WOD"],
-                    "Discord User": "jane",
-                    "Notes": "note",
                 },
             }
         ],
@@ -1345,6 +1326,7 @@ def test_get_all_instructor_capabilities_formatted(mocker):
     assert got[0]["private_instruction"] == ["cc1"]
     assert got[0]["private_instruction_codes"] == ["WOD"]
     assert got[0]["private_instruction_names"] == ["Woodshop"]
+    assert got[0]["notes"] == "note"
 
 
 def test_fetch_airtable_backup(mocker, tmp_path):

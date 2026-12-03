@@ -9,6 +9,10 @@ from protohaven_api.integrations import airtable, eventbrite
 from protohaven_api.integrations.data.warm_cache import WarmDict
 from protohaven_api.integrations.eventbrite import EventbriteID
 from protohaven_api.integrations.models import Attendee, Event
+from protohaven_api.integrations.schedule_fields import (
+    schedule_event_id_field,
+    schedule_event_id_field_legacy,
+)
 
 
 def fetch_upcoming_events(
@@ -34,9 +38,11 @@ def fetch_upcoming_events(
     )
     airtable_map = {}
     for s in airtable_raw:
-        # Prefer the Eventbrite event ID; fall back to Neon ID for rows
-        # that predate the Eventbrite migration.
-        evt_id = s["fields"].get("Event ID") or s["fields"].get("Neon ID")
+        # Prefer the configured event-ID field; fall back to the legacy field
+        # for rows that predate the Eventbrite migration.
+        evt_id = s["fields"].get(schedule_event_id_field()) or s["fields"].get(
+            schedule_event_id_field_legacy()
+        )
         if evt_id:
             airtable_map[str(evt_id)] = s
 
@@ -130,11 +136,7 @@ def _as_list(value):
 
 def _tool_areas(fields):
     """Extract area names from an Airtable tool row."""
-    areas = set()
-    for key in ("Name (from Shop Area)", "Areas", "Area"):
-        for area in _as_list(fields.get(key)):
-            areas.add(_norm(area))
-    return areas
+    return {_norm(area) for area in _as_list(fields.get("Name (from Shop Area)"))}
 
 
 def _event_areas(evt):

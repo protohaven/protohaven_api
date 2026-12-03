@@ -13,20 +13,9 @@ from protohaven_api.automation.classes import scheduler
 from protohaven_api.automation.classes import validation as val
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
 from protohaven_api.handlers.auth import user_email, user_fullname, user_id
-from protohaven_api.integrations import (
-    airtable,
-    booked,
-    comms,
-    neon,
-    neon_base,
-    sheets,
-)
+from protohaven_api.integrations import airtable, booked, comms, neon, neon_base, sheets
 from protohaven_api.integrations.models import Role
-from protohaven_api.integrations.sheets import (
-    CLEARANCE_HDR,
-    PASS_HDR,
-    TOOLS_HDR,
-)
+from protohaven_api.integrations.sheets import CLEARANCE_HDR, PASS_HDR, TOOLS_HDR
 from protohaven_api.rbac import am_lead_role, am_role, require_login_role
 
 log = logging.getLogger("handlers.instructor")
@@ -343,6 +332,26 @@ def set_instructor_private_instruction():
         )
 
     airtable.set_instructor_private_instruction(caps["id"], data["private_instruction"])
+    return {"success": True}
+
+
+@page.route("/instructor/notes", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def set_instructor_notes():
+    """Update roster notes on an Instructor Capabilities record."""
+    data = request.json or {}
+    record_id = data.get("id")
+    notes = data.get("notes")
+    if not record_id or not isinstance(notes, str):
+        return Response("`id` and string `notes` are required in JSON body", status=400)
+
+    airtable.set_instructor_notes(record_id, notes)
     return {"success": True}
 
 

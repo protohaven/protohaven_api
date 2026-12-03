@@ -60,7 +60,7 @@
 	let data: ClassCardData = {};
 	$: {
 		const fields = (c['airtable_data'] || { fields: {} }).fields || {};
-		const img_data = fields['Image (from Class)'];
+		const img_data = fields['Image Link (from Class)'];
 		if (Array.isArray(img_data) && img_data.length) {
 			const img = img_data[0] as AirtableImage;
 			console.log(img_data);

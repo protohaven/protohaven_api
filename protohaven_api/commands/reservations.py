@@ -78,10 +78,15 @@ class Commands:
             )
 
         resource_id = t["fields"].get("BookedResourceId")
-        clearance_code = (
-            t["fields"].get("Clearance Code (from Clearance Required)", [None])[0] or ""
-        )
         tool_code = t["fields"].get("Tool Code")
+        full_clearance_code = (
+            neon.resolve_clearance_code_full(tool_code) if tool_code else None
+        )
+        clearance_code = (
+            full_clearance_code.split(":")[0].strip().upper()
+            if full_clearance_code
+            else ""
+        )
 
         log.info(f'{tool_code} #{resource_id} "{name}"')
         r = booked.get_resource(resource_id)

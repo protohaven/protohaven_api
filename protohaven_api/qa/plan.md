@@ -541,8 +541,6 @@ These require `--include-destructive`.
   `EOVR`; summary to `COVR`.
 - **Cleanup:**
   - Delete the mock Neon account/membership.
-  - If a cached Airtable coupon was assigned, clear `Assigned`/`Assignee` on
-    that coupon record.
 
 #### `cleanup_orphaned_class_reservations` (`emmtkylp1m7`)
 

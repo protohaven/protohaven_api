@@ -42,6 +42,8 @@ from protohaven_api.integrations.models import (
 from protohaven_api.integrations.schedule_fields import (
     SCHEDULE_TEMPLATE_FIELDS,
     linked_schedule_fields_enabled,
+    schedule_event_id_field,
+    schedule_event_id_field_legacy,
     schedule_field,
 )
 
@@ -168,7 +170,9 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
             class_id=(
                 str(class_ids[0]) if class_ids else _unwrap(f, schedule_field("Name"))
             ),
-            event_id=f.get("Neon ID") or f.get("Event ID") or None,
+            event_id=f.get(schedule_event_id_field())
+            or f.get(schedule_event_id_field_legacy())
+            or None,
             name=_unwrap(f, schedule_field("Name")),
             hours=hours,
             period=datetime.timedelta(
@@ -577,6 +581,20 @@ def set_instructor_private_instruction(
         )
 
 
+def set_instructor_notes(record_id: str, notes: str) -> None:
+    """Set the Notes field on an Instructor Capabilities record."""
+    status, content = update_record(
+        {"Notes": notes},
+        "class_automation",
+        "capabilities",
+        record_id,
+    )
+    if status != 200:
+        raise RuntimeError(
+            f"Error updating instructor notes for {record_id}: {content}"
+        )
+
+
 def respond_class_automation_schedule(eid: RecordID, pub: bool) -> ScheduledClass:
     """Confirm or unconfirm a row in the Schedule table of class automation"""
     t = tznow().isoformat()
@@ -868,50 +886,6 @@ def get_policy_violations():
     return [v for v in rows if v["fields"].get("Onset")]
 
 
-def open_violation(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    reporter, suspect, sections, evidence, onset, fee, notes
-):
-    """Opens a new violation with a fee schedule"""
-    section_map = {s["fields"]["id"]: s["id"] for s in get_policy_sections()}
-    return insert_records(
-        [
-            {
-                "Reporter": reporter,
-                "Suspect": suspect,
-                "Relevant Sections": [
-                    _refid(section_map[int(s)], "policy_enforcement", "violations")
-                    for s in sections
-                ],
-                "Evidence": evidence,
-                "Onset": onset.isoformat(),
-                "Daily Fee": fee,
-                "Notes": notes,
-            }
-        ],
-        "policy_enforcement",
-        "violations",
-    )
-
-
-def close_violation(instance, closer, resolution, suspect, notes):
-    """Close out a violation, with potentially some notes"""
-    match = [
-        p for p in get_policy_violations() if p["fields"]["Instance #"] == instance
-    ]
-    if len(match) != 1:
-        raise RuntimeError(
-            "No matching violation with instance number " + str(instance)
-        )
-    data = {
-        "Closer": closer,
-        "Closing Notes": notes,
-        "Resolution": resolution.isoformat(),
-    }
-    if suspect is not None:
-        data["Suspect"] = suspect
-    return update_record(data, "policy_enforcement", "violations", match[0]["id"])
-
-
 def get_policy_fees():
     """Returns all fees in the table"""
     rows = get_all_records("policy_enforcement", "fees")
@@ -932,11 +906,6 @@ def create_fees(fees, batch_size=10):
         batch = data[i : i + batch_size]
         rep = insert_records(batch, "policy_enforcement", "fees")
     return rep
-
-
-def pay_fee(fee_id):
-    """Mark fee as paid"""
-    raise NotImplementedError()
 
 
 def _day_trunc(d):
@@ -1215,15 +1184,13 @@ def get_all_instructor_capabilities_formatted():
             "w9": fields.get("W9 Form"),
             "direct_deposit": fields.get("Direct Deposit Info"),
             "bio": fields.get("Bio"),
+            "notes": fields.get("Notes") or "",
             "profile_pic": None,
             "classes": [],
-            "clearances": fields.get("Clearances") or [],
             "private_instruction": [],
             "private_instruction_codes": fields.get("Code (from Private Instruction)")
             or [],
             "private_instruction_names": [],
-            "discord_user": fields.get("Discord User"),
-            "notes": fields.get("Notes"),
         }
 
         # Handle profile picture
