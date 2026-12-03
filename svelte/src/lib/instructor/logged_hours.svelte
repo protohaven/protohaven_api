@@ -42,6 +42,17 @@
 	function clearances_tools(log: LoggedHoursEntry): string {
 		return [log.clearances, log.tools].filter(Boolean).join(' / ');
 	}
+
+	function compensation(log: LoggedHoursEntry): { label: string; badge: string } {
+		const v = (log.volunteer || '').trim().toLowerCase();
+		if (v === 'y' || v === 'yes' || v === 'true' || v === 'volunteered' || v.startsWith('yes')) {
+			return { label: 'Volunteered', badge: 'bg-success' };
+		}
+		if (v === 'n' || v === 'no' || v === 'false' || v === 'paid' || v.startsWith('no')) {
+			return { label: 'Paid', badge: 'bg-info' };
+		}
+		return { label: 'Unknown', badge: 'bg-secondary' };
+	}
 </script>
 
 <Card class="my-3">
@@ -51,8 +62,9 @@
 	<CardBody>
 		<Alert color="info">
 			This is a read-only view of your instructor hours and clearance logs submitted in the last 6
-			months. To submit a new log, use the <strong>Submit Log</strong> button on the scheduled class
-			in the Classes tab, or use the
+			months. Only logs matching your instructor email, <strong>{email}</strong>, will be listed. To
+			submit a new log, use the <strong>Submit Log</strong> button on the scheduled class in the
+			Classes tab, or use the
 			<a
 				href="https://docs.google.com/forms/d/e/1FAIpQLScX3HbZJ1-Fm_XPufidvleu6iLWvMCASZ4rc8rPYcwu_G33gg/viewform"
 				target="_blank">Log Form (Blank)</a
@@ -76,6 +88,7 @@
 							<th>Hours</th>
 							<th>Clearances / Tools</th>
 							<th>Students Passed</th>
+							<th>Type</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -87,6 +100,9 @@
 								<td>{log.hours || ''}</td>
 								<td>{clearances_tools(log)}</td>
 								<td>{log.students_passed || ''}</td>
+								<td>
+									<span class="badge {compensation(log).badge}">{compensation(log).label}</span>
+								</td>
 							</tr>
 						{/each}
 					</tbody>

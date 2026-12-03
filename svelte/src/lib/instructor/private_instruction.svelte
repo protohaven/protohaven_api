@@ -8,6 +8,7 @@
 		CardHeader,
 		CardSubtitle,
 		CardTitle,
+		Input,
 		Spinner,
 		Toast,
 		ToastBody,
@@ -15,7 +16,7 @@
 	} from '@sveltestrap/sveltestrap';
 	import { get, post } from '$lib/api.ts';
 	import FetchError from '../fetch_error.svelte';
-	import type { PrivateInstructionData, ToastMessage } from './types';
+	import type { ClearanceCodeOption, PrivateInstructionData, ToastMessage } from './types';
 
 	export let email: string;
 
@@ -24,17 +25,35 @@
 		selected: []
 	});
 	let selected: string[] = [];
+	let options: ClearanceCodeOption[] = [];
 	let airtable_id: string | null = null;
 	let saving = false;
 	let dirty = false;
 	let toast_msg: ToastMessage | null = null;
+	let query = '';
+	let dropdown_open = false;
 
-	function toggle(id: string) {
-		if (selected.includes(id)) {
-			selected = selected.filter((x) => x !== id);
-		} else {
-			selected = [...selected, id];
+	$: filtered_options = options.filter((opt) => {
+		const q = query.trim().toLowerCase();
+		if (!q) {
+			return true;
 		}
+		return `${opt.name || ''} ${opt.code || ''}`.toLowerCase().includes(q);
+	});
+
+	$: selected_options = selected.map((id) => options.find((opt) => opt.id === id)!).filter(Boolean);
+
+	function add(id: string) {
+		if (!selected.includes(id)) {
+			selected = [...selected, id];
+			dirty = true;
+		}
+		query = '';
+		dropdown_open = false;
+	}
+
+	function remove(id: string) {
+		selected = selected.filter((x) => x !== id);
 		dirty = true;
 	}
 
@@ -76,6 +95,7 @@
 	onMount(() => {
 		promise = get('/instructor/private_instruction?email=' + encodeURIComponent(email)).then(
 			(data: PrivateInstructionData) => {
+				options = data.options || [];
 				selected = data.selected || [];
 				airtable_id = data.airtable_id || null;
 				dirty = false;
@@ -104,23 +124,50 @@
 			{:else if data.options.length === 0}
 				<Alert color="info">No clearance codes are configured in Airtable yet.</Alert>
 			{:else}
+				<div class="mb-3 position-relative">
+					<Input
+						type="search"
+						placeholder="Search tools..."
+						aria-label="Search private instruction tools"
+						bind:value={query}
+						on:focus={() => (dropdown_open = true)}
+						on:blur={() => setTimeout(() => (dropdown_open = false), 100)}
+					/>
+					{#if dropdown_open}
+						<ul
+							class="list-group position-absolute w-100 shadow-sm"
+							style="z-index: 10; max-height: 240px; overflow-y: auto;"
+						>
+							{#each filtered_options as opt}
+								<li class="list-group-item p-0">
+									<button type="button" class="dropdown-item" on:click={() => add(opt.id)}>
+										{opt.name || opt.code}
+										{#if opt.code && opt.code !== opt.name}
+											<span class="text-muted"> ({opt.code})</span>
+										{/if}
+									</button>
+								</li>
+							{:else}
+								<li class="list-group-item text-muted">No matching tools</li>
+							{/each}
+						</ul>
+					{/if}
+				</div>
+
 				<div class="d-flex flex-wrap gap-2">
-					{#each data.options as opt}
-						<div class="form-check">
-							<input
-								class="form-check-input"
-								type="checkbox"
-								id={'private-instruction-' + opt.id}
-								checked={selected.includes(opt.id)}
-								on:change={() => toggle(opt.id)}
-							/>
-							<label class="form-check-label" for={'private-instruction-' + opt.id}>
-								{opt.name || opt.code}
-								{#if opt.code && opt.code !== opt.name}
-									<span class="text-muted"> ({opt.code})</span>
-								{/if}
-							</label>
-						</div>
+					{#each selected_options as opt}
+						<span class="badge rounded-pill bg-secondary d-inline-flex align-items-center gap-2">
+							{opt.name || opt.code}
+							{#if opt.code && opt.code !== opt.name}
+								<span class="text-muted"> ({opt.code})</span>
+							{/if}
+							<button
+								type="button"
+								class="btn-close"
+								aria-label={'Remove ' + (opt.name || opt.code)}
+								on:click={() => remove(opt.id)}
+							></button>
+						</span>
 					{/each}
 				</div>
 

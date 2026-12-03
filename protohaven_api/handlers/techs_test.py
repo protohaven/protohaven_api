@@ -617,6 +617,23 @@ def test_neon_info_for_attendee_missing_neon_account(mocker):
     }
 
 
+def test_neon_info_for_attendee_no_membership_status(mocker):
+    """Neon accounts with no membership status are shown as guests"""
+    attendee = mocker.MagicMock(valid=True, email="a@b.com")
+    mocker.patch.object(
+        tl.neon,
+        "cached_get",
+        return_value={
+            "1": mocker.MagicMock(account_current_membership_status=None, roles=[])
+        },
+    )
+
+    assert tl._neon_info_for_attendee(attendee) == {
+        "membership_status": "guest",
+        "roles": [],
+    }
+
+
 def test_techs_backfill_events_generic_shop_tech_cannot_register(mocker, client):
     """The generic shop tech login cannot self-register for tech backfill events."""
     m = mocker.MagicMock(

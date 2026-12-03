@@ -131,6 +131,16 @@
 		event_state_promise = meta_promise.then(fetch_event_state);
 	}
 
+	function membership_status_title(status?: 'guest' | 'active' | 'inactive'): string {
+		if (status === 'active') {
+			return 'Active or future Neon membership on file';
+		}
+		if (status === 'inactive') {
+			return 'Neon account found, but membership is not active';
+		}
+		return 'No Neon membership data found';
+	}
+
 	function volunteer(v: boolean) {
 		meta_promise = post('/instructor/class/volunteer', { eid: schedule_id, volunteer: v });
 		promise = meta_promise.then(fetch_attendees);
@@ -258,6 +268,7 @@
 									{a.name} ({a.email})
 									{#if a.membership_status}
 										<span
+											title={membership_status_title(a.membership_status)}
 											class="badge ms-2 {a.membership_status === 'active'
 												? 'bg-success'
 												: a.membership_status === 'inactive'

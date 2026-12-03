@@ -10,8 +10,12 @@ function mountPrivateInstruction(data: Record<string, unknown>) {
 	cy.wait('@fetch');
 }
 
+function searchInput() {
+	return cy.get('input[aria-label="Search private instruction tools"]');
+}
+
 describe('private instruction preferences', () => {
-	it('loads clearance code options and current selections', () => {
+	it('loads clearance code options and current selections as chips', () => {
 		mountPrivateInstruction({
 			options: [
 				{ id: 'cc1', code: 'WOD', name: 'Woodshop' },
@@ -22,14 +26,13 @@ describe('private instruction preferences', () => {
 			neon_id: '123'
 		});
 
-		cy.get('input[type="checkbox"]').should('have.length', 2);
-		cy.get('#private-instruction-cc1').should('be.checked');
-		cy.get('#private-instruction-cc2').should('not.be.checked');
-		cy.contains('Woodshop').should('be.visible');
-		cy.contains('Metal Shop').should('be.visible');
+		cy.get('input[type="checkbox"]').should('not.exist');
+		searchInput().should('be.visible');
+		cy.contains('.badge', 'Woodshop').should('be.visible');
+		cy.contains('.badge', 'Metal Shop').should('not.exist');
 	});
 
-	it('saves the selected clearance code record IDs', () => {
+	it('adds an option from the searchable dropdown and saves it', () => {
 		cy.intercept('POST', '**/instructor/private_instruction*', {
 			body: { success: true }
 		}).as('save');
@@ -43,11 +46,40 @@ describe('private instruction preferences', () => {
 			neon_id: '123'
 		});
 
-		cy.get('#private-instruction-cc2').check();
+		searchInput().type('Metal');
+		cy.contains('button', 'Metal Shop').click();
+		cy.contains('.badge', 'Metal Shop').should('be.visible');
 		cy.contains('button', 'Save').click();
 		cy.wait('@save').then((interception) => {
 			expect(interception.request.body).to.deep.equal({
 				private_instruction: ['cc1', 'cc2']
+			});
+		});
+		cy.contains('Private instruction preferences saved.').should('be.visible');
+	});
+
+	it('removes a selected chip and saves the remaining IDs', () => {
+		cy.intercept('POST', '**/instructor/private_instruction*', {
+			body: { success: true }
+		}).as('save');
+		mountPrivateInstruction({
+			options: [
+				{ id: 'cc1', code: 'WOD', name: 'Woodshop' },
+				{ id: 'cc2', code: 'MET', name: 'Metal Shop' }
+			],
+			selected: ['cc1', 'cc2'],
+			airtable_id: 'cap1',
+			neon_id: '123'
+		});
+
+		cy.contains('.badge', 'Woodshop').should('be.visible');
+		cy.get('button[aria-label="Remove Woodshop"]').click();
+		cy.contains('.badge', 'Woodshop').should('not.exist');
+		cy.contains('.badge', 'Metal Shop').should('be.visible');
+		cy.contains('button', 'Save').click();
+		cy.wait('@save').then((interception) => {
+			expect(interception.request.body).to.deep.equal({
+				private_instruction: ['cc2']
 			});
 		});
 		cy.contains('Private instruction preferences saved.').should('be.visible');

@@ -16,7 +16,8 @@ function mountInstructorPage(profile: Record<string, unknown>) {
 					hours: '4',
 					clearances: '',
 					tools: 'Metal Chopsaw',
-					students_passed: 'student@example.com'
+					students_passed: 'student@example.com',
+					volunteer: 'Yes'
 				}
 			]
 		}
@@ -77,12 +78,14 @@ describe('instructor dashboard', () => {
 		cy.contains(
 			'Select the tools you are able and willing to provide private instruction on.'
 		).should('be.visible');
-		cy.get('#private-instruction-cc1').should('be.checked');
-		cy.get('#private-instruction-cc2').should('not.be.checked');
+		cy.get('input[aria-label="Search private instruction tools"]').should('be.visible');
+		cy.contains('.badge', 'Woodshop').should('be.visible');
+		cy.contains('.badge', 'Metal Shop').should('not.exist');
 	});
 
 	it('shows read-only logged hours with a submission callout', () => {
 		mountInstructorPage({
+			email: 'ada@example.com',
 			active_membership: 'OK',
 			capabilities_listed: 'OK',
 			paperwork: 'OK',
@@ -92,12 +95,12 @@ describe('instructor dashboard', () => {
 		cy.contains('a', 'Logged Hours').click();
 		cy.wait('@loggedHours');
 
-		cy.contains(
-			'This is a read-only view of your instructor hours and clearance logs submitted in the last 6 months.'
-		).should('be.visible');
+		cy.contains('Only logs matching your instructor email,').should('be.visible');
+		cy.contains('ada@example.com').should('be.visible');
 		cy.contains('Metalworking 101').should('be.visible');
 		cy.contains('Metal Chopsaw').should('be.visible');
 		cy.contains('student@example.com').should('be.visible');
+		cy.contains('span.badge.bg-success', 'Volunteered').should('be.visible');
 	});
 
 	it('shows a standalone link to submit a private instruction log', () => {

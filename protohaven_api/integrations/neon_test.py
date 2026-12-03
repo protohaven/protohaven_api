@@ -376,6 +376,23 @@ def test_cached_membership_and_roles_guest(mocker):
     }
 
 
+def test_cached_membership_and_roles_no_membership_data_is_guest(mocker):
+    """Accounts without a membership status are guests, not inactive"""
+    mocker.patch.object(
+        n,
+        "cached_get",
+        return_value={
+            "1": mocker.MagicMock(account_current_membership_status=None, roles=[]),
+            "2": mocker.MagicMock(account_current_membership_status="", roles=[]),
+        },
+    )
+
+    assert n.cached_membership_and_roles("a@b.com") == {
+        "membership_status": "guest",
+        "roles": [],
+    }
+
+
 def test_account_cache_miss_keyerror(mocker):
     """Confirm that __getitem__ exceptions are suppressed if direct lookup
     succeeds, are thrown if direct lookup also fails"""

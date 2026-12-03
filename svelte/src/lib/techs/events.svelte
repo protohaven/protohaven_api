@@ -134,6 +134,16 @@
 		return Number(id) >= 375402919237;
 	}
 
+	function membership_status_title(status?: string): string {
+		if (status === 'active') {
+			return 'Active or future Neon membership on file';
+		}
+		if (status === 'inactive') {
+			return 'Neon account found, but membership is not active';
+		}
+		return 'No Neon membership data found';
+	}
+
 	let new_event_form: NewEventForm = {
 		name: '',
 		capacity: 6,
@@ -190,9 +200,9 @@
 				the cost listed above, charge as normal.
 			</p>
 			<p>
-				Clicking <strong>Register</strong> below will open Eventbrite in a new tab. A 100%
-				discount coupon will be applied automatically for paid classes. Complete the Eventbrite
-				registration using the <strong>same email address you use to sign in at the front desk</strong>.
+				Clicking <strong>Register</strong> below will open Eventbrite in a new tab. A 100% discount
+				coupon will be applied automatically for paid classes. Complete the Eventbrite registration
+				using the <strong>same email address you use to sign in at the front desk</strong>.
 			</p>
 			{#await promise}
 				<Spinner />loading...
@@ -250,6 +260,7 @@
 													<div>
 														Membership:
 														<span
+															title={membership_status_title(attendee.membership_status)}
 															class="badge ms-1 {attendee.membership_status === 'active'
 																? 'bg-success'
 																: attendee.membership_status === 'inactive'

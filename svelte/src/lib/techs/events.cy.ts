@@ -47,7 +47,9 @@ describe('techs events', () => {
 		cy.contains('Email: ada@example.com').should('be.visible');
 		cy.contains('Phone: (412) 555-0100').should('be.visible');
 		cy.contains('Membership:').should('be.visible');
-		cy.contains('active').should('be.visible');
+		cy.contains('span.badge.bg-success', 'active')
+			.should('be.visible')
+			.and('have.attr', 'title', 'Active or future Neon membership on file');
 		cy.contains('Roles: Shop Tech, Instructor').should('be.visible');
 	});
 
