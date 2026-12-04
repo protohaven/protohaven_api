@@ -325,6 +325,111 @@ def test_fetch_booked_sources(mocker):
     assert c._fetch_booked_sources() == {1: u1, 2: u2}
 
 
+def test_resolve_duplicate_booked_ids_creates_separate_user(mocker):
+    """A duplicate Booked ID is kept by the best-matching Neon account."""
+    c = r.Commands()
+    mocker.patch.object(r, "booked")
+    mocker.patch.object(r, "neon")
+
+    preferred = mocker.MagicMock()
+    preferred.email = "a@x.com"
+    preferred.name = "A X"
+    preferred.fname = "A"
+    preferred.lname = "X"
+    preferred.neon_id = "n1"
+    preferred.booked_id = 1
+
+    other = mocker.MagicMock()
+    other.email = "b@x.com"
+    other.name = "B Y"
+    other.fname = "B"
+    other.lname = "Y"
+    other.neon_id = "n2"
+    other.booked_id = 1
+
+    existing = r.BookedUser(1, "A", "X", "a@x.com")
+    r.booked.create_user_as_member.return_value = {"userId": 9}
+
+    result = c._resolve_duplicate_booked_ids(
+        [preferred, other], {1: existing}, True, []
+    )
+
+    assert result == [(preferred, 1), (other, 9)]
+    r.booked.create_user_as_member.assert_called_once_with("B", "Y", "b@x.com")
+    r.neon.set_booked_user_id.assert_called_once_with("n2", 9)
+
+
+def test_resolve_duplicate_booked_ids_no_apply_keeps_mapping(mocker):
+    """Duplicate resolution is only a plan when --apply is not set."""
+    c = r.Commands()
+    mocker.patch.object(r, "booked")
+    mocker.patch.object(r, "neon")
+
+    preferred = mocker.MagicMock()
+    preferred.email = "a@x.com"
+    preferred.name = "A X"
+    preferred.fname = "A"
+    preferred.lname = "X"
+    preferred.neon_id = "n1"
+    preferred.booked_id = 1
+
+    other = mocker.MagicMock()
+    other.email = "b@x.com"
+    other.name = "B Y"
+    other.fname = "B"
+    other.lname = "Y"
+    other.neon_id = "n2"
+    other.booked_id = 1
+
+    existing = r.BookedUser(1, "A", "X", "a@x.com")
+    summary = []
+    result = c._resolve_duplicate_booked_ids(
+        [preferred, other], {1: existing}, False, summary
+    )
+
+    assert result == [(preferred, 1), (other, 1)]
+    r.booked.create_user_as_member.assert_not_called()
+    r.neon.set_booked_user_id.assert_not_called()
+    assert any("Create separate Booked user" in s for s in summary)
+
+
+def test_sync_booked_members_duplicate_id_does_not_flip_flop(mocker):
+    """Duplicate Booked IDs are split before the main sync loop runs."""
+    c = r.Commands()
+    mocker.patch.object(r, "booked")
+    mocker.patch.object(r, "neon")
+    mocker.patch.object(r, "print_yaml")
+
+    preferred = mocker.MagicMock()
+    preferred.email = "a@x.com"
+    preferred.name = "A X"
+    preferred.fname = "A"
+    preferred.lname = "X"
+    preferred.neon_id = "n1"
+    preferred.booked_id = 1
+
+    other = mocker.MagicMock()
+    other.email = "b@x.com"
+    other.name = "B Y"
+    other.fname = "B"
+    other.lname = "Y"
+    other.neon_id = "n2"
+    other.booked_id = 1
+
+    existing = r.BookedUser(1, "A", "X", "a@x.com")
+    c._fetch_neon_sources = mocker.MagicMock(return_value=[preferred, other])
+    c._fetch_booked_sources = mocker.MagicMock(return_value={1: existing})
+    r.booked.create_user_as_member.return_value = {"userId": 9}
+    r.booked.get_members_group.return_value = {"users": []}
+
+    c.sync_booked_members(["--apply"], mocker.MagicMock())
+
+    r.booked.update_user.assert_not_called()
+    r.neon.set_booked_user_id.assert_called_once_with("n2", 9)
+    assigned = r.booked.assign_members_group_users.call_args.args[0]
+    assert sorted(assigned) == [1, 9]
+
+
 def test_sync_booked_members_exclude(mocker):
     """Excluded members are skipped"""
     c = r.Commands()
