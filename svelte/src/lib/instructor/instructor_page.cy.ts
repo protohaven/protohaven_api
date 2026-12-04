@@ -50,8 +50,14 @@ describe('instructor dashboard', () => {
 		cy.contains('a', 'Admin Console').should('be.visible').and('have.attr', 'href', '/edu_lead');
 	});
 
-	it('does not show an Admin Console button for other lead roles', () => {
+	it('shows an Admin Console button for shop tech leads', () => {
 		mountInstructorPage({}, ['Shop Tech Lead']);
+
+		cy.contains('a', 'Admin Console').should('be.visible').and('have.attr', 'href', '/edu_lead');
+	});
+
+	it('does not show an Admin Console button for non-admin instructors', () => {
+		mountInstructorPage({}, []);
 
 		cy.wait('@whoami');
 		cy.contains('Admin Console').should('not.exist');

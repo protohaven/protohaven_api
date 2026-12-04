@@ -360,7 +360,12 @@ def instructor_class_svelte_files(typ, path):
 
 
 @page.route("/edu_lead")
-@require_login_role(Role.EDUCATION_LEAD)
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+)
 def edu_lead():
     """Return svelte compiled static page for education lead console"""
     return current_app.send_static_file("svelte/edu_lead.html")

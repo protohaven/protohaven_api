@@ -106,8 +106,9 @@ If they require a production environment to test, add them to `qa/`.
   - Log submission button works; log form is correctly populated (especially
     clearances)
 - https://api.protohaven.org/edu_lead
-  - Admin Console button shown on instructor dashboard for education leads.
-  - Cannot access if not logged in as an education lead.
+  - Admin Console button shown on instructor dashboard for education leads and
+    other admin roles.
+  - Cannot access without an admin role.
   - Roster page shown; view page and Neon CRM links work.
   - Instructor creation / enrollment / disenrollment via roster.
   - Instructors missing the Instructor API Server Role in Neon are highlighted

@@ -24,7 +24,7 @@
 		[key: string]: unknown;
 	}
 
-	const console_roles = ['Education Lead', 'Admin'];
+	const console_roles = ['Shop Tech Lead', 'Education Lead', 'Admin', 'Staff', 'Board Member'];
 	const tab_titles: Record<string, string> = {
 		roster: 'Roster',
 		templates: 'Class Templates'
@@ -59,7 +59,7 @@
 		promise = get('/whoami').then((d: WhoAmI) => {
 			user = d;
 			if (!(d.roles || []).some((role) => console_roles.includes(role))) {
-				access_error = new Error('Access denied. You must be an Education Lead to view this page.');
+				access_error = new Error('Access denied. You must have an admin role to view this page.');
 			} else {
 				fetch_instructor_list();
 			}

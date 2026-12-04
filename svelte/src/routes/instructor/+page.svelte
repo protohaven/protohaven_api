@@ -53,7 +53,7 @@
 	}
 
 	let promise: Promise<unknown> = Promise.resolve(null);
-	let edu_lead = false;
+	let admin = false;
 	let user: WhoAmI | null = null;
 
 	const tab_titles: Record<string, string> = {
@@ -77,17 +77,19 @@
 			if (cachedRaw) {
 				const cached = JSON.parse(cachedRaw);
 				user = cached.user;
-				edu_lead = cached.edu_lead;
+				admin = cached.admin;
 			}
 		} catch (e) {
 			console.warn('Cache lookup failed: ', e);
 		}
 		promise = get('/whoami').then((d) => {
 			console.log(d);
-			edu_lead = (d.roles || []).includes('Education Lead');
+			admin = (d.roles || []).some((role: string) =>
+				['Shop Tech Lead', 'Education Lead', 'Admin', 'Staff', 'Board Member'].includes(role)
+			);
 			user = d;
 			try {
-				localStorage.setItem('whoami_cache', JSON.stringify({ edu_lead, user }));
+				localStorage.setItem('whoami_cache', JSON.stringify({ admin, user }));
 			} catch (e) {
 				console.warn('Cache store failed: ', e);
 			}
@@ -164,7 +166,7 @@
 				>Wiki/Help</NavLink
 			>
 		</NavItem>
-		{#if edu_lead}
+		{#if admin}
 			<NavItem>
 				<Button color="danger" class="ms-2" href="/edu_lead">Admin Console</Button>
 			</NavItem>

@@ -37,13 +37,20 @@ describe('education lead console', () => {
 		cy.contains('This is a list of class').should('be.visible');
 	});
 
-	it('denies access to users who are not education leads', () => {
+	it('denies access to users without an admin role', () => {
 		mountEduLeadPage([]);
 
-		cy.contains('Access denied. You must be an Education Lead to view this page.').should(
+		cy.contains('Access denied. You must have an admin role to view this page.').should(
 			'be.visible'
 		);
 		cy.contains('Instructor Roster').should('not.exist');
+	});
+
+	it('allows shop tech leads to access education lead tools', () => {
+		mountEduLeadPage(['Shop Tech Lead']);
+
+		cy.wait('@instructorList');
+		cy.contains('Instructor Roster').should('be.visible');
 	});
 
 	it('allows admins to access education lead tools', () => {

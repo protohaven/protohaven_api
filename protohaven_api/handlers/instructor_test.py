@@ -696,10 +696,22 @@ def test_instructor_list(mocker, lead_client):
     }
 
 
-def test_edu_lead_page_requires_education_lead(inst_client):
+def test_edu_lead_page_requires_admin_role(inst_client):
     """Education Lead console is not available to regular instructors."""
     response = inst_client.get("/edu_lead")
     assert response.status_code == 401
+
+
+def test_edu_lead_page_allows_shop_tech_lead(lead_client, mocker):
+    """Shop tech leads can access the education lead console."""
+    mock_send = mocker.patch.object(
+        lead_client.application, "send_static_file", return_value="svelte html"
+    )
+
+    response = lead_client.get("/edu_lead")
+    assert response.status_code == 200
+    assert response.data == b"svelte html"
+    mock_send.assert_called_once_with("svelte/edu_lead.html")
 
 
 def test_edu_lead_page_serves_svelte(client, mocker):
