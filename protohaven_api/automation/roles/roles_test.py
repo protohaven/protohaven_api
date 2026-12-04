@@ -103,6 +103,64 @@ def test_singleton_role_sync(tc):
     )
 
 
+def test_deduplicate_discord_users_clears_other(mocker):
+    """Duplicate Discord User fields keep the best name match and clear others."""
+    mocker.patch.object(r.neon, "set_discord_user")
+
+    preferred = mocker.MagicMock()
+    preferred.discord_user = "usr1"
+    preferred.neon_id = "n1"
+    preferred.name = "A X"
+    preferred.fname = "A"
+    preferred.lname = "X"
+    preferred.email = "a@x.com"
+
+    other = mocker.MagicMock()
+    other.discord_user = "usr1"
+    other.neon_id = "n2"
+    other.name = "B Y"
+    other.fname = "B"
+    other.lname = "Y"
+    other.email = "b@x.com"
+
+    got, summary = r.deduplicate_discord_users(
+        [preferred, other], [("usr1", "A X", d(0), [])], apply=True
+    )
+
+    assert got == [preferred]
+    r.neon.set_discord_user.assert_called_once_with("n2", "")
+    assert "Duplicate Discord user 'usr1'" in summary[0]
+
+
+def test_deduplicate_discord_users_dry_run_does_not_clear(mocker):
+    """Duplicate Discord User fields are only planned when apply is false."""
+    mocker.patch.object(r.neon, "set_discord_user")
+
+    preferred = mocker.MagicMock()
+    preferred.discord_user = "usr1"
+    preferred.neon_id = "n1"
+    preferred.name = "A X"
+    preferred.fname = "A"
+    preferred.lname = "X"
+    preferred.email = "a@x.com"
+
+    other = mocker.MagicMock()
+    other.discord_user = "usr1"
+    other.neon_id = "n2"
+    other.name = "B Y"
+    other.fname = "B"
+    other.lname = "Y"
+    other.email = "b@x.com"
+
+    got, summary = r.deduplicate_discord_users(
+        [preferred, other], [("usr1", "A X", d(0), [])], apply=False
+    )
+
+    assert got == [preferred]
+    r.neon.set_discord_user.assert_not_called()
+    assert "would clear" in summary[0]
+
+
 def test_gen_role_intents_limited_and_sorted(mocker):
     """Cuts off role assignment additions if beyond the max"""
     mocker.patch.object(
