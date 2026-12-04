@@ -1,6 +1,7 @@
 """Commands related to facility and equipment maintenance"""
 
 import argparse
+import functools
 import logging
 import random
 import tempfile
@@ -370,6 +371,12 @@ class Commands:
             type=str,
             required=True,
         ),
+        arg(
+            "--limit",
+            help="Maximum number of accounts to include in the backup",
+            type=int,
+            default=None,
+        ),
     )
     def backup_neon(self, args, _):
         """Fetch and back up wiki data to google drive"""
@@ -379,7 +386,7 @@ class Commands:
         stats = []
         with tempfile.TemporaryDirectory() as d:
             fn = {
-                "accounts": neon.accounts_backup,
+                "accounts": functools.partial(neon.accounts_backup, limit=args.limit),
             }[args.category]
             stats.append(
                 self._do_backup(
