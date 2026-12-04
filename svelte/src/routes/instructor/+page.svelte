@@ -18,12 +18,9 @@
 	import LoggedHours from '$lib/instructor/logged_hours.svelte';
 	import Profile from '$lib/instructor/profile.svelte';
 	import Scheduler from '$lib/instructor/scheduler.svelte';
-	import InstructorList from '$lib/instructor/instructor_list.svelte';
-	import ClassTemplates from '$lib/instructor/class_templates.svelte';
 	import PrivateInstruction from '$lib/instructor/private_instruction.svelte';
 	import FetchError from '$lib/fetch_error.svelte';
 	import { is_instructor_onboarded } from '$lib/instructor/types';
-	import type { InstructorListData } from '$lib/instructor/types';
 
 	interface WhoAmI {
 		fullname?: string;
@@ -63,9 +60,7 @@
 		classes: 'Classes',
 		profile: 'Profile',
 		private_instruction: 'Private Instruction',
-		logged_hours: 'Logged Hours',
-		roster: 'Roster',
-		templates: 'Class Templates'
+		logged_hours: 'Logged Hours'
 	};
 
 	let activeTab = 'classes';
@@ -105,9 +100,6 @@
 				promise = Promise.resolve({ email: e });
 				fetch_instructor_profile(e);
 			}
-			if (admin) {
-				fetch_instructor_list();
-			}
 			return d;
 		});
 	});
@@ -124,10 +116,6 @@
 
 	let profile: Promise<InstructorProfile> = new Promise<InstructorProfile>(() => {});
 	let templates: Promise<Record<string, SchedulerClassTemplate>> = Promise.resolve({});
-	let instructorListData: Promise<InstructorListData> | null = null; // Store instructor list data for admin tabs
-	function fetch_instructor_list() {
-		instructorListData = get('/instructor/list');
-	}
 
 	function fetch_instructor_profile(email: string) {
 		const url = '/instructor/about?email=' + encodeURIComponent(email);
@@ -178,6 +166,11 @@
 				>Wiki/Help</NavLink
 			>
 		</NavItem>
+		{#if admin}
+			<NavItem>
+				<Button color="danger" class="ms-2" href="/edu_lead">Admin Console</Button>
+			</NavItem>
+		{/if}
 		<NavItem>
 			{#await promise}
 				<Spinner />
@@ -210,10 +203,6 @@
 		><NavLink href="#private_instruction" on:click={on_tab}>Private Instruction</NavLink></NavItem
 	>
 	<NavItem><NavLink href="#logged_hours" on:click={on_tab}>Logged Hours</NavLink></NavItem>
-	{#if admin}
-		<NavItem><NavLink href="#roster" on:click={on_tab}>Roster</NavLink></NavItem>
-		<NavItem><NavLink href="#templates" on:click={on_tab}>Class Templates</NavLink></NavItem>
-	{/if}
 </Nav>
 {#await promise}
 	<Spinner />
@@ -257,35 +246,6 @@
 				<!-- Logged Hours Tab -->
 				{#if activeTab === 'logged_hours'}
 					<LoggedHours email={p.email ?? ''} />
-				{/if}
-
-				<!-- Roster Tab (Admin only) -->
-				{#if admin && activeTab === 'roster'}
-					{#await instructorListData}
-						<Spinner />
-						<strong>Loading instructor roster...</strong>
-					{:then data}
-						<InstructorList
-							{data}
-							{admin}
-							visible={activeTab === 'roster'}
-							onEnrollmentChanged={fetch_instructor_list}
-						/>
-					{:catch error}
-						<FetchError {error} />
-					{/await}
-				{/if}
-
-				<!-- Class Templates Tab (Admin only) -->
-				{#if admin && activeTab === 'templates'}
-					{#await instructorListData}
-						<Spinner />
-						<strong>Loading class templates...</strong>
-					{:then data}
-						<ClassTemplates {data} visible={activeTab === 'templates'} />
-					{:catch error}
-						<FetchError {error} />
-					{/await}
 				{/if}
 			{:catch error}
 				<FetchError {error} />
