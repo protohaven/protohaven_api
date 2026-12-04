@@ -193,6 +193,74 @@ def test_enforce_discord_nicknames(mocker, cli):
     r.comms.set_discord_nickname.assert_called_once_with("usr1", "first last")
 
 
+def test_enforce_discord_nicknames_deduplicates_discord_user(mocker, cli):
+    """Duplicate Discord User fields are cleared and reported in the summary."""
+    mocker.patch.object(
+        r.comms, "get_all_members", return_value=[["usr1", "A X", d(0)]]
+    )
+    mocker.patch.object(r.airtable, "get_notifications_after", return_value={})
+    mocker.patch.object(r.comms, "set_discord_nickname")
+    mocker.patch.object(r.neon, "set_discord_user")
+
+    preferred = mocker.MagicMock()
+    preferred.discord_user = "usr1"
+    preferred.neon_id = "n1"
+    preferred.name = "A X"
+    preferred.fname = "A"
+    preferred.lname = "X"
+    preferred.email = "a@x.com"
+
+    other = mocker.MagicMock()
+    other.discord_user = "usr1"
+    other.neon_id = "n2"
+    other.name = "B Y"
+    other.fname = "B"
+    other.lname = "Y"
+    other.email = "b@x.com"
+
+    mocker.patch.object(
+        r.neon,
+        "search_members_with_discord_association",
+        return_value=[preferred, other],
+    )
+
+    got = cli(
+        "enforce_discord_nicknames",
+        ["--apply", "--limit=10", "--no-warn_not_associated"],
+    )
+
+    r.neon.set_discord_user.assert_called_once_with("n2", "")
+    r.comms.set_discord_nickname.assert_not_called()
+    assert any(
+        msg.get("target") == "#discord-automation"
+        and "Resolved 1 duplicate Discord user association" in msg["body"]
+        for msg in got
+    )
+
+
+def test_update_role_intents_mentions_discord_deduplication(mocker, cli):
+    """Discord deduplication is included in the role automation summary."""
+
+    def fake_gen_role_intents(*args, **kwargs):
+        kwargs["dedup"].append("Duplicate Discord user 'usr1': kept A X")
+        return iter(())
+
+    mocker.patch.object(r.roles, "gen_role_intents", side_effect=fake_gen_role_intents)
+    mocker.patch.object(r.airtable, "get_role_intents", return_value=[])
+
+    got = cli(
+        "update_role_intents",
+        ["--apply_records", "--apply_discord", "--destructive"],
+    )
+
+    assert any(
+        msg.get("target") == "#membership-automation"
+        and "Resolved 1 duplicate Discord user association" in msg["body"]
+        and "Duplicate Discord user 'usr1': kept A X" in msg["body"]
+        for msg in got
+    )
+
+
 def test_enforce_discord_nicknames_warning_period_observed(mocker, cli):
     """Ensure that warnings about association don't happen too frequently"""
     mocker.patch.object(
