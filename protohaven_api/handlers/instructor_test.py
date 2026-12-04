@@ -696,6 +696,28 @@ def test_instructor_list(mocker, lead_client):
     }
 
 
+def test_edu_lead_page_requires_education_lead(inst_client):
+    """Education Lead console is not available to regular instructors."""
+    response = inst_client.get("/edu_lead")
+    assert response.status_code == 401
+
+
+def test_edu_lead_page_serves_svelte(client, mocker):
+    """Education Lead console serves its compiled Svelte page."""
+    from protohaven_api.integrations.models import Role
+    from protohaven_api.testing import setup_session
+
+    setup_session(client, [Role.EDUCATION_LEAD])
+    mock_send = mocker.patch.object(
+        client.application, "send_static_file", return_value="svelte html"
+    )
+
+    response = client.get("/edu_lead")
+    assert response.status_code == 200
+    assert response.data == b"svelte html"
+    mock_send.assert_called_once_with("svelte/edu_lead.html")
+
+
 def test_instructor_enroll(inst_client, mocker):
     """Test instructor enrollment endpoint"""
     # Mock the patch_member_role function

@@ -1,8 +1,9 @@
 import Page from '../../routes/instructor/+page.svelte';
 
-function mountInstructorPage(profile: Record<string, unknown>) {
+function mountInstructorPage(profile: Record<string, unknown>, roles: string[] = []) {
+	cy.clearLocalStorage();
 	cy.intercept('GET', '**/whoami', {
-		body: { fullname: 'Ada Lovelace', email: 'ada@example.com', roles: [] }
+		body: { fullname: 'Ada Lovelace', email: 'ada@example.com', roles }
 	}).as('whoami');
 	cy.intercept('GET', '**/instructor/about*', { body: profile }).as('about');
 	cy.intercept('GET', '**/instructor/submissions*', { body: {} }).as('submissions');
@@ -36,10 +37,26 @@ function mountInstructorPage(profile: Record<string, unknown>) {
 			neon_id: '123'
 		}
 	}).as('privateInstruction');
+	cy.window().then((win) => {
+		win.location.hash = '#classes';
+	});
 	cy.mount(Page);
 }
 
 describe('instructor dashboard', () => {
+	it('shows an Admin Console button for education leads', () => {
+		mountInstructorPage({}, ['Education Lead']);
+
+		cy.contains('a', 'Admin Console').should('be.visible').and('have.attr', 'href', '/edu_lead');
+	});
+
+	it('does not show an Admin Console button for other lead roles', () => {
+		mountInstructorPage({}, ['Shop Tech Lead']);
+
+		cy.wait('@whoami');
+		cy.contains('Admin Console').should('not.exist');
+	});
+
 	it('shows a warning icon on the profile tab when onboarding is incomplete', () => {
 		mountInstructorPage({
 			active_membership: 'OK',

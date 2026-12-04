@@ -359,6 +359,19 @@ def instructor_class_svelte_files(typ, path):
     return current_app.send_static_file(f"svelte/_app/immutable/{typ}/{path}")
 
 
+@page.route("/edu_lead")
+@require_login_role(Role.EDUCATION_LEAD)
+def edu_lead():
+    """Return svelte compiled static page for education lead console"""
+    return current_app.send_static_file("svelte/edu_lead.html")
+
+
+@page.route("/edu_lead/_app/immutable/<typ>/<path>")
+def edu_lead_svelte_files(typ, path):
+    """Return svelte compiled static assets for education lead console"""
+    return current_app.send_static_file(f"svelte/_app/immutable/{typ}/{path}")
+
+
 @page.route("/instructor/class_details")
 @require_login_role(
     Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
