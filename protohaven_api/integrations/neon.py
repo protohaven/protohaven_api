@@ -1,6 +1,7 @@
 """Neon CRM integration methods"""  # pylint: disable=too-many-lines
 
 import datetime
+import itertools
 import json
 import logging
 import re
@@ -205,12 +206,24 @@ def make_tarfile(output_filename: str, source_dir: str):
 
 def accounts_backup(
     output_filename: str,
+    limit: int | None = None,
 ) -> int:
-    """Iterate through all account information on Neon CRM and write it
-    into a gzipped tar file. Returns number of bytes of the archive"""
+    """Iterate through account information on Neon CRM and write it
+    into a gzipped tar file. Returns number of bytes of the archive.
+
+    Args:
+        output_filename: Destination archive path.
+        limit: Optional maximum number of accounts to include. This is
+            useful for QA runs so we do not back up the full production
+            Neon account list.
+    """
+    members = search_all_members(fields=[], also_fetch=True, fetch_memberships=True)
+    if limit is not None:
+        members = itertools.islice(members, limit)
+
     with tempfile.TemporaryDirectory() as d:
         results = []
-        for m in search_all_members(fields=[], also_fetch=True, fetch_memberships=True):
+        for m in members:
             results.append({**m.neon_raw_data, "memberships": m.neon_membership_data})
         with open(Path(d) / "accounts.json", "w", encoding="utf8") as f:
             f.write(json.dumps(results))

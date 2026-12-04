@@ -453,3 +453,23 @@ def test_accounts_backup(mocker):
                 got
                 == '[{"a": "foo", "memberships": null}, {"a": "bar", "memberships": "baz"}]'
             )
+
+
+def test_accounts_backup_limit(mocker):
+    mocker.patch.object(
+        n,
+        "search_all_members",
+        return_value=[
+            mocker.MagicMock(neon_raw_data={"a": "foo"}, neon_membership_data=None),
+            mocker.MagicMock(neon_raw_data={"a": "bar"}, neon_membership_data="baz"),
+            mocker.MagicMock(neon_raw_data={"a": "qux"}, neon_membership_data=None),
+        ],
+    )
+    with tempfile.TemporaryDirectory() as d:
+        dest = Path(d) / "out.tar.gz"
+        sz = n.accounts_backup(dest, limit=1)
+        assert sz > 0
+
+        with tarfile.open(dest, "r:gz") as tar:
+            got = tar.extractfile("accounts.json").read().decode("utf8")
+            assert got == '[{"a": "foo", "memberships": null}]'

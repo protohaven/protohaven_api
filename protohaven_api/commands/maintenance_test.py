@@ -429,8 +429,28 @@ def test_backup_neon(mocker, cli):
         "backup_neon", ["--parent_id=test_parent_id", "--category=accounts", "--apply"]
     )
     acc_backup.assert_called_once()
+    assert acc_backup.call_args.kwargs == {"limit": None}
     assert mock_do_backup.call_count == 1
     assert "test_parent_id" in got[0]["body"]
+
+
+def test_backup_neon_limit(mocker, cli):
+    """The accounts backup honors an optional account limit"""
+    mocker.patch.object(m, "tznow", return_value=d(0))
+    acc_backup = mocker.patch.object(m.neon, "accounts_backup", return_value=1024)
+    mocker.patch.object(m.drive, "upload_file", return_value="fileid")
+
+    cli(
+        "backup_neon",
+        [
+            "--parent_id=test_parent_id",
+            "--category=accounts",
+            "--limit=10",
+            "--apply",
+        ],
+    )
+    acc_backup.assert_called_once()
+    assert acc_backup.call_args.kwargs == {"limit": 10}
 
 
 def test_backup_sheets(mocker, cli):
