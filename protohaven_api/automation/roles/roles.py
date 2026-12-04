@@ -244,7 +244,7 @@ def deduplicate_discord_users(members, discord_members, apply=False):
     return [m for m in members if not m.discord_user or id(m) in keep], summary
 
 
-def gen_role_intents(  # pylint: disable=too-many-statements
+def gen_role_intents(  # pylint: disable=too-many-statements,too-many-arguments
     user_filter,
     exclude_users,
     destructive,
