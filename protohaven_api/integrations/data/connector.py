@@ -58,7 +58,16 @@ class Connector:  # pylint: disable=too-many-public-methods
         # log.info(f"{auth} {args} {kwargs}")
 
         for i in range(self.max_attempts):
-            r = requests.request(*args, **kwargs, auth=auth, timeout=self.timeout)
+            try:
+                r = requests.request(*args, **kwargs, auth=auth, timeout=self.timeout)
+            except requests.exceptions.ReadTimeout:
+                if i == self.max_attempts - 1:
+                    raise
+                log.warning(
+                    f"ReadTimeout on neon request {args} {kwargs}; retry #{i+1}"
+                )
+                time.sleep(int(random.random() * self.max_retry_delay_sec))
+                continue
 
             # It's real weird that Neon returns 222 which is not an official RFC 9110 code
             # See https://httpwg.org/specs/rfc9110.html#rfc.index.2

@@ -146,6 +146,29 @@ def test_neon_request_retry_success(mocker, c):
     con.time.sleep.assert_called()
 
 
+def test_neon_request_retry_success_after_read_timeout(mocker, c):
+    """ReadTimeout on a Neon request is retried."""
+    con.requests.request.side_effect = [
+        con.requests.exceptions.ReadTimeout("Whoopsie"),
+        mocker.Mock(status_code=200, json=lambda: "ok"),
+    ]
+    assert c.neon_request("api_key", "/other_endpoint") == "ok"
+    con.time.sleep.assert_called_once()
+
+
+def test_neon_request_read_timeout_limit(c):
+    """ReadTimeout is retried until the configured attempt limit is reached."""
+    con.requests.request.side_effect = [
+        con.requests.exceptions.ReadTimeout("Whoopsie"),
+        con.requests.exceptions.ReadTimeout("Whoopsie again"),
+        con.requests.exceptions.ReadTimeout("Last fail"),
+    ]
+    with pytest.raises(con.requests.exceptions.ReadTimeout):
+        c.neon_request("api_key", "/other_endpoint")
+    assert con.requests.request.call_count == 3  # pylint: disable=no-member
+    assert con.time.sleep.call_count == 2
+
+
 def test_bookstack_download(mocker, tmp_path, c):
     """Tests the bookstack_download method under happy path"""
     mocker.patch.object(
