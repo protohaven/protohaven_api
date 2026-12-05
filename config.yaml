@@ -40,6 +40,8 @@ cronicle:
   # Used as a base for links to execution log when
   # CLI commands are issued via Cronicle
   base_url: "https://cron.protohaven.org"
+  api_key: "${CRONICLE_API_KEY}"
+  post_classes_event_id: "elzk399t7ph"
 openai:
   api_key: ${OPENAI_API_KEY}
 neon:

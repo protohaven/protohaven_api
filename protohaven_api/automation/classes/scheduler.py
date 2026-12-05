@@ -138,21 +138,30 @@ def _fmt_date(d):
 
 
 def validate(  # pylint: disable=too-many-branches, too-many-locals
-    inst_id: NeonID, cls_id: RecordID, sessions: list[val.Interval]
+    inst_id: NeonID,
+    cls_id: RecordID,
+    sessions: list[val.Interval],
+    require_teachable: bool = True,
 ) -> list[str]:
-    """Validates a given class to make sure it doesn't conflict with anything"""
+    """Validates a given class to make sure it doesn't conflict with anything.
+
+    Admin callers can pass ``require_teachable=False`` to allow scheduling any
+    class template regardless of its Airtable Approved/Schedulable flags and
+    regardless of the selected instructor's current class assignments.
+    """
 
     # ============= Basic validation of teachability ===================
     c = airtable.get_class_template(cls_id)
     if not c:
         return [f"Class not found ({cls_id})"]
-    if not c.approved:
-        return [f"Class not approved ({cls_id})"]
-    if not c.schedulable:
-        return [f"Class not schedulable ({cls_id})"]
-    log.info(f"#{inst_id} vs approved instructors: {c.approved_instructors}")
-    if not inst_id in c.approved_instructors:
-        return [f"You are not assigned to teach this class ({cls_id})"]
+    if require_teachable:
+        if not c.approved:
+            return [f"Class not approved ({cls_id})"]
+        if not c.schedulable:
+            return [f"Class not schedulable ({cls_id})"]
+        log.info(f"#{inst_id} vs approved instructors: {c.approved_instructors}")
+        if not inst_id in c.approved_instructors:
+            return [f"You are not assigned to teach this class ({cls_id})"]
 
     # ============== Gathering data for detailed timing checks =============
     # Time boundary for searching for reservations etc.

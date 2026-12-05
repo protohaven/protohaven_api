@@ -152,3 +152,32 @@ def test_validate_sessions_more_than_10_days_apart(mocker):
 
     assert len(errors) == 1
     assert "More than 10 days between sessions" in errors[0]
+
+
+def test_validate_skips_teachability_checks_for_admins(mocker):
+    """Admin validation can schedule class templates regardless of instructor
+    schedulability flags."""
+    from protohaven_api.automation.classes import validation as val
+
+    inst_id = "admin-selected-instructor"
+    cls_id = "20"
+    c = mocker.MagicMock()
+    c.approved = False
+    c.schedulable = False
+    c.days = 1
+    c.approved_instructors = []
+    c.hours = [3]
+    c.areas = []
+    c.class_id = cls_id
+
+    mocker.patch.object(s.airtable, "get_class_template", return_value=c)
+    mocker.patch.object(
+        s, "gen_class_and_area_stats", return_value=val.ClassAreaEnv.with_defaults()
+    )
+    mocker.patch.object(val, "tznow", return_value=d(0, 12))
+
+    errors = s.validate(
+        inst_id, cls_id, [(d(5, 10), d(5, 13))], require_teachable=False
+    )
+
+    assert errors == []

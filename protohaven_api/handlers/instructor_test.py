@@ -1027,3 +1027,154 @@ def test_push_class_override_alerts_education_leads(inst_client, mocker):
     push.assert_called_once()
     assert send.call_args[0][1] == "#education-leads"
     assert send.call_args[1]["blocking"] is True
+
+
+def test_edu_lead_schedule_returns_pending(lead_client, mocker):
+    """The edu lead schedule endpoint returns only proposed, unposted classes."""
+    posted = mocker.MagicMock()
+    posted.event_id = "evt_1"
+    pending = mocker.MagicMock()
+    pending.schedule_id = "sched_1"
+    pending.class_id = "cls_1"
+    pending.name = "Pending Class"
+    pending.instructor_name = "Test Instructor"
+    pending.instructor_email = "a@b.com"
+    pending.instructor_id = "123"
+    pending.sessions = [(d(20, 18), d(20, 21))]
+    pending.confirmed = d(0)
+    pending.supply_state = "OK"
+    pending.capacity = 6
+    pending.price = 90
+    pending.event_id = None
+
+    mocker.patch.object(
+        instructor.airtable,
+        "get_class_automation_schedule",
+        return_value=[posted, pending],
+    )
+
+    rep = lead_client.get("/edu_lead/schedule")
+
+    assert rep.status_code == 200
+    assert rep.json == [
+        {
+            "schedule_id": "sched_1",
+            "class_id": "cls_1",
+            "name": "Pending Class",
+            "instructor_name": "Test Instructor",
+            "instructor_email": "a@b.com",
+            "instructor_id": "123",
+            "sessions": [[d(20, 18).isoformat(), d(20, 21).isoformat()]],
+            "confirmed": d(0).isoformat(),
+            "supply_state": "OK",
+            "capacity": 6,
+            "price": 90,
+        }
+    ]
+
+
+def test_edu_lead_validate_skips_teachability(lead_client, mocker):
+    """Edu lead validation skips the instructor-only teachability checks."""
+    validate = mocker.patch.object(instructor.scheduler, "validate", return_value=[])
+
+    rep = lead_client.post(
+        "/edu_lead/validate",
+        json={
+            "cls_id": "123",
+            "instructor_id": "abc",
+            "sessions": [("2026-01-05", "18:00", 3)],
+        },
+    )
+
+    assert rep.status_code == 200
+    assert rep.json == {"valid": True, "errors": []}
+    validate.assert_called_once()
+    assert validate.call_args[0][:3] == (
+        "abc",
+        "123",
+        [
+            (
+                safe_parse_datetime("2026-01-05T18:00"),
+                safe_parse_datetime("2026-01-05T21:00"),
+            )
+        ],
+    )
+    assert validate.call_args[1] == {"require_teachable": False}
+
+
+def test_edu_lead_push_class(lead_client, mocker):
+    """Edu lead push creates a proposed schedule row for the selected instructor."""
+    mocker.patch.object(instructor.scheduler, "validate", return_value=[])
+    mocker.patch.object(
+        instructor.neon_base,
+        "fetch_account",
+        return_value=mocker.MagicMock(name="Test Instructor", email="a@b.com"),
+    )
+    push = mocker.patch.object(instructor.scheduler, "push_class_to_schedule")
+
+    rep = lead_client.post(
+        "/edu_lead/push_class",
+        json={
+            "cls_id": "123",
+            "instructor_id": "abc",
+            "sessions": [("2026-01-05", "18:00", 3)],
+        },
+    )
+
+    assert rep.status_code == 200
+    assert rep.json == {"valid": True, "errors": [], "success": True}
+    push.assert_called_once_with(
+        "abc",
+        "123",
+        [
+            (
+                safe_parse_datetime("2026-01-05T18:00"),
+                safe_parse_datetime("2026-01-05T21:00"),
+            )
+        ],
+    )
+
+
+def test_edu_lead_force_schedule(lead_client, mocker):
+    """Force scheduling a pending class posts it immediately and sends alerts."""
+    event = mocker.MagicMock()
+    event.event_id = None
+    event.instructor_email = "a@b.com"
+    mocker.patch.object(instructor.airtable, "get_scheduled_class", return_value=event)
+    cmd = mocker.MagicMock()
+    mocker.patch.object(instructor, "ClassesCommands", return_value=cmd)
+
+    rep = lead_client.post("/edu_lead/force_schedule", json={"schedule_id": "sched_1"})
+
+    assert rep.status_code == 200
+    assert rep.json == {"success": True, "event_id": event.event_id}
+    cmd.schedule_event.assert_called_once_with(
+        event,
+        publish=True,
+        registration=True,
+        reserve=True,
+        apply=True,
+    )
+    cmd.send_class_scheduled_alerts.assert_called_once_with({"a@b.com": [event]})
+
+
+def test_edu_lead_run_post_classes(lead_client, mocker):
+    """The Cronicle kickoff endpoint starts the configured post_classes event."""
+    mocker.patch.object(
+        instructor,
+        "get_config",
+        side_effect=lambda key: {
+            "cronicle/base_url": "https://cron.example",
+            "cronicle/api_key": "key",  # pragma: allowlist secret
+            "cronicle/post_classes_event_id": "evt_post_classes",
+        }[key],
+    )
+    client_cls = mocker.patch.object(instructor, "CronicleClient")
+    client = client_cls.return_value
+    client.run_event.return_value = ["j1"]
+
+    rep = lead_client.post("/edu_lead/post_classes", json={})
+
+    assert rep.status_code == 200
+    assert rep.json == {"success": True, "job_ids": ["j1"]}
+    client.run_event.assert_called_once_with("evt_post_classes", None, {})

@@ -12,6 +12,9 @@ function mountEduLeadPage(roles: string[] = ['Education Lead']) {
 			classes: []
 		}
 	}).as('instructorList');
+	cy.intercept('GET', '**/edu_lead/schedule', {
+		body: []
+	}).as('eduLeadSchedule');
 
 	cy.window().then((win) => {
 		win.location.hash = '#roster';
@@ -35,6 +38,16 @@ describe('education lead console', () => {
 		cy.wait('@instructorList');
 		cy.contains('a', 'Class Templates').click();
 		cy.contains('This is a list of class').should('be.visible');
+	});
+
+	it('shows the schedule tab', () => {
+		mountEduLeadPage();
+
+		cy.wait('@instructorList');
+		cy.contains('a', 'Schedule').click();
+		cy.wait('@eduLeadSchedule');
+		cy.contains('Pending classes').should('be.visible');
+		cy.contains('Run post_classes via Cronicle').should('be.visible');
 	});
 
 	it('denies access to users without an admin role', () => {

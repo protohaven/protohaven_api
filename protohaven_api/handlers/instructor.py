@@ -1,5 +1,7 @@
 """Handlers for instructor actions on classes"""
 
+# pylint: disable=too-many-lines
+
 import datetime
 import logging
 from typing import Any, Optional, Union
@@ -11,9 +13,11 @@ from flask import Blueprint, Response, current_app, redirect, request
 from protohaven_api.automation.classes import events as eauto
 from protohaven_api.automation.classes import scheduler
 from protohaven_api.automation.classes import validation as val
+from protohaven_api.commands.classes import Commands as ClassesCommands
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
 from protohaven_api.handlers.auth import user_email, user_fullname, user_id
 from protohaven_api.integrations import airtable, booked, comms, neon, neon_base, sheets
+from protohaven_api.integrations.cronicle import CronicleClient
 from protohaven_api.integrations.models import Role
 from protohaven_api.integrations.sheets import CLEARANCE_HDR, PASS_HDR, TOOLS_HDR
 from protohaven_api.rbac import am_lead_role, am_role, require_login_role
@@ -585,6 +589,266 @@ def push_class():
     scheduler.push_class_to_schedule(inst_id, cls_id, sessions)
 
     return {"valid": True, "errors": [], "success": True}
+
+
+def _resolve_edu_lead_class_proposal_params():
+    """Parse and resolve a class proposal submitted from the Edu Lead console."""
+    data = request.json
+    if "cls_id" not in data:
+        return (
+            None,
+            None,
+            None,
+            Response("`cls_id` required in JSON body", status=400),
+            False,
+        )
+    cls_id = str(data["cls_id"])
+    if "sessions" not in data:
+        return (
+            None,
+            None,
+            None,
+            Response("`sessions` required in JSON body", status=400),
+            False,
+        )
+
+    sessions: list[val.Interval] = []
+    for date_str, time_str, hours_str in data["sessions"]:
+        log.info(f"Parsing session {date_str} {time_str} {hours_str}")
+        start = safe_parse_datetime(f"{date_str}T{time_str}")
+        end = start + datetime.timedelta(hours=int(hours_str))
+        sessions.append((start, end))
+
+    if data.get("instructor_id"):
+        inst_id = str(data["instructor_id"])
+    elif data.get("instructor_email"):
+        members = list(
+            neon.search_members_by_email(data["instructor_email"], fields=[])
+        )
+        if len(members) == 0:
+            return (
+                None,
+                None,
+                None,
+                Response(
+                    f"No Neon accounts with email {data['instructor_email'].lower()}",
+                    status=404,
+                ),
+                False,
+            )
+        inst_id = members[0].neon_id
+    else:
+        return (
+            None,
+            None,
+            None,
+            Response(
+                "`instructor_id` or `instructor_email` required in JSON body",
+                status=400,
+            ),
+            False,
+        )
+
+    skip_val = data.get("skip_validation") or False
+    if not isinstance(skip_val, bool):  # Strict checks on validation override
+        skip_val = False
+    return cls_id, sessions, inst_id, None, skip_val
+
+
+def _edu_lead_schedule_response(scheduled_class):
+    """Convert a pending ScheduledClass into a JSON-friendly response."""
+    return {
+        "schedule_id": scheduled_class.schedule_id,
+        "class_id": scheduled_class.class_id,
+        "name": scheduled_class.name,
+        "instructor_name": scheduled_class.instructor_name,
+        "instructor_email": scheduled_class.instructor_email,
+        "instructor_id": scheduled_class.instructor_id,
+        "sessions": [
+            [start.isoformat(), end.isoformat()]
+            for start, end in scheduled_class.sessions
+        ],
+        "confirmed": (
+            scheduled_class.confirmed.isoformat() if scheduled_class.confirmed else None
+        ),
+        "supply_state": scheduled_class.supply_state,
+        "capacity": scheduled_class.capacity,
+        "price": scheduled_class.price,
+    }
+
+
+@page.route("/edu_lead/schedule", methods=["GET"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_schedule():
+    """Fetch proposed classes that have not yet been posted to Eventbrite."""
+    result = [
+        _edu_lead_schedule_response(c)
+        for c in airtable.get_class_automation_schedule(include_rejected=False)
+        if not c.event_id
+    ]
+    result.sort(key=lambda r: r["sessions"][0][0] if r["sessions"] else "")
+    return result
+
+
+@page.route("/edu_lead/validate", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_validate_class():
+    """Validate a class proposal from the Edu Lead console.
+
+    Unlike the instructor scheduler, teachability checks (Approved/Schedulable
+    and instructor assignment) are intentionally skipped so any class template
+    can be scheduled by an education lead.
+    """
+    cls_id, sessions, inst_id, rep, _ = _resolve_edu_lead_class_proposal_params()
+    if rep:
+        return rep
+    log.info(
+        f"Validating edu lead class schedule for instructor {inst_id}: "
+        f"{cls_id}: {sessions}"
+    )
+    errors = scheduler.validate(inst_id, cls_id, sessions, require_teachable=False)
+    log.info(f"Result: {errors}")
+    return {"valid": len(errors) == 0, "errors": errors}
+
+
+@page.route("/edu_lead/push_class", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_push_class():
+    """Push a class proposed from the Edu Lead console into the Airtable schedule."""
+    cls_id, sessions, inst_id, rep, skip_validation = (
+        _resolve_edu_lead_class_proposal_params()
+    )
+    if rep:
+        return rep
+
+    instructor_acct = neon_base.fetch_account(inst_id)
+    if not instructor_acct:
+        raise RuntimeError(f"Failed to fetch details of Neon account #{inst_id}")
+
+    log.info(
+        f"Validating edu lead class schedule for instructor {inst_id}: "
+        f"{cls_id}: {sessions}"
+    )
+    errors = scheduler.validate(inst_id, cls_id, sessions, require_teachable=False)
+    log.info(f"Result: {errors}")
+    if len(errors) > 0:
+        if not skip_validation:
+            return {"valid": len(errors) == 0, "errors": errors}
+
+        template = airtable.get_class_template(cls_id)
+        if not template:
+            raise RuntimeError(f"Failed to fetch class template {cls_id}")
+        errors_text = "\n* ".join(errors)
+        comms.send_discord_message(
+            f"{user_fullname()} used the **Education Lead console** to bypass "
+            "validation errors and schedule class:\n\n"
+            f"* Instructor: {instructor_acct.name} ({instructor_acct.email})\n"
+            f"* Class: {template.name} ($"
+            + f"{template.price}, {template.capacity} students)\n"
+            f"* Sessions: {', '.join([s[0].strftime('%Y-%m-%d %-I:%M %p') for s in sessions])}\n\n"
+            f"Errors bypassed:\n\n* {errors_text}",
+            "#education-leads",
+            blocking=False,
+        )
+
+    scheduler.push_class_to_schedule(inst_id, cls_id, sessions)
+    return {"valid": True, "errors": [], "success": True}
+
+
+@page.route("/edu_lead/force_schedule", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_force_schedule():
+    """Force-schedule a single pending class immediately.
+
+    This uses the same Eventbrite publishing path as ``post_classes --apply``
+    and sends the same class-scheduled notices.
+    """
+    data = request.json or {}
+    schedule_id = str(data.get("schedule_id") or "")
+    if not schedule_id:
+        return Response("`schedule_id` required in JSON body", status=400)
+
+    event = airtable.get_scheduled_class(schedule_id)
+    if not event:
+        return Response("Not found", status=404)
+    if event.event_id:
+        return Response(f"Class already posted as #{event.event_id}", status=409)
+
+    cmd = ClassesCommands()
+    try:
+        cmd.schedule_event(
+            event,
+            publish=True,
+            registration=True,
+            reserve=True,
+            apply=True,
+        )
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to force schedule class")
+        return Response(f"Failed to force schedule class: {exc}", status=500)
+
+    try:
+        cmd.send_class_scheduled_alerts({event.instructor_email: [event]})
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        log.exception("Class posted, but class-scheduled alerts failed")
+        return Response(
+            f"Class posted as #{event.event_id}, but sending alerts failed: {exc}",
+            status=500,
+        )
+
+    return {"success": True, "event_id": event.event_id}
+
+
+@page.route("/edu_lead/post_classes", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_run_post_classes():
+    """Kick off a full run of ``post_classes`` via Cronicle."""
+    base_url = get_config("cronicle/base_url")
+    api_key = get_config("cronicle/api_key")
+    event_id = get_config("cronicle/post_classes_event_id")
+    if not api_key:
+        return Response("Cronicle API key is not configured", status=500)
+    if not event_id:
+        return Response("Cronicle post_classes event ID is not configured", status=500)
+
+    client = CronicleClient(base_url, api_key)
+    try:
+        job_ids = client.run_event(event_id, None, {})
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to start Cronicle post_classes")
+        return Response(f"Failed to start Cronicle post_classes: {exc}", status=500)
+
+    return {"success": True, "job_ids": job_ids}
 
 
 @page.route("/instructor/class/neon_state", methods=["GET"])
