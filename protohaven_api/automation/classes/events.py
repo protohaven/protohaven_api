@@ -246,7 +246,7 @@ def parse_recommendation_state(value):
 
     try:
         data = json.loads(value)
-    except (json.JSONDecodeError, TypeError):
+    except (json.JSONDecodeError, TypeError, RecursionError):
         return None
     if not isinstance(data, dict):
         return None

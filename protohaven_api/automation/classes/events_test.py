@@ -351,3 +351,34 @@ def test_build_recommendation_state_includes_signatures():
         ["class", "cls-wood"],
         ["name", "metal basics"],
     ]
+
+
+def test_parse_recommendation_state_ignores_garbage():
+    """Arbitrary text in the custom field is treated as no prior impression."""
+    for value in (
+        None,
+        "",
+        "   ",
+        "garbage",
+        "[1, 2, 3]",
+        "null",
+        '{"impressed_at": 123, "signatures": ["bad", ["only-one"]]}',
+    ):
+        parsed = eauto.parse_recommendation_state(value)
+        if isinstance(value, str) and value.strip().startswith("{"):
+            # Valid JSON objects are tolerated, with malformed internals ignored.
+            assert parsed is not None
+            assert parsed["opted_out"] is False
+            assert parsed["impressed_at"] is None
+            assert parsed["signatures"] == set()
+        else:
+            assert parsed is None
+
+
+def test_recommendations_ignore_garbage_state():
+    """Arbitrary custom-field text does not suppress recommendations."""
+    events = [_recommendation_event("1", d(1), d(2), "First")]
+    got = _cache(events).recommendations_for(
+        "a@b.com", [], now=d(0), recommendation_state="not valid json"
+    )
+    assert [g["id"] for g in got] == ["1"]
