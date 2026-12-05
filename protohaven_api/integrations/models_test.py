@@ -107,6 +107,46 @@ def test_can_reserve_tools(mocker, is_company, status, want):
     assert m.can_reserve_tools() == want
 
 
+def test_sign_in_recommendations_field():
+    """Sign In Recommendations resolves like other text custom fields."""
+    m = Member(neon_search_data={"Sign In Recommendations": "STATE"})
+    assert m.sign_in_recommendations == "STATE"
+
+    m = Member(
+        neon_raw_data={
+            "individualAccount": {
+                "accountCustomFields": [
+                    {"id": "169", "name": "Sign In Recommendations", "value": "RAW"}
+                ]
+            }
+        }
+    )
+    assert m.sign_in_recommendations == "RAW"
+
+
+def test_set_sign_in_recommendations_updates_raw_and_search_data():
+    """Cache updates must be serialized back through both Member data views."""
+    m = Member(
+        neon_search_data={},
+        neon_raw_data={"individualAccount": {"accountCustomFields": []}},
+    )
+    m.set_sign_in_recommendations("opted out 2025-01-01")
+    assert m.neon_search_data["Sign In Recommendations"] == "opted out 2025-01-01"
+    assert m.neon_raw_data["individualAccount"]["accountCustomFields"] == [
+        {
+            "id": "169",
+            "name": "Sign In Recommendations",
+            "value": "opted out 2025-01-01",
+        }
+    ]
+
+    m.set_sign_in_recommendations("updated")
+    assert (
+        m.neon_raw_data["individualAccount"]["accountCustomFields"][0]["value"]
+        == "updated"
+    )
+
+
 def test_fname():
     """Test Member.fname property"""
     data = {"individualAccount": {"primaryContact": {"firstName": "Test"}}}

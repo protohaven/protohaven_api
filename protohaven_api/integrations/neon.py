@@ -145,6 +145,41 @@ def set_booked_user_id(account_id, booked_id: str):
     )
 
 
+def set_sign_in_recommendations(account_id, value):
+    """Sets the Sign In Recommendations custom field for an account."""
+    return neon_base.set_custom_fields(
+        account_id, (CustomField.SIGN_IN_RECOMMENDATIONS, value)
+    )
+
+
+def cache_sign_in_recommendations(email, neon_id, value):
+    """Update the locally cached Sign In Recommendations field.
+
+    This keeps sign-in recommendation suppression fast even when the Neon
+    cache server is disabled (single-process dev/QA). When the cache server
+    is enabled, the update is sent there so subsequent ``cached_get`` calls
+    see the new value without waiting for a full cache refresh.
+    """
+    if not get_config("cache_server/enabled", False, as_bool=True):
+        accounts = cache.get(email, {}, fetch_if_missing=False) or {}
+        member = accounts.get(str(neon_id))
+        if member is None:
+            for key, candidate in accounts.items():
+                if str(key) == str(neon_id):
+                    member = candidate
+                    break
+        if member is None:
+            return
+        member.set_sign_in_recommendations(value)
+        cache[email] = accounts
+        return
+
+    get_connector().cache_server_request(
+        "/set_sign_in_recommendations",
+        {"key": email, "neon_id": str(neon_id), "value": value},
+    )
+
+
 def set_clearances(account_id, code_ids, is_company=None):
     """Sets all clearances for a specific user - company or individual"""
     return neon_base.set_custom_fields(
@@ -249,6 +284,7 @@ MEMBER_SEARCH_OUTPUT_FIELDS: list[str | int] = [
     CustomField.API_SERVER_ROLE,
     CustomField.NOTIFY_BOARD_AND_STAFF,
     CustomField.NFC_TOKEN_IDS,
+    CustomField.SIGN_IN_RECOMMENDATIONS,
 ]
 
 

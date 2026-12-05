@@ -87,6 +87,47 @@ def test_set_tech_custom_fields(mocker):
     m.assert_called_with("13245", (152, "Sunday PM"), (148, "doing things"))
 
 
+def test_set_sign_in_recommendations(mocker):
+    """set_sign_in_recommendations writes the custom field through Neon."""
+    mocker.patch.object(n.neon_base, "set_custom_fields", return_value={"status": "OK"})
+    assert n.set_sign_in_recommendations("123", "opted out 2025-01-01") == {
+        "status": "OK"
+    }
+    n.neon_base.set_custom_fields.assert_called_once_with(
+        "123", (169, "opted out 2025-01-01")
+    )
+
+
+def test_cache_sign_in_recommendations_local(mocker):
+    """Local cache updates happen in-place without a Neon lookup."""
+    member = mocker.MagicMock()
+    accounts = {"123": member}
+    cache = mocker.MagicMock()
+    cache.get.return_value = accounts
+    mocker.patch.object(n, "get_config", return_value=False)
+    mocker.patch.object(n, "cache", cache)
+
+    n.cache_sign_in_recommendations("a@b.com", 123, "STATE")
+
+    member.set_sign_in_recommendations.assert_called_once_with("STATE")
+    cache.get.assert_called_once_with("a@b.com", {}, fetch_if_missing=False)
+    cache.__setitem__.assert_called_once_with("a@b.com", accounts)
+
+
+def test_cache_sign_in_recommendations_cache_server(mocker):
+    """Cache server mode sends the update to the cache server."""
+    mocker.patch.object(n, "get_config", return_value=True)
+    connector = mocker.patch.object(n, "get_connector")
+    connector.return_value.cache_server_request.return_value = {"status": "OK"}
+
+    n.cache_sign_in_recommendations("a@b.com", 123, "STATE")
+
+    connector.return_value.cache_server_request.assert_called_once_with(
+        "/set_sign_in_recommendations",
+        {"key": "a@b.com", "neon_id": "123", "value": "STATE"},
+    )
+
+
 def test_account_cache_case_insensitive(mocker):
     """Confirm that lookups are case insensitive, and that non-string
     types are handled safely"""

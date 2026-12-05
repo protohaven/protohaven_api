@@ -135,6 +135,10 @@ def test_reuse_deleted_account_clears_cart_and_memberships_before_patch(mocker):
                     "id": str(neon_fixture.neon.CustomField.ACCOUNT_AUTOMATION_RAN),
                     "value": "",
                 },
+                {
+                    "id": str(neon_fixture.neon.CustomField.SIGN_IN_RECOMMENDATIONS),
+                    "value": "",
+                },
             ],
         },
     )
@@ -224,6 +228,10 @@ def test_anonymize_mock_account_patches_primary_contact(mocker):
                 {"id": str(neon_fixture.neon.CustomField.BOOKED_USER_ID), "value": ""},
                 {
                     "id": str(neon_fixture.neon.CustomField.ACCOUNT_AUTOMATION_RAN),
+                    "value": "",
+                },
+                {
+                    "id": str(neon_fixture.neon.CustomField.SIGN_IN_RECOMMENDATIONS),
                     "value": "",
                 },
             ],

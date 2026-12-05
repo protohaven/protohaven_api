@@ -1,5 +1,7 @@
 """Tests for event automation module"""
 
+import json
+
 from protohaven_api.automation.classes import events as eauto
 from protohaven_api.testing import d
 
@@ -284,3 +286,68 @@ def test_recommendations_falls_back_to_one_different_area_event():
         "a@b.com", ["SBL: Sandblaster"], now=d(0)
     )
     assert [g["id"] for g in got] == ["1"]
+
+
+def test_recommendations_suppressed_for_48h_after_last_impression():
+    """Members should not see classes again within 48 hours."""
+    events = [_recommendation_event("1", d(2), d(3), "First")]
+    state = json.dumps({"impressed_at": d(0).isoformat(), "signatures": []})
+    got = _cache(events).recommendations_for(
+        "a@b.com", [], now=d(1, h=23), recommendation_state=state
+    )
+    assert got == []
+
+
+def test_recommendations_allowed_after_48h():
+    """The suppression window ends at exactly 48 hours."""
+    events = [_recommendation_event("1", d(3), d(4), "First")]
+    state = json.dumps({"impressed_at": d(0).isoformat(), "signatures": []})
+    got = _cache(events).recommendations_for(
+        "a@b.com", [], now=d(2), recommendation_state=state
+    )
+    assert [g["id"] for g in got] == ["1"]
+
+
+def test_recommendations_suppressed_after_opt_out():
+    """Members who opted out never see recommendations again."""
+    events = [_recommendation_event("1", d(1), d(2), "First")]
+    got = _cache(events).recommendations_for(
+        "a@b.com", [], now=d(0), recommendation_state="opted out 2025-01-01"
+    )
+    assert got == []
+
+
+def test_recommendations_avoid_templates_from_last_impression():
+    """Classes sharing a template with the prior impression are skipped."""
+    shown = _recommendation_event("1", d(4), d(5), "Wood Basics")
+    shown.airtable_data = {"fields": {"Class": ["cls-wood"]}}
+    other = _recommendation_event("2", d(4), d(5), "Metal Basics")
+
+    state = json.dumps(
+        {
+            "impressed_at": d(0).isoformat(),
+            "signatures": [["class", "cls-wood"]],
+        }
+    )
+    got = _cache([shown, other]).recommendations_for(
+        "a@b.com", [], now=d(3), recommendation_state=state
+    )
+    assert [g["id"] for g in got] == ["2"]
+
+
+def test_build_recommendation_state_includes_signatures():
+    """Impression state persists timestamp and template signatures."""
+    state = json.loads(
+        eauto.build_recommendation_state(
+            [
+                {"signature": ["class", "cls-wood"]},
+                {"signature": ["name", "metal basics"]},
+            ],
+            now=d(0),
+        )
+    )
+    assert state["impressed_at"] == d(0).isoformat()
+    assert state["signatures"] == [
+        ["class", "cls-wood"],
+        ["name", "metal basics"],
+    ]

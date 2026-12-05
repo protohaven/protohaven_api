@@ -124,7 +124,7 @@ class DevConnector(Connector):
         """Sends a calendar read request to Google Calendar"""
         return dev_google.get_calendar(calendar_id, time_min, time_max)
 
-    def cache_server_request(  # pylint: disable=too-many-locals
+    def cache_server_request(  # pylint: disable=too-many-locals,too-many-return-statements,too-many-branches
         self, endpoint: str, params: dict
     ):
         """Dev mode: query the local AccountCache directly instead of making HTTP calls."""
@@ -174,5 +174,24 @@ class DevConnector(Connector):
                     "airtable_bio_data": member.airtable_bio_data,
                 }
             return result
+
+        if endpoint == "/set_sign_in_recommendations":
+            email_key: str = params.get("key", "")
+            account_id: str = str(params.get("neon_id", ""))
+            value: str = params.get("value", "")
+            if not email_key or not account_id or not value:
+                return {"error": "key, neon_id, and value parameters are required"}
+            accounts = neon.cache.get(email_key, {}, fetch_if_missing=False) or {}
+            member = accounts.get(account_id)
+            if member is None:
+                for cached_id, candidate in accounts.items():
+                    if str(cached_id) == str(account_id):
+                        member = candidate
+                        break
+            if member is None:
+                return {"error": "member not found in cache"}
+            member.set_sign_in_recommendations(value)
+            neon.cache.update(member)
+            return {"status": "OK"}
 
         raise ValueError(f"Unknown cache server endpoint: {endpoint}")

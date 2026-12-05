@@ -107,5 +107,9 @@ describe('signin_ok', () => {
 		cy.contains('a', 'Private Instruction')
 			.should('have.attr', 'href')
 			.and('eq', 'https://form.asana.com/?k=YXgO7epJe3brNGLS6sOw7A&d=1199692158232291');
+		cy.get('.recommendation a')
+			.should('have.attr', 'target', '_blank')
+			.and('have.attr', 'rel', 'noreferrer');
+		cy.contains('button', 'Opt out from recommendations').should('be.visible');
 	});
 });

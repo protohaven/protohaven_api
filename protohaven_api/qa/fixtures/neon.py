@@ -77,6 +77,10 @@ def anonymize_mock_account(account_id: str, run_id: str) -> None:
                     "id": str(neon.CustomField.ACCOUNT_AUTOMATION_RAN),
                     "value": "",
                 },
+                {
+                    "id": str(neon.CustomField.SIGN_IN_RECOMMENDATIONS),
+                    "value": "",
+                },
             ],
         },
     )
@@ -128,6 +132,10 @@ def reuse_deleted_account(account_id: str, email: str, name: str) -> None:
                 {"id": str(neon.CustomField.BOOKED_USER_ID), "value": ""},
                 {
                     "id": str(neon.CustomField.ACCOUNT_AUTOMATION_RAN),
+                    "value": "",
+                },
+                {
+                    "id": str(neon.CustomField.SIGN_IN_RECOMMENDATIONS),
                     "value": "",
                 },
             ],

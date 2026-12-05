@@ -551,11 +551,17 @@ def handle_member_agreement(  # pylint: disable=too-many-arguments
     return now < expiry
 
 
-def handle_recommendations(email, clearances, discount_pct=0, now=None):
+def handle_recommendations(
+    email, clearances, discount_pct=0, now=None, recommendation_state=None
+):
     """Return cached Eventbrite class recommendations for a signee."""
     return list(
         eauto.cache.recommendations_for(
-            email, clearances, discount_pct=discount_pct, now=now
+            email,
+            clearances,
+            discount_pct=discount_pct,
+            now=now,
+            recommendation_state=recommendation_state,
         )
     )
 
@@ -682,12 +688,25 @@ def as_member(data, send):  # pylint: disable=too-many-statements,too-many-local
 
     try:
         send("Checking upcoming events...", 75)
-        result["recommendations"] = handle_recommendations(
+        now = tznow()
+        recommendations = handle_recommendations(
             data["email"],
             meta["clearances"],
             discount_pct=int(m.event_discount_pct() or 0),
-            now=tznow(),
+            now=now,
+            recommendation_state=getattr(m, "sign_in_recommendations", None),
         )
+        if recommendations:
+            recommendation_state = eauto.build_recommendation_state(
+                recommendations, now=now
+            )
+            _apply_async(
+                neon.set_sign_in_recommendations, (m.neon_id, recommendation_state)
+            )
+            neon.cache_sign_in_recommendations(
+                data["email"], m.neon_id, recommendation_state
+            )
+        result["recommendations"] = recommendations
     except Exception:  # pylint: disable=broad-exception-caught
         traceback.print_exc()
         notify_async(

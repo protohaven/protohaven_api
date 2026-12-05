@@ -1,10 +1,11 @@
 """Methods for manipulating Eventbrite event data"""
 
 import datetime
+import json
 import re
 from typing import Any, Callable, Iterable, cast
 
-from protohaven_api.config import tznow
+from protohaven_api.config import safe_parse_datetime, tznow
 from protohaven_api.integrations import airtable, eventbrite
 from protohaven_api.integrations.data.warm_cache import WarmDict
 from protohaven_api.integrations.eventbrite import EventbriteID
@@ -213,6 +214,7 @@ def _serialize_recommendation(evt, discount_pct=0):
         if price is not None and discount_pct > 0
         else None
     )
+    signature = _event_signature(evt)
     return {
         "id": evt.event_id,
         "name": evt.name,
@@ -226,7 +228,60 @@ def _serialize_recommendation(evt, discount_pct=0):
         "price": price,
         "discount_pct": int(discount_pct or 0),
         "discounted_price": discounted_price,
+        "signature": [signature[0], signature[1]],
     }
+
+
+def parse_recommendation_state(value):
+    """Parse the Sign In Recommendations custom field value.
+
+    Returns a dict with ``opted_out``, ``impressed_at``, and ``signatures``,
+    or ``None`` when the value is empty/malformed and should be ignored.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    value = value.strip()
+    if value.lower().startswith("opted out"):
+        return {"opted_out": True, "impressed_at": None, "signatures": set()}
+
+    try:
+        data = json.loads(value)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+
+    impressed_at = data.get("impressed_at")
+    if impressed_at:
+        try:
+            impressed_at = safe_parse_datetime(impressed_at)
+        except Exception:  # pylint: disable=broad-exception-caught
+            impressed_at = None
+
+    signatures = set()
+    for signature in data.get("signatures") or []:
+        if isinstance(signature, (list, tuple)) and len(signature) == 2:
+            signatures.add((str(signature[0]), str(signature[1])))
+
+    return {
+        "opted_out": bool(data.get("opted_out")),
+        "impressed_at": impressed_at,
+        "signatures": signatures,
+    }
+
+
+def build_recommendation_state(recommendations, now=None):
+    """Build the Sign In Recommendations custom field value for `recommendations`."""
+    now = now or tznow()
+    signatures = []
+    for rec in recommendations or []:
+        signature = rec.get("signature") if isinstance(rec, dict) else None
+        if isinstance(signature, (list, tuple)) and len(signature) == 2:
+            signatures.append([str(signature[0]), str(signature[1])])
+    return json.dumps(
+        {"impressed_at": now.isoformat(), "signatures": signatures},
+        sort_keys=True,
+    )
 
 
 class EventbriteCache(WarmDict):
@@ -268,18 +323,42 @@ class EventbriteCache(WarmDict):
         )
 
     def recommendations_for(  # pylint: disable=too-many-arguments,too-many-locals,too-many-branches
-        self, email, clearances, discount_pct=0, now=None, limit=3
+        self,
+        email,
+        clearances,
+        discount_pct=0,
+        now=None,
+        limit=3,
+        recommendation_state=None,
     ):
         """Return up to `limit` event suggestions for `email`.
 
         Preference is given to events in areas where the member already holds
         a clearance. If the member has clearances but no such events exist,
         only one event in another area is returned.
+
+        ``recommendation_state`` may be the raw Sign In Recommendations field
+        value or an already-parsed state dict. It suppresses recommendations
+        entirely when the member has opted out or was shown recommendations
+        within the last 48 hours, and otherwise avoids repeating classes that
+        share a template with the previous impression.
         """
         now = now or tznow()
         email = _norm(email)
         events = self.get("events", [])
         clearance_areas = self.get("clearance_areas", {})
+
+        state = recommendation_state
+        if state is None or isinstance(state, str):
+            state = parse_recommendation_state(state)
+        if state and state.get("opted_out"):
+            return []
+        last_impression_at = state.get("impressed_at") if state else None
+        if last_impression_at and (
+            now - last_impression_at < datetime.timedelta(hours=48)
+        ):
+            return []
+        last_signatures = (state or {}).get("signatures") or set()
 
         member_clearance_keys = set()
         cleared_areas = set()
@@ -311,6 +390,8 @@ class EventbriteCache(WarmDict):
                 continue  # Already signed up for this event
             if _event_signature(evt) in recent_signatures:
                 continue  # Took this class within the last 60 days
+            if _event_signature(evt) in last_signatures:
+                continue  # Avoid showing the same template as the last impression
             if _event_has_clearance(evt, member_clearance_keys):
                 continue  # Provides a clearance the member already has
             if not _has_open_seats(evt):
