@@ -94,7 +94,7 @@ def test_set_sign_in_recommendations(mocker):
         "status": "OK"
     }
     n.neon_base.set_custom_fields.assert_called_once_with(
-        "123", (169, "opted out 2025-01-01")
+        "123", (170, "opted out 2025-01-01")
     )
 
 

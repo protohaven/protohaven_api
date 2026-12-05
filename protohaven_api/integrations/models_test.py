@@ -116,7 +116,7 @@ def test_sign_in_recommendations_field():
         neon_raw_data={
             "individualAccount": {
                 "accountCustomFields": [
-                    {"id": "169", "name": "Sign In Recommendations", "value": "RAW"}
+                    {"id": "170", "name": "Sign In Recommendations", "value": "RAW"}
                 ]
             }
         }
@@ -134,7 +134,7 @@ def test_set_sign_in_recommendations_updates_raw_and_search_data():
     assert m.neon_search_data["Sign In Recommendations"] == "opted out 2025-01-01"
     assert m.neon_raw_data["individualAccount"]["accountCustomFields"] == [
         {
-            "id": "169",
+            "id": "170",
             "name": "Sign In Recommendations",
             "value": "opted out 2025-01-01",
         }

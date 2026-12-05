@@ -76,6 +76,7 @@
 	export let email: string | null = null;
 
 	let count = 15;
+	let opted_out = false;
 	function updateTimer() {
 		count = count - 1;
 	}
@@ -116,6 +117,7 @@
 				neon_id
 			});
 			recommendations = [];
+			opted_out = true;
 		} catch (err) {
 			console.error(err);
 		}
@@ -237,13 +239,24 @@
 				{/each}
 				{#if !guest}
 					<div class="text-center mt-3">
-						<button type="button" class="btn btn-link p-0" on:click={opt_out_from_recommendations}>
+						<Button
+							color="link"
+							size="sm"
+							class="text-muted p-0"
+							on:click={opt_out_from_recommendations}
+						>
 							Opt out from recommendations
-						</button>
+						</Button>
 					</div>
 				{/if}
 			</CardBody>
 		</Card>
+	{/if}
+
+	{#if opted_out}
+		<Alert color="success" class="text-center">
+			Opt-out recorded. You won't see class recommendations on future sign-ins.
+		</Alert>
 	{/if}
 
 	<Card class="m-2">
