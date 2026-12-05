@@ -66,8 +66,7 @@ class Commands:
         """Send alerts when new project requests fall into Asana"""
         if not args.apply:
             log.info(
-                "\n***   --apply is not set, so projects will not be "
-                + "checked off   ***\n"
+                "\n***   --apply is not set, so projects will not be checked off   ***\n"
             )
         num = 0
         results = []
@@ -376,8 +375,7 @@ class Commands:
         """Check on phone messages and forward to email"""
         if not args.apply:
             log.info(
-                "\n***   --apply is not set, so tasks will not be "
-                + "checked off   ***\n"
+                "\n***   --apply is not set, so tasks will not be checked off   ***\n"
             )
         num = 0
         results = []

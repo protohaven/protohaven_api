@@ -267,7 +267,7 @@ class EventbriteCache(WarmDict):
             f"Next update in {self.REFRESH_PD_SEC} seconds"
         )
 
-    def recommendations_for(  # pylint: disable=too-many-locals,too-many-branches
+    def recommendations_for(  # pylint: disable=too-many-arguments,too-many-locals,too-many-branches
         self, email, clearances, discount_pct=0, now=None, limit=3
     ):
         """Return up to `limit` event suggestions for `email`.

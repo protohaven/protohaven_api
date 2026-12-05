@@ -14,7 +14,7 @@ from urllib.parse import urlencode, urljoin
 
 import asana
 import requests
-from google.oauth2 import service_account
+from google.oauth2 import service_account  # pylint: disable=no-name-in-module
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from square_legacy.client import Client as SquareClient
@@ -135,7 +135,7 @@ class Connector:  # pylint: disable=too-many-public-methods
             return "nocodb"
         return get_config("general/db_mode") or "airtable"
 
-    def db_request(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def db_request(  # pylint: disable=too-many-arguments
         self, mode, base, tbl, rec=None, params=None, data=None, retry_timeouts=False
     ):
         """Make a DB request using the requests module.

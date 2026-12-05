@@ -476,7 +476,7 @@ def handle_notify_violations(violations, fname, email, url):
         log.info("Notified of sign-in with violations")
 
 
-def handle_waiver(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def handle_waiver(  # pylint: disable=too-many-arguments
     user_id,
     last_version: str,
     last_signed: datetime.datetime,
@@ -512,7 +512,7 @@ def handle_waiver(  # pylint: disable=too-many-arguments,too-many-positional-arg
     return now < expiry
 
 
-def handle_member_agreement(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def handle_member_agreement(  # pylint: disable=too-many-arguments
     user_id,
     last_version: str,
     last_signed: datetime.datetime,

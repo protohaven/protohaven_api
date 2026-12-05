@@ -18,13 +18,15 @@ DEFAULT_FORECAST_LEN = 16
 log = logging.getLogger("protohaven_api.automation.techs.techs")
 
 
-class ProtohavenHolidays(UnitedStates):  # pylint: disable=too-many-ancestors
+class ProtohavenHolidays(  # pylint: disable=too-few-public-methods,too-many-ancestors
+    UnitedStates
+):
     """Observed holidays for Protohaven, per our website
     https://www.protohaven.org/contact/
     """
 
     def _populate(self, year):
-        self._year = year
+        self._year = year  # pylint: disable=attribute-defined-outside-init
         # See https://holidays.readthedocs.io/en/latest/examples
         # We explicitly *don't* prepopulate, as we want to opt in specific days
         self._add_holiday_dec_31("New Year's Eve")

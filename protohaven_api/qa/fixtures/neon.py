@@ -1,6 +1,6 @@
 """Neon QA fixture helpers."""
 
-# pylint: disable=duplicate-code,too-many-arguments,too-many-positional-arguments
+# pylint: disable=duplicate-code,too-many-arguments
 
 import datetime
 from dataclasses import dataclass

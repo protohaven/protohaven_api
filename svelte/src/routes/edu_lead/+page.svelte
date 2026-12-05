@@ -14,6 +14,7 @@
 	} from '@sveltestrap/sveltestrap';
 	import InstructorList from '$lib/instructor/instructor_list.svelte';
 	import ClassTemplates from '$lib/instructor/class_templates.svelte';
+	import Schedule from '$lib/edu_lead/schedule.svelte';
 	import FetchError from '$lib/fetch_error.svelte';
 	import type { InstructorListData } from '$lib/instructor/types';
 
@@ -27,7 +28,8 @@
 	const console_roles = ['Shop Tech Lead', 'Education Lead', 'Admin', 'Staff', 'Board Member'];
 	const tab_titles: Record<string, string> = {
 		roster: 'Roster',
-		templates: 'Class Templates'
+		templates: 'Class Templates',
+		schedule: 'Schedule'
 	};
 
 	let activeTab = 'roster';
@@ -98,6 +100,7 @@
 <Nav tabs>
 	<NavItem><NavLink href="#roster" on:click={on_tab}>Roster</NavLink></NavItem>
 	<NavItem><NavLink href="#templates" on:click={on_tab}>Class Templates</NavLink></NavItem>
+	<NavItem><NavLink href="#schedule" on:click={on_tab}>Schedule</NavLink></NavItem>
 </Nav>
 
 {#await promise}
@@ -129,6 +132,15 @@
 						<strong>Loading class templates...</strong>
 					{:then data}
 						<ClassTemplates {data} visible={activeTab === 'templates'} />
+					{:catch error}
+						<FetchError {error} />
+					{/await}
+				{:else if activeTab === 'schedule'}
+					{#await instructorListData}
+						<Spinner />
+						<strong>Loading schedule...</strong>
+					{:then data}
+						<Schedule {data} visible={activeTab === 'schedule'} />
 					{:catch error}
 						<FetchError {error} />
 					{/await}

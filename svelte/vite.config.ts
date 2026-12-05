@@ -9,6 +9,7 @@ const WS_SERVER_BASE = 'ws://flask:5000';
 // Paths to proxy to the backend.
 // See https://vitejs.dev/config/server-options#server-proxy
 const PROXY_PATHS = [
+	'^/edu_lead/.',
 	'^/instructor/.',
 	'^/techs/.',
 	'^/member/.',

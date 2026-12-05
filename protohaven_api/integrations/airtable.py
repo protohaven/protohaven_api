@@ -1000,7 +1000,7 @@ def delete_forecast_override(rec):
     return content
 
 
-def set_forecast_override(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def set_forecast_override(  # pylint: disable=too-many-arguments
     rec, date, ap, techs, orig, editor_email, editor_name
 ):
     """Upserts a shop tech shift override.
@@ -1045,7 +1045,7 @@ def insert_quiz_result(
     data: dict,
     points_scored: int,
     points_to_pass: int,
-):  # pylint: disable=too-many-arguments,too-many-positional-arguments
+):  # pylint: disable=too-many-arguments
     """Insert sign-in event into Airtable"""
     return insert_records(
         [
