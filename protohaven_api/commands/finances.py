@@ -308,7 +308,7 @@ class Commands:
         company_member_count,
         now=None,
         ignore_membership_types=None,
-    ):  # pylint: disable=too-many-branches
+    ):  # pylint: disable=too-many-arguments,too-many-branches
         """Validate membership of a single member"""
         if now is None:
             now = tznow()

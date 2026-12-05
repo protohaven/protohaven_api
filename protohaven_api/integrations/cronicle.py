@@ -66,7 +66,7 @@ class JobResult:
 class CronicleClient:
     """Minimal Cronicle API client."""
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments
         self,
         base_url: str,
         api_key: str,

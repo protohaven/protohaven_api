@@ -142,7 +142,7 @@ def get_all_records(
     return records
 
 
-def get_all_records_between(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def get_all_records_between(  # pylint: disable=too-many-arguments
     base,
     tbl,
     start_date,

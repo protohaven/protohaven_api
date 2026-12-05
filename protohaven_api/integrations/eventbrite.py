@@ -155,7 +155,7 @@ def _utcfmt(d: datetime.datetime) -> str:
     )
 
 
-def create_event(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def create_event(  # pylint: disable=too-many-arguments
     name: str,
     sessions: list[Interval],
     summary: str | None = None,
@@ -434,7 +434,7 @@ def fetch_attendees(event_id: EventbriteID, raw: bool = False) -> Iterable[Atten
         params["continuation"] = rep["pagination"]["continuation"]
 
 
-def register_attendee(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def register_attendee(  # pylint: disable=too-many-arguments
     event_id: EventbriteID,
     ticket_class_id: str,
     first_name: str,

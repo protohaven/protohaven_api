@@ -146,7 +146,7 @@ class FakeSheetService:
         )
         return FakeResult([row[col1_n:col2_n] for row in data[row1_n:row2_n]])
 
-    # pylint: enable=invalid-name,redefined-builtin
+    # pylint: enable=redefined-builtin
 
 
 def install_fake_sheets_service(
