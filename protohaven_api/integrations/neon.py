@@ -7,6 +7,7 @@ import logging
 import re
 import tarfile
 import tempfile
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from os.path import getsize
@@ -152,13 +153,27 @@ def set_sign_in_recommendations(account_id, value):
     )
 
 
+def _cache_server_set_sign_in_recommendations(email, neon_id, value):
+    """Best-effort cache server update for sign-in recommendation state."""
+    try:
+        get_connector().cache_server_request(
+            "/set_sign_in_recommendations",
+            {"key": email, "neon_id": str(neon_id), "value": value},
+        )
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        log.warning(
+            "Failed to update cache server sign-in recommendation state: %s", exc
+        )
+
+
 def cache_sign_in_recommendations(email, neon_id, value):
     """Update the locally cached Sign In Recommendations field.
 
     This keeps sign-in recommendation suppression fast even when the Neon
     cache server is disabled (single-process dev/QA). When the cache server
-    is enabled, the update is sent there so subsequent ``cached_get`` calls
-    see the new value without waiting for a full cache refresh.
+    is enabled, the update is sent there asynchronously and best-effort so
+    subsequent ``cached_get`` calls see the new value without waiting for a
+    full cache refresh or blocking the sign-in flow.
     """
     if not get_config("cache_server/enabled", False, as_bool=True):
         accounts = cache.get(email, {}, fetch_if_missing=False) or {}
@@ -174,10 +189,11 @@ def cache_sign_in_recommendations(email, neon_id, value):
         cache[email] = accounts
         return
 
-    get_connector().cache_server_request(
-        "/set_sign_in_recommendations",
-        {"key": email, "neon_id": str(neon_id), "value": value},
-    )
+    threading.Thread(
+        target=_cache_server_set_sign_in_recommendations,
+        daemon=True,
+        args=(email, str(neon_id), value),
+    ).start()
 
 
 def set_clearances(account_id, code_ids, is_company=None):

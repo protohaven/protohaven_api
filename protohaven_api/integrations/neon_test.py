@@ -114,18 +114,40 @@ def test_cache_sign_in_recommendations_local(mocker):
     cache.__setitem__.assert_called_once_with("a@b.com", accounts)
 
 
-def test_cache_sign_in_recommendations_cache_server(mocker):
-    """Cache server mode sends the update to the cache server."""
+def test_cache_sign_in_recommendations_cache_server_async(mocker):
+    """Cache server mode dispatches the update without blocking the caller."""
     mocker.patch.object(n, "get_config", return_value=True)
+    thread = mocker.patch.object(n.threading, "Thread")
+
+    n.cache_sign_in_recommendations("a@b.com", 123, "STATE")
+
+    thread.assert_called_once_with(
+        target=n._cache_server_set_sign_in_recommendations,
+        daemon=True,
+        args=("a@b.com", "123", "STATE"),
+    )
+    thread.return_value.start.assert_called_once()
+
+
+def test_cache_server_set_sign_in_recommendations(mocker):
+    """The async cache server helper sends the expected request."""
     connector = mocker.patch.object(n, "get_connector")
     connector.return_value.cache_server_request.return_value = {"status": "OK"}
 
-    n.cache_sign_in_recommendations("a@b.com", 123, "STATE")
+    n._cache_server_set_sign_in_recommendations("a@b.com", 123, "STATE")
 
     connector.return_value.cache_server_request.assert_called_once_with(
         "/set_sign_in_recommendations",
         {"key": "a@b.com", "neon_id": "123", "value": "STATE"},
     )
+
+
+def test_cache_server_set_sign_in_recommendations_best_effort(mocker):
+    """Cache server failures do not escape the sign-in flow."""
+    connector = mocker.patch.object(n, "get_connector")
+    connector.return_value.cache_server_request.side_effect = RuntimeError("down")
+
+    n._cache_server_set_sign_in_recommendations("a@b.com", 123, "STATE")
 
 
 def test_account_cache_case_insensitive(mocker):
