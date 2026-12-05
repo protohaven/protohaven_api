@@ -9,6 +9,7 @@ Endpoints:
   GET /neon_id_from_booked_id?booked_id=<int>
   GET /get?key=<email>
   GET /get_by_discord_user?discord_user=<username>
+  GET /set_sign_in_recommendations?key=<email>&neon_id=<id>&value=<value>
 
 Usage:
   python -m protohaven_api.cache_server
@@ -145,6 +146,40 @@ def create_app() -> Flask:
             result[neon_id] = _serialize_member(member)
 
         return jsonify(result)
+
+    @fapp.route("/set_sign_in_recommendations")
+    def set_sign_in_recommendations() -> tuple[Response, int] | Response:
+        """Update the cached Sign In Recommendations field for an account.
+
+        Query params:
+            key: The email address used as the AccountCache key (required)
+            neon_id: The Neon account ID to update (required)
+            value: The new field value (required)
+        """
+        key: str = request.args.get("key", "")
+        neon_id: str = str(request.args.get("neon_id", ""))
+        value: str = request.args.get("value", "")
+        if not key or not neon_id or not value:
+            return (
+                jsonify({"error": "key, neon_id, and value parameters are required"}),
+                400,
+            )
+
+        accounts: Dict[str, Member] = (
+            neon.cache.get(key, {}, fetch_if_missing=False) or {}
+        )
+        member: Member | None = accounts.get(neon_id)
+        if member is None:
+            for account_id, candidate in accounts.items():
+                if str(account_id) == str(neon_id):
+                    member = candidate
+                    break
+        if member is None:
+            return jsonify({"error": "member not found in cache"}), 404
+
+        member.set_sign_in_recommendations(value)
+        neon.cache.update(member)
+        return jsonify({"status": "OK"})
 
     return fapp
 

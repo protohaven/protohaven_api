@@ -13,6 +13,7 @@ from dateutil import parser as dateparser
 from dateutil import tz as dtz
 
 from protohaven_api.config import safe_parse_datetime, tz, tznow
+from protohaven_api.integrations.data.neon import CustomField
 from protohaven_api.integrations.schedule_fields import schedule_field
 
 log = logging.getLogger("integrations.models")
@@ -594,6 +595,7 @@ class Member:  # pylint:disable=too-many-public-methods
             "interest": ("Interest", "value"),
             "expertise": ("Expertise", "value"),
             "account_automation_ran": ("Account Automation Ran", "value"),
+            "sign_in_recommendations": ("Sign In Recommendations", "value"),
         }
         if attr in custom_fields:
             return self._get_custom_field(*custom_fields[attr])
@@ -663,6 +665,32 @@ class Member:  # pylint:disable=too-many-public-methods
         """Return Booked user ID custom field from Neon"""
         got = self._get_custom_field("Booked User ID", "value")
         return int(got) if got else None
+
+    def set_sign_in_recommendations(self, value):
+        """Update the Sign In Recommendations custom field on this member.
+
+        This updates both the search-result representation (used by most
+        accessors) and the raw account representation so callers can serialize
+        the Member back into AccountCache without losing the update.
+        """
+        self.neon_search_data["Sign In Recommendations"] = value
+        account = self._raw_account()
+        if not account:
+            return
+        account_custom_fields = account.setdefault("accountCustomFields", [])
+        for cf in account_custom_fields:
+            if cf.get("name") == "Sign In Recommendations" or str(cf.get("id")) == str(
+                CustomField.SIGN_IN_RECOMMENDATIONS
+            ):
+                cf["value"] = value
+                return
+        account_custom_fields.append(
+            {
+                "id": str(CustomField.SIGN_IN_RECOMMENDATIONS),
+                "name": "Sign In Recommendations",
+                "value": value,
+            }
+        )
 
 
 @dataclass

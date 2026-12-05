@@ -1059,7 +1059,7 @@ def test_as_member_announcements_ok(mocker):
 
 def test_as_member_recommendations(mocker):
     """Recommendations are returned from the Eventbrite cache with member clearances."""
-    mocker.patch.object(s, "_apply_async")
+    apply_async = mocker.patch.object(s, "_apply_async")
     mocker.patch.object(s, "notify_async")
     mocker.patch.object(s, "tznow", return_value=d(0))
     mocker.patch.object(
@@ -1091,6 +1091,9 @@ def test_as_member_recommendations(mocker):
         "handle_recommendations",
         return_value=[{"id": "1", "name": "Recommended"}],
     )
+    mocker.patch.object(s.eauto, "build_recommendation_state", return_value="STATE")
+    mocker.patch.object(s.neon, "set_sign_in_recommendations")
+    cache_update = mocker.patch.object(s.neon, "cache_sign_in_recommendations")
 
     rep = s.as_member(
         {
@@ -1103,8 +1106,17 @@ def test_as_member_recommendations(mocker):
     )
     assert rep["recommendations"] == [{"id": "1", "name": "Recommended"}]
     s.handle_recommendations.assert_called_once_with(
-        "a@b.com", ["SBL: Sandblaster"], discount_pct=20, now=d(0)
+        "a@b.com",
+        ["SBL: Sandblaster"],
+        discount_pct=20,
+        now=d(0),
+        recommendation_state=mocker.ANY,
     )
+    s.eauto.build_recommendation_state.assert_called_once_with(
+        rep["recommendations"], now=d(0)
+    )
+    apply_async.assert_any_call(s.neon.set_sign_in_recommendations, (12345, "STATE"))
+    cache_update.assert_called_once_with("a@b.com", 12345, "STATE")
 
 
 def test_as_guest_recommendations(mocker):
