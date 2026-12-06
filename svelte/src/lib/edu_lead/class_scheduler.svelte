@@ -13,6 +13,10 @@
 	export let instructors: InstructorOption[] = [];
 	export let onScheduled: () => void = () => {};
 
+	function class_label(id: string) {
+		return templates[id]?.name || id;
+	}
+
 	function validate(
 		payload: ProposalPayload,
 		signal: AbortSignal | null
@@ -32,6 +36,7 @@
 	{open}
 	{templates}
 	{instructors}
+	{class_label}
 	on_scheduled={onScheduled}
 	{validate}
 	{save}

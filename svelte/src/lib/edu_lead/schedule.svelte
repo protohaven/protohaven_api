@@ -54,6 +54,10 @@
 	let force_scheduling_id: string | null = null;
 	let error: Error | null = null;
 	let message: string | null = null;
+	let message_event_id: string | null = null;
+	let message_event_url: string | null = null;
+	let message_job_ids: string[] = [];
+	let message_job_links: string[] = [];
 	let pending_promise: Promise<PendingClass[]> = new Promise<PendingClass[]>(() => {});
 
 	let templates: Record<string, ClassTemplate> = {};
@@ -100,9 +104,15 @@
 		force_scheduling_id = schedule_id;
 		error = null;
 		message = null;
+		message_event_id = null;
+		message_event_url = null;
+		message_job_ids = [];
+		message_job_links = [];
 		post('/edu_lead/force_schedule', { schedule_id })
 			.then((rep) => {
 				message = `Class ${rep.event_id} was posted to Eventbrite.`;
+				message_event_id = String(rep.event_id);
+				message_event_url = `https://www.eventbrite.com/e/${rep.event_id}/`;
 				refresh_schedule();
 			})
 			.catch((err) => {
@@ -115,9 +125,15 @@
 		running_post_classes = true;
 		error = null;
 		message = null;
+		message_event_id = null;
+		message_event_url = null;
+		message_job_ids = [];
+		message_job_links = [];
 		post('/edu_lead/post_classes', {})
 			.then((rep) => {
-				message = `post_classes started via Cronicle (job IDs: ${(rep.job_ids || []).join(', ')}).`;
+				message_job_ids = rep.job_ids || [];
+				message_job_links = rep.job_links || [];
+				message = `post_classes started via Cronicle (job IDs: ${message_job_ids.join(', ')}).`;
 			})
 			.catch((err) => {
 				error = err;
@@ -150,7 +166,23 @@
 				<Alert color="danger">{String(error)}</Alert>
 			{/if}
 			{#if message}
-				<Alert color="success">{message}</Alert>
+				<Alert color="success">
+					{#if message_event_id && message_event_url}
+						Class <a href={message_event_url} target="_blank" rel="noreferrer">{message_event_id}</a
+						> was posted to Eventbrite.
+					{:else if message_job_links.length > 0}
+						post_classes started via Cronicle (job IDs:
+						{#each message_job_links as link, i}
+							<a href={link} target="_blank" rel="noreferrer">{message_job_ids[i]}</a>{i <
+							message_job_links.length - 1
+								? ', '
+								: ''}
+						{/each}
+						).
+					{:else}
+						{message}
+					{/if}
+				</Alert>
 			{/if}
 
 			<h5>Pending classes</h5>

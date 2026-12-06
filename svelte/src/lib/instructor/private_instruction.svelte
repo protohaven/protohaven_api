@@ -34,6 +34,9 @@
 	let dropdown_open = false;
 
 	$: filtered_options = options.filter((opt) => {
+		if (selected.includes(opt.id)) {
+			return false;
+		}
 		const q = query.trim().toLowerCase();
 		if (!q) {
 			return true;
@@ -140,7 +143,12 @@
 						>
 							{#each filtered_options as opt}
 								<li class="list-group-item p-0">
-									<button type="button" class="dropdown-item" on:click={() => add(opt.id)}>
+									<button
+										type="button"
+										class="dropdown-item"
+										on:mousedown|preventDefault
+										on:click={() => add(opt.id)}
+									>
 										{opt.name || opt.code}
 										{#if opt.code && opt.code !== opt.name}
 											<span class="text-muted"> ({opt.code})</span>

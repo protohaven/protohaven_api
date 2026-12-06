@@ -264,6 +264,9 @@ def test_cancel_class_deletes_auto_reservations(mocker, inst_client):
     c.as_response.return_value = {"event_id": "12345", "name": "Test Class"}
 
     mocker.patch.object(instructor.airtable, "get_scheduled_class", return_value=c)
+    mocker.patch.object(
+        instructor.airtable, "respond_class_automation_schedule", return_value=c
+    )
     mocker.patch.object(instructor.eauto, "fetch_attendees", return_value=[])
     mocker.patch.object(
         instructor.eauto, "set_event_scheduled_state", return_value=True
@@ -287,6 +290,9 @@ def test_cancel_class_deletes_auto_reservations(mocker, inst_client):
 
     assert rep.status_code == 200
     assert rep.json == {"event_id": "12345", "name": "Test Class"}
+    instructor.airtable.respond_class_automation_schedule.assert_called_once_with(
+        "sched-1", pub=False
+    )
     get_reservations.assert_called_once_with(c.sessions[0], c.areas)
     delete_reservation.assert_called_once_with("res-1")
 
@@ -1031,8 +1037,28 @@ def test_push_class_override_alerts_education_leads(inst_client, mocker):
 
 def test_edu_lead_schedule_returns_pending(lead_client, mocker):
     """The edu lead schedule endpoint returns only proposed, unposted classes."""
+    now = datetime.datetime.now(tz=tz)
+    future_start = now + datetime.timedelta(days=5)
+    future_end = future_start + datetime.timedelta(hours=3)
+    past_start = now - datetime.timedelta(days=5)
+    past_end = past_start + datetime.timedelta(hours=3)
+
     posted = mocker.MagicMock()
     posted.event_id = "evt_1"
+    past_pending = mocker.MagicMock()
+    past_pending.schedule_id = "sched_past"
+    past_pending.class_id = "cls_past"
+    past_pending.name = "Past Pending Class"
+    past_pending.instructor_name = "Test Instructor"
+    past_pending.instructor_email = "a@b.com"
+    past_pending.instructor_id = "123"
+    past_pending.sessions = [(past_start, past_end)]
+    past_pending.confirmed = None
+    past_pending.supply_state = "OK"
+    past_pending.capacity = 6
+    past_pending.price = 90
+    past_pending.event_id = None
+
     pending = mocker.MagicMock()
     pending.schedule_id = "sched_1"
     pending.class_id = "cls_1"
@@ -1040,7 +1066,7 @@ def test_edu_lead_schedule_returns_pending(lead_client, mocker):
     pending.instructor_name = "Test Instructor"
     pending.instructor_email = "a@b.com"
     pending.instructor_id = "123"
-    pending.sessions = [(d(20, 18), d(20, 21))]
+    pending.sessions = [(future_start, future_end)]
     pending.confirmed = d(0)
     pending.supply_state = "OK"
     pending.capacity = 6
@@ -1050,7 +1076,7 @@ def test_edu_lead_schedule_returns_pending(lead_client, mocker):
     mocker.patch.object(
         instructor.airtable,
         "get_class_automation_schedule",
-        return_value=[posted, pending],
+        return_value=[posted, past_pending, pending],
     )
 
     rep = lead_client.get("/edu_lead/schedule")
@@ -1064,7 +1090,7 @@ def test_edu_lead_schedule_returns_pending(lead_client, mocker):
             "instructor_name": "Test Instructor",
             "instructor_email": "a@b.com",
             "instructor_id": "123",
-            "sessions": [[d(20, 18).isoformat(), d(20, 21).isoformat()]],
+            "sessions": [[future_start.isoformat(), future_end.isoformat()]],
             "confirmed": d(0).isoformat(),
             "supply_state": "OK",
             "capacity": 6,
@@ -1171,10 +1197,15 @@ def test_edu_lead_run_post_classes(lead_client, mocker):
     )
     client_cls = mocker.patch.object(instructor, "CronicleClient")
     client = client_cls.return_value
+    client.base_url = "https://cron.example"
     client.run_event.return_value = ["j1"]
 
     rep = lead_client.post("/edu_lead/post_classes", json={})
 
     assert rep.status_code == 200
-    assert rep.json == {"success": True, "job_ids": ["j1"]}
+    assert rep.json == {
+        "success": True,
+        "job_ids": ["j1"],
+        "job_links": ["https://cron.example/#JobDetails?id=j1"],
+    }
     client.run_event.assert_called_once_with("evt_post_classes", None, {})
