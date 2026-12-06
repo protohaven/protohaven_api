@@ -89,6 +89,12 @@
 	let selected_instructor: InstructorOption | null = null;
 	let selected: SelectedClass | null = null;
 
+	$: sorted_instructors = [...instructors].sort((a, b) => a.name.localeCompare(b.name));
+
+	function sorted_templates(values: ClassTemplate[]) {
+		return [...values].sort((a, b) => a.name.localeCompare(b.name));
+	}
+
 	let running = false;
 	async function select(cls_id: string) {
 		const tt = await template_promise;
@@ -208,7 +214,7 @@
 					{/if}
 				</DropdownToggle>
 				<DropdownMenu>
-					{#each instructors as inst}
+					{#each sorted_instructors as inst}
 						<DropdownItem
 							on:click={() => {
 								selected_instructor = inst;
@@ -242,14 +248,26 @@
 							{/if}
 						</DropdownToggle>
 						<DropdownMenu>
-							{#each Object.values(tt) as t}
+							{#each sorted_templates(Object.values(tt)) as t}
 								<DropdownItem on:click={() => select(t.class_id)}>
 									{t.name}
 									{#if show_class_status && !t.schedulable}
-										<Badge color="warning" class="ms-1">Not schedulable by instructors</Badge>
+										<Badge
+											color="warning"
+											class="ms-1"
+											title="This badge is shown when the Airtable Class Templates 'Schedulable' checkbox is unchecked."
+										>
+											Not schedulable by instructors
+										</Badge>
 									{/if}
 									{#if show_class_status && !t.approved}
-										<Badge color="secondary" class="ms-1">Not approved</Badge>
+										<Badge
+											color="secondary"
+											class="ms-1"
+											title="This badge is shown when the Airtable Class Templates 'Approved' checkbox is unchecked."
+										>
+											Not approved
+										</Badge>
 									{/if}
 								</DropdownItem>
 							{/each}
@@ -279,7 +297,11 @@
 			{/if}
 
 			{#if show_class_status && !selected.tmpl.schedulable}
-				<Alert color="warning" class="mt-3">
+				<Alert
+					color="warning"
+					class="mt-3"
+					title="This message is shown when the Airtable Class Templates 'Schedulable' checkbox is unchecked."
+				>
 					This class is not marked as Schedulable by instructors. Education Leads may still schedule
 					it here.
 				</Alert>

@@ -130,6 +130,8 @@ describe('instructor class card', () => {
 		cy.wait('@cancel').then((interception) => {
 			expect(interception.request.body).to.deep.equal({ class_id: 'sched-1' });
 		});
+
+		cy.contains('This card will disappear upon refreshing the page.').should('be.visible');
 	});
 
 	it('marks a proposed class unavailable without posting to Neon', () => {

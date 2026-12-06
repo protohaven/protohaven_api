@@ -30,6 +30,10 @@ describe('private instruction preferences', () => {
 		searchInput().should('be.visible');
 		cy.contains('.badge', 'Woodshop').should('be.visible');
 		cy.contains('.badge', 'Metal Shop').should('not.exist');
+
+		searchInput().focus();
+		cy.contains('.dropdown-item', 'Metal Shop').should('be.visible');
+		cy.contains('.dropdown-item', 'Woodshop').should('not.exist');
 	});
 
 	it('adds an option from the searchable dropdown and saves it', () => {
@@ -47,7 +51,9 @@ describe('private instruction preferences', () => {
 		});
 
 		searchInput().type('Metal');
-		cy.contains('button', 'Metal Shop').click();
+		// A slow click (mousedown, pause, then click) used to close the dropdown before the
+		// click event reached the option, so the chip was never added.
+		cy.contains('button', 'Metal Shop').trigger('mousedown').wait(150).click();
 		cy.contains('.badge', 'Metal Shop').should('be.visible');
 		cy.contains('button', 'Save').click();
 		cy.wait('@save').then((interception) => {

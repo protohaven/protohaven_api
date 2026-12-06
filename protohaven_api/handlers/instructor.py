@@ -687,10 +687,12 @@ def _edu_lead_schedule_response(scheduled_class):
 )
 def edu_lead_schedule():
     """Fetch proposed classes that have not yet been posted to Eventbrite."""
+    now = tznow()
     result = [
         _edu_lead_schedule_response(c)
         for c in airtable.get_class_automation_schedule(include_rejected=False)
         if not c.event_id
+        and (not c.sessions or max(end for _, end in c.sessions) > now)
     ]
     result.sort(key=lambda r: r["sessions"][0][0] if r["sessions"] else "")
     return result
@@ -892,6 +894,10 @@ def cancel_class():
 
     log.warning(f"Cancelling class {c.neon_id}")
     log.info(str(eauto.set_event_scheduled_state(c.neon_id, scheduled=False)))
+
+    # Mark the Airtable schedule row as rejected so it disappears from the
+    # instructor dashboard when the page is reloaded.
+    c = airtable.respond_class_automation_schedule(data["class_id"], pub=False)
 
     if c.areas and c.sessions:
         log.warning("Attempting to delete auto-reservations")

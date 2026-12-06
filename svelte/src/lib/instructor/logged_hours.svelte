@@ -48,7 +48,9 @@
 		if (v === 'y' || v === 'yes' || v === 'true' || v === 'volunteered' || v.startsWith('yes')) {
 			return { label: 'Volunteered', badge: 'bg-success' };
 		}
-		if (v === 'n' || v === 'no' || v === 'false' || v === 'paid' || v.startsWith('no')) {
+		// Paid is the default for class submissions; the form only fills in the
+		// volunteer field when an instructor is donating their time.
+		if (!v || v === 'n' || v === 'no' || v === 'false' || v === 'paid' || v.startsWith('no')) {
 			return { label: 'Paid', badge: 'bg-info' };
 		}
 		return { label: 'Unknown', badge: 'bg-secondary' };
