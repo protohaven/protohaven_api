@@ -42,4 +42,23 @@ describe('education lead schedule', () => {
 			.and('have.attr', 'target', '_blank');
 		cy.contains('was posted to Eventbrite.').should('be.visible');
 	});
+
+	it('links the Cronicle job when post_classes is started', () => {
+		cy.intercept('POST', '**/edu_lead/post_classes', {
+			body: {
+				success: true,
+				job_ids: ['jmxby3yuoad'],
+				job_links: ['https://cron.protohaven.org/#JobDetails?id=jmxby3yuoad']
+			}
+		}).as('postClasses');
+		mountSchedule();
+
+		cy.contains('button', 'Run post_classes via Cronicle').click();
+		cy.wait('@postClasses');
+
+		cy.contains('a', 'jmxby3yuoad')
+			.should('have.attr', 'href', 'https://cron.protohaven.org/#JobDetails?id=jmxby3yuoad')
+			.and('have.attr', 'target', '_blank');
+		cy.contains('post_classes started via Cronicle').should('be.visible');
+	});
 });

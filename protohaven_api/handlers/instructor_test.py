@@ -1197,10 +1197,15 @@ def test_edu_lead_run_post_classes(lead_client, mocker):
     )
     client_cls = mocker.patch.object(instructor, "CronicleClient")
     client = client_cls.return_value
+    client.base_url = "https://cron.example"
     client.run_event.return_value = ["j1"]
 
     rep = lead_client.post("/edu_lead/post_classes", json={})
 
     assert rep.status_code == 200
-    assert rep.json == {"success": True, "job_ids": ["j1"]}
+    assert rep.json == {
+        "success": True,
+        "job_ids": ["j1"],
+        "job_links": ["https://cron.example/#JobDetails?id=j1"],
+    }
     client.run_event.assert_called_once_with("evt_post_classes", None, {})

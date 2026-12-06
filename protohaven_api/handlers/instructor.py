@@ -850,7 +850,13 @@ def edu_lead_run_post_classes():
         log.exception("Failed to start Cronicle post_classes")
         return Response(f"Failed to start Cronicle post_classes: {exc}", status=500)
 
-    return {"success": True, "job_ids": job_ids}
+    return {
+        "success": True,
+        "job_ids": job_ids,
+        "job_links": [
+            f"{client.base_url}/#JobDetails?id={job_id}" for job_id in job_ids
+        ],
+    }
 
 
 @page.route("/instructor/class/neon_state", methods=["GET"])
