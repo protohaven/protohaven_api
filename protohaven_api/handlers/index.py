@@ -247,6 +247,37 @@ def acknowledge_announcements():
     return {"status": "OK"}
 
 
+@page.route("/welcome/recommendations_opt_out", methods=["POST"])
+def recommendations_opt_out():
+    """Opt the signing-in member out of future class recommendations.
+
+    Writes ``opted out YYYY-MM-DD`` to the member's Sign In Recommendations
+    custom field and updates AccountCache so the kiosk does not show more
+    recommendations while the Neon cache is still warm.
+    """
+    data = request.json or {}
+    email = str(data.get("email", "") or "").strip()
+    neon_id = str(data.get("neon_id", "") or "").strip()
+    if not neon_id and not email:
+        return Response("email or neon_id is required", status=400)
+
+    value = "opted out " + tznow().strftime("%Y-%m-%d")
+    if not neon_id:
+        accounts = neon.cached_get(email) or {}
+        members = [m for m in accounts.values() if m.neon_id != m.company_id]
+        if not members:
+            raise KeyError("Member not found")
+        neon_id = members[0].neon_id
+        email = members[0].email or email
+
+    neon.set_sign_in_recommendations(neon_id, value)
+    try:
+        neon.cache_sign_in_recommendations(email, neon_id, value)
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to update cached sign-in recommendations")
+    return {"status": "OK"}
+
+
 @page.route("/member/enroll_nfc", methods=["POST"])
 def member_enroll_nfc():
     """Initiate NFC tag enrollment for a user.

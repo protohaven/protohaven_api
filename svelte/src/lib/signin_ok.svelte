@@ -15,6 +15,7 @@
 		Badge,
 		Tooltip
 	} from '@sveltestrap/sveltestrap';
+	import { post } from '$lib/api.ts';
 
 	type Announcement = {
 		Title: string;
@@ -71,8 +72,11 @@
 	export let recommendations: Recommendation[] = [];
 	export let nfc_token_ids: string[] = [];
 	export let enable_nfc_enroll = false;
+	export let neon_id: string = '';
+	export let email: string | null = null;
 
 	let count = 15;
+	let opted_out = false;
 	function updateTimer() {
 		count = count - 1;
 	}
@@ -104,6 +108,19 @@
 	function fmtPrice(price: number | null) {
 		if (price === null) return '';
 		return price.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+	}
+
+	async function opt_out_from_recommendations() {
+		try {
+			await post('/welcome/recommendations_opt_out', {
+				email,
+				neon_id
+			});
+			recommendations = [];
+			opted_out = true;
+		} catch (err) {
+			console.error(err);
+		}
 	}
 </script>
 
@@ -220,8 +237,26 @@
 						{/if}
 					</div>
 				{/each}
+				{#if !guest}
+					<div class="text-center mt-3">
+						<Button
+							color="link"
+							size="sm"
+							class="text-muted p-0"
+							on:click={opt_out_from_recommendations}
+						>
+							Opt out from recommendations
+						</Button>
+					</div>
+				{/if}
 			</CardBody>
 		</Card>
+	{/if}
+
+	{#if opted_out}
+		<Alert color="success" class="text-center">
+			Opt-out recorded. You won't see class recommendations on future sign-ins.
+		</Alert>
 	{/if}
 
 	<Card class="m-2">

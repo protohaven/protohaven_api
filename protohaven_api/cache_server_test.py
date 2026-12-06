@@ -201,3 +201,37 @@ def test_get_empty_result(mocker, client):
     resp = client.get("/get?key=nonexistent@example.com")
     assert resp.status_code == 200
     assert json.loads(resp.data) == {}
+
+
+def test_set_sign_in_recommendations_missing_params(client):
+    """set_sign_in_recommendations requires key, neon_id, and value."""
+    resp = client.get("/set_sign_in_recommendations")
+    assert resp.status_code == 400
+
+
+def test_set_sign_in_recommendations_not_found(mocker, client):
+    """set_sign_in_recommendations returns 404 when member is not cached."""
+    mocker.patch.object(cache_server.neon.cache, "get", return_value={})
+
+    resp = client.get(
+        "/set_sign_in_recommendations",
+        query_string={"key": "a@b.com", "neon_id": "123", "value": "STATE"},
+    )
+    assert resp.status_code == 404
+
+
+def test_set_sign_in_recommendations_updates_cache(mocker, client):
+    """set_sign_in_recommendations updates the member and re-indexes it."""
+    member = _mock_member(mocker)
+    mocker.patch.object(cache_server.neon.cache, "get", return_value={"123": member})
+    update = mocker.patch.object(cache_server.neon.cache, "update")
+
+    resp = client.get(
+        "/set_sign_in_recommendations",
+        query_string={"key": "a@b.com", "neon_id": "123", "value": "STATE"},
+    )
+
+    assert resp.status_code == 200
+    assert json.loads(resp.data) == {"status": "OK"}
+    member.set_sign_in_recommendations.assert_called_once_with("STATE")
+    update.assert_called_once_with(member)

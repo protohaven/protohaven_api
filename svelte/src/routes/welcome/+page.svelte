@@ -413,6 +413,8 @@
 				{reservations}
 				{recommendations}
 				{enable_nfc_enroll}
+				{neon_id}
+				{email}
 				on_close={on_signin_return}
 				on_enroll={on_start_nfc_enroll}
 			/>

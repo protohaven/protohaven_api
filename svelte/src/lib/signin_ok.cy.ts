@@ -107,5 +107,32 @@ describe('signin_ok', () => {
 		cy.contains('a', 'Private Instruction')
 			.should('have.attr', 'href')
 			.and('eq', 'https://form.asana.com/?k=YXgO7epJe3brNGLS6sOw7A&d=1199692158232291');
+		cy.get('.recommendation a')
+			.should('have.attr', 'target', '_blank')
+			.and('have.attr', 'rel', 'noreferrer');
+		cy.contains('button', 'Opt out from recommendations').should('be.visible');
+	});
+
+	it('confirms after opting out of recommendations', () => {
+		cy.intercept('POST', '/welcome/recommendations_opt_out', {
+			statusCode: 200,
+			body: { status: 'OK' }
+		}).as('optOut');
+
+		cy.mount(SigninOk, {
+			props: {
+				on_close: cy.stub().as('on_close'),
+				on_enroll: cy.stub().as('on_enroll'),
+				name: 'Ada Lovelace',
+				recommendations
+			}
+		});
+
+		cy.contains('button', 'Opt out from recommendations').click();
+		cy.wait('@optOut');
+		cy.contains(
+			"Opt-out recorded. You won't see class recommendations on future sign-ins."
+		).should('be.visible');
+		cy.contains('Upcoming:').should('not.exist');
 	});
 });
