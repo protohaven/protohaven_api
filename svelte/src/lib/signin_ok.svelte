@@ -77,6 +77,7 @@
 
 	let count = 15;
 	let opted_out = false;
+	let pre_opt_out_recommendations: Recommendation[] = [];
 	function updateTimer() {
 		count = count - 1;
 	}
@@ -112,12 +113,29 @@
 
 	async function opt_out_from_recommendations() {
 		try {
+			pre_opt_out_recommendations = recommendations;
 			await post('/welcome/recommendations_opt_out', {
 				email,
 				neon_id
 			});
 			recommendations = [];
 			opted_out = true;
+		} catch (err) {
+			console.error(err);
+		}
+	}
+
+	async function opt_in_to_recommendations() {
+		try {
+			await post('/welcome/recommendations_opt_in', {
+				email,
+				neon_id
+			});
+			if (pre_opt_out_recommendations.length > 0) {
+				recommendations = pre_opt_out_recommendations;
+				pre_opt_out_recommendations = [];
+			}
+			opted_out = false;
 		} catch (err) {
 			console.error(err);
 		}
@@ -249,6 +267,12 @@
 						</Button>
 					</div>
 				{/if}
+				<div class="text-muted mt-3">
+					If you need a clearance fast, we offer
+					<a href={PRIVATE_INSTRUCTION_URL} target="_blank" rel="noreferrer">
+						Private Instruction
+					</a>
+				</div>
 			</CardBody>
 		</Card>
 	{/if}
@@ -256,15 +280,11 @@
 	{#if opted_out}
 		<Alert color="success" class="text-center">
 			Opt-out recorded. You won't see class recommendations on future sign-ins.
+			<div class="mt-2">
+				<Button color="link" size="sm" on:click={opt_in_to_recommendations}>Undo</Button>
+			</div>
 		</Alert>
 	{/if}
-
-	<Card class="m-2">
-		<CardBody>
-			If you need a clearance fast, we offer
-			<a href={PRIVATE_INSTRUCTION_URL} target="_blank" rel="noreferrer"> Private Instruction </a>
-		</CardBody>
-	</Card>
 
 	{#if !guest && reservations.length > 0}
 		<Card class="m-2">
@@ -322,6 +342,18 @@
 	<Row class="justify-content-center my-3 text-center">
 		{#if count >= 0 && count < 20}
 			<em>Going back to sign-in form in {count}...</em>
+		{/if}
+		{#if opted_out}
+			<Col xs="12" class="mb-2">
+				<Button
+					color="link"
+					size="sm"
+					class="text-muted fst-italic p-0"
+					on:click={opt_in_to_recommendations}
+				>
+					You're opted out of recommendations. Click to opt back in.
+				</Button>
+			</Col>
 		{/if}
 		<Col sm={{ size: 'auto' }}>
 			<Button

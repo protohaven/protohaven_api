@@ -585,6 +585,42 @@ def test_recommendations_opt_out_missing_fields(client):
     assert rep.status_code == 400
 
 
+def test_recommendations_opt_in_by_neon_id(mocker, client):
+    """Opt-in writes opted_out=false and refreshes the local cache."""
+    set_field = mocker.patch.object(index.neon, "set_sign_in_recommendations")
+    cache_field = mocker.patch.object(index.neon, "cache_sign_in_recommendations")
+
+    rep = client.post(
+        "/welcome/recommendations_opt_in",
+        json={"email": "a@b.com", "neon_id": "123"},
+    )
+
+    assert rep.status_code == 200
+    assert rep.json == {"status": "OK"}
+    set_field.assert_called_once_with("123", '{"opted_out": false}')
+    cache_field.assert_called_once_with("a@b.com", "123", '{"opted_out": false}')
+
+
+def test_recommendations_opt_in_by_email(mocker, client):
+    """Opt-in can fall back to a cached email lookup."""
+    member = mocker.MagicMock(neon_id="456", company_id="789", email="a@b.com")
+    mocker.patch.object(index.neon, "cached_get", return_value={"456": member})
+    set_field = mocker.patch.object(index.neon, "set_sign_in_recommendations")
+    cache_field = mocker.patch.object(index.neon, "cache_sign_in_recommendations")
+
+    rep = client.post("/welcome/recommendations_opt_in", json={"email": "a@b.com"})
+
+    assert rep.status_code == 200
+    set_field.assert_called_once_with("456", '{"opted_out": false}')
+    cache_field.assert_called_once_with("a@b.com", "456", '{"opted_out": false}')
+
+
+def test_recommendations_opt_in_missing_fields(client):
+    """Opt-in requires either neon_id or email."""
+    rep = client.post("/welcome/recommendations_opt_in", json={})
+    assert rep.status_code == 400
+
+
 def test_store_nfc_write_info_invalid_data(mocker):
     """Test _store_nfc_write_info logs error on missing fields"""
     mock_log = mocker.patch.object(index, "log")
