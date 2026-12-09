@@ -14,7 +14,6 @@ from protohaven_api.integrations import (
     neon,
 )
 from protohaven_api.integrations.models import Role
-from protohaven_api.integrations.schedule_fields import schedule_field
 from protohaven_api.qa.base import (
     QAContext,
     assert_log_contains,
@@ -157,15 +156,15 @@ def test_cleanup_orphaned_class_reservations(ctx: QAContext):
         lambda: eventbrite.delete_event_unsafe(event_id),
     )
 
-    areas = raw["fields"].get(schedule_field("Name (from Area)")) or []
+    areas = raw["fields"].get("Name (from Area)") or []
     if isinstance(areas, str):
         areas = [a.strip() for a in areas.split(",") if a.strip()]
     assert areas, "No area available on copied schedule row"
     area = areas[0]
 
-    # Airtable rejects writes to computed/lookup fields (e.g. "Days (from
-    # Class)"), so insert only the writable schedule fields and let Airtable
-    # populate the lookups from the linked class template.
+    # Let append_classes_to_schedule() copy the template fields from the
+    # referenced class template; pass through only writable non-template
+    # Schedule fields here.
     fields = {
         airtable.CLASS_TEMPLATE_REF_KEY: (
             airtable_fixture.class_template_ref_for_schedule_row(raw["fields"])

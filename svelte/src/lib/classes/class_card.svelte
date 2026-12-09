@@ -51,7 +51,7 @@
 	export let c: ClassListingItem;
 
 	function scheduleField(fields: Record<string, unknown>, base: string): unknown {
-		return fields[`${base} (from Class)`] ?? fields[base];
+		return fields[base];
 	}
 
 	function scalarField(fields: Record<string, unknown>, base: string): unknown {

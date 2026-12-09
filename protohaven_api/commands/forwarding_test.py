@@ -474,20 +474,20 @@ def test_supply_requests(mocker, cli):
                         # Confirmed, so not listed
                         "Supply State": "Supplies Confirmed",
                         "Sessions": d(1).isoformat(),
-                        "Hours (from Class)": 3,
+                        "Hours": 3,
                     },
                     {
                         # Already happened, so not listed
                         "Supply State": "Supplies Requested",
                         "Sessions": d(-1).isoformat(),
-                        "Hours (from Class)": 3,
+                        "Hours": 3,
                     },
                     {
                         "Supply State": "Supplies Requested",
                         "Sessions": d(1).isoformat(),
-                        "Hours (from Class)": 3,
+                        "Hours": 3,
                         "Instructor": "Inst",
-                        "Name (from Class)": ["Classname"],
+                        "Name": ["Classname"],
                     },
                 ]
             )

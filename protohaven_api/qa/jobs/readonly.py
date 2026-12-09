@@ -237,9 +237,10 @@ def test_check_empty_shifts(ctx: QAContext):
     assert_log_contains(result.text, ["has nobody on duty"])
 
 
-# Only writable Schedule table fields should be sent to NocoDB. Lookup fields
-# (e.g. "Name (from Class)") and system fields ("Id", "nc_order") are derived
-# or maintained by the database and reject inserts when included explicitly.
+# Only writable non-template Schedule fields should be passed through here.
+# Class Template fields are copied by append_classes_to_schedule() from the
+# template reference, and system fields ("Id", "nc_order") are maintained by
+# the database and reject inserts when included explicitly.
 _SCHEDULE_WRITABLE_FIELDS = {
     "Sessions",
     "Email",

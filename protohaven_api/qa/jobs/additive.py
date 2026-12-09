@@ -215,9 +215,9 @@ def test_post_classes(ctx: QAContext):
     start = (tznow() + datetime.timedelta(days=30)).replace(
         hour=18, minute=0, second=0, microsecond=0
     )
-    # Airtable rejects writes to computed/lookup fields (e.g. "Days (from
-    # Class)"), so insert only the writable schedule fields and let Airtable
-    # populate the lookups from the linked class template.
+    # Let append_classes_to_schedule() copy the template fields from the
+    # referenced class template; pass through only writable non-template
+    # Schedule fields here.
     src_fields = raw["fields"]
     fields = {
         airtable.CLASS_TEMPLATE_REF_KEY: (

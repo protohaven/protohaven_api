@@ -435,35 +435,34 @@ def test_from_schedule(mocker):
     mock_row = {
         "id": "rec123",
         "fields": {
-            "Class": ["cls789"],
-            "Hours (from Class)": [3],
+            "Hours": [3],
             "Sessions": f"{d(6, 10).isoformat()},{d(7, 10).isoformat()}",
             "Event ID": "neon456",
-            "Name (from Class)": ["Test Class"],
-            "Period (from Class)": [7],
-            "Capacity (from Class)": [20],
+            "Name": ["Test Class"],
+            "Period": [7],
+            "Capacity": [20],
             "Supply State": "In stock",
-            "Name (from Area) (from Class)": ["Woodshop", "Metalshop"],
+            "Name (from Area)": "Woodshop, Metalshop",
             "Confirmed": d(0).isoformat(),
             "Rejected": None,
-            "Image Link (from Class)": ["https://example.com/image.jpg"],
-            "Form Name (from Clearance) (from Class)": ["Safety Training"],
-            "Price (from Class)": [100],
+            "Image Link": ["https://example.com/image.jpg"],
+            "Form Name (from Clearance)": "Safety Training, TLY",
+            "Price": [100],
             "Email": "instructor@example.com",
             "Instructor": "John Doe",
             "Volunteer": False,
-            "Summary (max 140 chars) (from Class)": ["Summary"],
-            "Short Description (from Class)": ["A short description"],
-            "What you Will Create (from Class)": ["A wooden box"],
-            "What to Bring/Wear (from Class)": ["Safety glasses"],
-            "Clearances Earned (from Class)": ["Woodshop clearance"],
-            "Age Requirement (from Class)": ["18+"],
+            "Summary (max 140 chars)": ["Summary"],
+            "Short Description": ["A short description"],
+            "What you Will Create": ["A wooden box"],
+            "What to Bring/Wear": ["Safety glasses"],
+            "Clearances Earned": ["Woodshop clearance"],
+            "Age Requirement": ["18+"],
         },
     }
 
     result = a.ScheduledClass.from_schedule(mock_row)
     assert result.schedule_id == "rec123"
-    assert result.class_id == "cls789"
+    assert result.class_id == "Test Class"
     assert result.event_id == "neon456"
     assert result.name == "Test Class"
     assert result.hours == [3, 3]
@@ -475,7 +474,7 @@ def test_from_schedule(mocker):
     assert result.confirmed == d(0)
     assert result.rejected is None
     assert result.image_link == "https://example.com/image.jpg"
-    assert result.clearances == ["Safety Training"]
+    assert result.clearances == ["Safety Training", "TLY"]
     assert result.price == 100
     assert result.instructor_email == "instructor@example.com"
     assert result.instructor_name == "John Doe"
@@ -497,46 +496,6 @@ def test_from_schedule(mocker):
     assert result.form_fmt_hours(3.2) == "3"
     assert result.form_fmt_hours(3.8) == "4"
     assert result.form_fmt_hours(999) == "8"
-
-
-def test_from_schedule_unlinked(mocker):
-    """Unlinked Schedule rows read plain field names and do not need Class."""
-    mocker.patch.object(a, "linked_schedule_fields_enabled", return_value=False)
-    mocker.patch.object(a, "schedule_field", side_effect=lambda name: name)
-    row = {
-        "id": "rec456",
-        "fields": {
-            "Hours": 3,
-            "Sessions": f"{d(6, 10).isoformat()},{d(7, 10).isoformat()}",
-            "Name": "Test Class",
-            "Period": 7,
-            "Capacity": 12,
-            "Supply State": "In stock",
-            "Name (from Area)": "Woodshop, Metal Shop",
-            "Image Link": "https://example.com/unlinked.jpg",
-            "Form Name (from Clearance)": "Safety Training, TLY",
-            "Price": 80,
-            "Email": "instructor@example.com",
-            "Instructor": "Jane Doe",
-            "Summary (max 140 chars)": "Summary",
-            "Short Description": "A short description",
-            "What you Will Create": "A wooden box",
-            "What to Bring/Wear": "Safety glasses",
-            "Clearances Earned": "Woodshop clearance",
-            "Age Requirement": "18+",
-        },
-    }
-
-    result = a.ScheduledClass.from_schedule(row)
-    assert result.class_id == "Test Class"
-    assert result.name == "Test Class"
-    assert result.hours == [3, 3]
-    assert result.capacity == 12
-    assert result.image_link == "https://example.com/unlinked.jpg"
-    assert result.price == 80
-    assert result.areas == ["Woodshop", "Metal Shop"]
-    assert result.clearances == ["Safety Training", "TLY"]
-    assert result.description["Short Description"] == "A short description"
 
 
 def test_from_template(mocker):
@@ -579,20 +538,19 @@ def _scheduled_class():
         {
             "id": "rec123",
             "fields": {
-                "Class": ["cls1"],
-                "Hours (from Class)": [3],
+                "Hours": [3],
                 "Sessions": d(6, 10).isoformat(),
                 "Event ID": "neon1",
-                "Name (from Class)": ["Woodworking Basics"],
-                "Period (from Class)": [7],
-                "Capacity (from Class)": [6],
+                "Name": ["Woodworking Basics"],
+                "Period": [7],
+                "Capacity": [6],
                 "Supply State": "In stock",
-                "Name (from Area) (from Class)": ["Woodshop"],
+                "Name (from Area)": "Woodshop",
                 "Confirmed": None,
                 "Rejected": None,
-                "Image Link (from Class)": ["https://img.example/x.jpg"],
-                "Form Name (from Clearance) (from Class)": ["SBL", "NonToolClearance"],
-                "Price (from Class)": [100],
+                "Image Link": ["https://img.example/x.jpg"],
+                "Form Name (from Clearance)": "SBL, NonToolClearance",
+                "Price": [100],
                 "Email": "INSTRUCTOR@example.com",
                 "Instructor": "Jane Doe",
                 "Volunteer": True,
@@ -654,25 +612,12 @@ def test_prefill_form(mocker):
 
 
 def test_get_class_automation_schedule_raw(mocker):
-    """Raw schedule skips unlinked rows and optionally includes rejected rows"""
-    rows = [
-        {"fields": {}},
-        {"fields": {"Class": ["c1"], "Rejected": "2025-01-01"}},
-        {"fields": {"Class": ["c2"]}},
-    ]
-    mocker.patch.object(a, "get_all_records", return_value=rows)
-    assert len(list(a.get_class_automation_schedule_raw())) == 2
-    assert len(list(a.get_class_automation_schedule_raw(include_rejected=False))) == 1
-
-
-def test_get_class_automation_schedule_raw_unlinked(mocker):
-    """Unlinked raw schedule rows do not read the Class field."""
+    """Raw schedule skips rows without Sessions and optionally includes rejected rows"""
     rows = [
         {"fields": {"Sessions": d(6, 10).isoformat()}},
         {"fields": {"Sessions": d(7, 10).isoformat(), "Rejected": "2025-01-01"}},
         {"fields": {}},
     ]
-    mocker.patch.object(a, "linked_schedule_fields_enabled", return_value=False)
     mocker.patch.object(a, "get_all_records", return_value=rows)
     assert len(list(a.get_class_automation_schedule_raw())) == 2
     assert len(list(a.get_class_automation_schedule_raw(include_rejected=False))) == 1
@@ -784,9 +729,8 @@ def test_get_class_template_raw_falls_back_to_name(mocker):
     assert a.get_class_template_raw("missing") is None
 
 
-def test_append_classes_to_schedule_unlinked(mocker):
-    """Unlinked inserts copy template fields onto the Schedule row."""
-    mocker.patch.object(a, "linked_schedule_fields_enabled", return_value=False)
+def test_append_classes_to_schedule(mocker):
+    """Inserting a Schedule row copies template fields onto the row."""
     mocker.patch.object(
         a,
         "get_class_template_raw",
@@ -850,33 +794,6 @@ def test_append_classes_to_schedule_unlinked(mocker):
                 "Supply Cost": 10,
                 "Category": "Wood",
                 "Level": "Beginner",
-            }
-        ],
-        "class_automation",
-        "schedule",
-    )
-
-
-def test_append_classes_to_schedule(mocker):
-    """Class links are converted to the correct reference format before insert"""
-    mocker.patch.object(a, "_refid", side_effect=["ref1", "ref2"])
-    insert = mocker.patch.object(a, "insert_records")
-    payload = [
-        {
-            "Instructor": "Jane",
-            "Email": "j@x",
-            "Sessions": "s",
-            a.CLASS_TEMPLATE_REF_KEY: ["c1", "c2"],
-        }
-    ]
-    a.append_classes_to_schedule(payload)
-    insert.assert_called_once_with(
-        [
-            {
-                "Instructor": "Jane",
-                "Email": "j@x",
-                "Sessions": "s",
-                "Class": ["ref1", "ref2"],
             }
         ],
         "class_automation",

@@ -256,7 +256,7 @@ class Commands:
     def _format_class_description(
         self, cls: airtable.ScheduledClass, include_summary=True
     ):
-        """Construct description of class from airtable columns; strip 'from Class' suffix"""
+        """Construct description of class from airtable columns."""
         (
             rules_and_expectations,
             cancellation_policy,
