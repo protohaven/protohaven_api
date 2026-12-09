@@ -666,113 +666,95 @@ def _csv_list(value):
     return [str(value).strip()] if str(value).strip() else []
 
 
-def _resolve_custom_event_params():  # pylint: disable=too-many-locals,too-many-return-statements,too-many-branches
+class CustomEventValidationError(Exception):
+    """Raised when a custom event submission is invalid."""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+def _custom_event_require(data, key):
+    """Return a trimmed string value or raise a 400 validation error."""
+    value = str(data.get(key) or "").strip()
+    if not value:
+        raise CustomEventValidationError(f"`{key}` required in JSON body")
+    return value
+
+
+def _custom_event_int(data, key, default=None):
+    """Parse an integer field or raise a 400 validation error."""
+    value = data.get(key)
+    if value in (None, ""):
+        if default is None:
+            raise CustomEventValidationError(f"`{key}` required in JSON body")
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise CustomEventValidationError(f"`{key}` must be an integer") from exc
+
+
+def _custom_event_float(data, key):
+    """Parse a float field or raise a 400 validation error."""
+    value = data.get(key)
+    if value in (None, ""):
+        raise CustomEventValidationError(f"`{key}` required in JSON body")
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise CustomEventValidationError(f"`{key}` must be a number") from exc
+
+
+def _custom_event_text(data, key):
+    """Return a string value from the payload, defaulting to empty string."""
+    return str(data.get(key) or "")
+
+
+def _resolve_custom_event_params():  # pylint: disable=too-many-locals
     """Parse and validate a custom event submission from the Edu Lead console.
 
-    Returns ``(cls, sessions, inst_id, payload, error_response)``. The class
-    is a transient ``airtable.Class`` built from the form so the normal
-    scheduling validation path can run without a Class Templates row.
+    Returns ``(cls, sessions, inst_id, payload)``. Raises
+    ``CustomEventValidationError`` for invalid submissions.
     """
     data = request.json or {}
-    name = str(data.get("name") or "").strip()
-    if not name:
-        return (
-            None,
-            None,
-            None,
-            None,
-            Response("`name` required in JSON body", status=400),
-        )
+    name = _custom_event_require(data, "name")
 
-    start_str = data.get("start")
-    if not start_str:
-        return (
-            None,
-            None,
-            None,
-            None,
-            Response("`start` required in JSON body", status=400),
-        )
+    start_str = _custom_event_require(data, "start")
     try:
         start = safe_parse_datetime(start_str)
     except (ValueError, TypeError) as exc:
-        return None, None, None, None, Response(f"Invalid `start`: {exc}", status=400)
+        raise CustomEventValidationError(f"Invalid `start`: {exc}") from exc
 
-    try:
-        hours = float(data.get("hours"))
-    except (TypeError, ValueError):
-        return None, None, None, None, Response("`hours` must be a number", status=400)
+    hours = _custom_event_float(data, "hours")
     if hours <= 0:
-        return (
-            None,
-            None,
-            None,
-            None,
-            Response("`hours` must be greater than zero", status=400),
-        )
+        raise CustomEventValidationError("`hours` must be greater than zero")
 
-    try:
-        capacity = int(data.get("capacity"))
-    except (TypeError, ValueError):
-        return (
-            None,
-            None,
-            None,
-            None,
-            Response("`capacity` must be an integer", status=400),
-        )
+    capacity = _custom_event_int(data, "capacity")
     if capacity < 0 or capacity > 100:
-        return None, None, None, None, Response("capacity field invalid", status=400)
+        raise CustomEventValidationError("capacity field invalid")
 
-    try:
-        price = int(data.get("price") or 0)
-        supply_cost = int(data.get("supply_cost") or 0)
-    except (TypeError, ValueError):
-        return (
-            None,
-            None,
-            None,
-            None,
-            Response("`price` and `supply_cost` must be integers", status=400),
-        )
+    price = _custom_event_int(data, "price", default=0)
+    supply_cost = _custom_event_int(data, "supply_cost", default=0)
     if price < 0 or supply_cost < 0:
-        return (
-            None,
-            None,
-            None,
-            None,
-            Response("price and supply_cost must be non-negative", status=400),
-        )
+        raise CustomEventValidationError("price and supply_cost must be non-negative")
 
-    if data.get("instructor_id"):
+    inst_id = _custom_event_text(data, "instructor_id")
+    if inst_id:
         inst_id = str(data["instructor_id"])
-    elif data.get("instructor_email"):
-        members = list(
-            neon.search_members_by_email(data["instructor_email"], fields=[])
-        )
-        if len(members) == 0:
-            return (
-                None,
-                None,
-                None,
-                None,
-                Response(
-                    f"No Neon accounts with email {data['instructor_email'].lower()}",
-                    status=404,
-                ),
+    else:
+        email = data.get("instructor_email")
+        if not email:
+            raise CustomEventValidationError(
+                "`instructor_id` or `instructor_email` required in JSON body"
+            )
+        members = list(neon.search_members_by_email(email, fields=[]))
+        if not members:
+            raise CustomEventValidationError(
+                f"No Neon accounts with email {email.lower()}", status=404
             )
         inst_id = members[0].neon_id
-    else:
-        return (
-            None,
-            None,
-            None,
-            None,
-            Response(
-                "`instructor_id` or `instructor_email` required in JSON body",
-                status=400,
-            ),
-        )
 
     areas = _csv_list(data.get("areas"))
     clearances = _csv_list(data.get("clearances"))
@@ -789,7 +771,7 @@ def _resolve_custom_event_params():  # pylint: disable=too-many-locals,too-many-
         schedulable=True,
         approved_instructors=[],
         areas=areas,
-        image_link=str(data.get("image_link") or ""),
+        image_link=_custom_event_text(data, "image_link"),
         clearances=clearances,
     )
     payload = {
@@ -800,22 +782,22 @@ def _resolve_custom_event_params():  # pylint: disable=too-many-locals,too-many-
         "Capacity": capacity,
         "Price": price,
         "Supply Cost": supply_cost,
-        "Summary (max 140 chars)": str(data.get("summary") or ""),
-        "Short Description": str(data.get("short_description") or ""),
-        "What you Will Create": str(data.get("what_you_will_create") or ""),
-        "What to Bring/Wear": str(data.get("what_to_bring_wear") or ""),
-        "Clearances Earned": str(data.get("clearances_earned") or ""),
-        "Age Requirement": str(data.get("age_requirement") or ""),
+        "Summary (max 140 chars)": _custom_event_text(data, "summary"),
+        "Short Description": _custom_event_text(data, "short_description"),
+        "What you Will Create": _custom_event_text(data, "what_you_will_create"),
+        "What to Bring/Wear": _custom_event_text(data, "what_to_bring_wear"),
+        "Clearances Earned": _custom_event_text(data, "clearances_earned"),
+        "Age Requirement": _custom_event_text(data, "age_requirement"),
         "Name (from Area)": ", ".join(areas),
         "Form Name (from Clearance)": ", ".join(clearances),
-        "Image Link": str(data.get("image_link") or ""),
-        "Category": str(data.get("category") or ""),
-        "Level": str(data.get("level") or ""),
+        "Image Link": _custom_event_text(data, "image_link"),
+        "Category": _custom_event_text(data, "category"),
+        "Level": _custom_event_text(data, "level"),
         "Sessions": start.isoformat(),
         "Confirmed": tznow().isoformat(),
         "published": bool(data.get("published")),
     }
-    return cls, sessions, inst_id, payload, None
+    return cls, sessions, inst_id, payload
 
 
 @page.route("/edu_lead/custom_event_options", methods=["GET"])
@@ -844,9 +826,10 @@ def edu_lead_custom_event_options():
 )
 def edu_lead_custom_event():
     """Create a custom Schedule row without a Class Template reference."""
-    cls, sessions, inst_id, payload, rep = _resolve_custom_event_params()
-    if rep:
-        return rep
+    try:
+        cls, sessions, inst_id, payload = _resolve_custom_event_params()
+    except CustomEventValidationError as exc:
+        return Response(exc.message, status=exc.status)
 
     log.info(
         f"Validating edu lead custom event for instructor {inst_id}: "

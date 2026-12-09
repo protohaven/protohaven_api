@@ -1182,6 +1182,25 @@ def test_edu_lead_custom_event_options(lead_client, mocker):
     }
 
 
+def test_edu_lead_custom_event_rejects_missing_fields(lead_client, mocker):
+    """Custom event parsing errors are returned before validation runs."""
+    insert = mocker.patch.object(instructor.airtable, "append_custom_event_to_schedule")
+
+    rep = lead_client.post(
+        "/edu_lead/custom_event",
+        json={
+            "start": "2099-01-01T18:00",
+            "hours": 3,
+            "capacity": 6,
+            "instructor_id": "abc",
+        },
+    )
+
+    assert rep.status_code == 400
+    assert rep.data == b"`name` required in JSON body"
+    insert.assert_not_called()
+
+
 def test_edu_lead_custom_event_validation_error(lead_client, mocker):
     """Custom events return validation errors without inserting a Schedule row."""
     mocker.patch.object(
