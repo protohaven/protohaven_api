@@ -736,18 +736,6 @@ def test_edu_lead_page_serves_svelte(client, mocker):
     mock_send.assert_called_once_with("svelte/edu_lead.html")
 
 
-def test_edu_leads_page_serves_svelte(lead_client, mocker):
-    """The plural /edu_leads alias serves the education lead Svelte page."""
-    mock_send = mocker.patch.object(
-        lead_client.application, "send_static_file", return_value="svelte html"
-    )
-
-    response = lead_client.get("/edu_leads")
-    assert response.status_code == 200
-    assert response.data == b"svelte html"
-    mock_send.assert_called_once_with("svelte/edu_leads.html")
-
-
 def test_instructor_enroll(inst_client, mocker):
     """Test instructor enrollment endpoint"""
     # Mock the patch_member_role function

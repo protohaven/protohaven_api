@@ -47,13 +47,13 @@ describe('instructor dashboard', () => {
 	it('shows an Admin Console button for education leads', () => {
 		mountInstructorPage({}, ['Education Lead']);
 
-		cy.contains('a', 'Admin Console').should('be.visible').and('have.attr', 'href', '/edu_leads');
+		cy.contains('a', 'Admin Console').should('be.visible').and('have.attr', 'href', '/edu_lead');
 	});
 
 	it('shows an Admin Console button for shop tech leads', () => {
 		mountInstructorPage({}, ['Shop Tech Lead']);
 
-		cy.contains('a', 'Admin Console').should('be.visible').and('have.attr', 'href', '/edu_leads');
+		cy.contains('a', 'Admin Console').should('be.visible').and('have.attr', 'href', '/edu_lead');
 	});
 
 	it('does not show an Admin Console button for non-admin instructors', () => {

@@ -390,24 +390,6 @@ def edu_lead_svelte_files(typ, path):
     return current_app.send_static_file(f"svelte/_app/immutable/{typ}/{path}")
 
 
-@page.route("/edu_leads")
-@require_login_role(
-    Role.SHOP_TECH_LEAD,
-    Role.EDUCATION_LEAD,
-    Role.STAFF,
-    Role.BOARD_MEMBER,
-)
-def edu_leads():
-    """Return svelte compiled static page for the /edu_leads alias"""
-    return current_app.send_static_file("svelte/edu_leads.html")
-
-
-@page.route("/edu_leads/_app/immutable/<typ>/<path>")
-def edu_leads_svelte_files(typ, path):
-    """Return svelte compiled static assets for the /edu_leads alias"""
-    return current_app.send_static_file(f"svelte/_app/immutable/{typ}/{path}")
-
-
 @page.route("/instructor/class_details")
 @require_login_role(
     Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False

@@ -274,7 +274,7 @@
 							<strong>Custom Event</strong> tab to add a custom event directly to the Schedule
 							table, with full class-scheduling validation and template fields.
 						</p>
-						<Button color="primary" href="/edu_leads#custom_event">New Event</Button>
+						<Button color="primary" href="/edu_lead#custom_event">New Event</Button>
 					</div>
 				{/if}
 			{:catch error}

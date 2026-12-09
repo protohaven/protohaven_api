@@ -116,7 +116,7 @@ describe('techs events', () => {
 
 		cy.contains('a', 'New Event')
 			.should('be.visible')
-			.and('have.attr', 'href', '/edu_leads#custom_event');
+			.and('have.attr', 'href', '/edu_lead#custom_event');
 	});
 
 	it('does not show the legacy tech event creation form', () => {

@@ -168,7 +168,7 @@
 		</NavItem>
 		{#if admin}
 			<NavItem>
-				<Button color="danger" class="ms-2" href="/edu_leads">Admin Console</Button>
+				<Button color="danger" class="ms-2" href="/edu_lead">Admin Console</Button>
 			</NavItem>
 		{/if}
 		<NavItem>
