@@ -10,6 +10,7 @@ from protohaven_api.integrations import airtable, eventbrite
 from protohaven_api.integrations.data.warm_cache import WarmDict
 from protohaven_api.integrations.eventbrite import EventbriteID
 from protohaven_api.integrations.models import Attendee, Event
+from protohaven_api.integrations.schedule_fields import linked_schedule_fields_enabled
 
 
 def fetch_upcoming_events(
@@ -147,23 +148,25 @@ def _valid_attendee_emails(evt):
 def _event_signature(evt):
     """Return a stable signature for matching repeated classes.
 
-    Prefer the linked Airtable Class template ID; fall back to the event name.
+    In linked mode, prefer the Airtable Class template ID. In unlinked mode
+    the Schedule ``Class`` field no longer exists, so use the event name.
     """
-    airtable_data = evt.airtable_data or {}
-    fields = airtable_data.get("fields", {})
-    class_refs = fields.get("Class")
-    if class_refs:
-        if isinstance(class_refs, list):
-            class_refs = [
-                str(r.get("id", r)) if isinstance(r, dict) else str(r)
-                for r in class_refs
-            ]
-        elif isinstance(class_refs, dict):
-            class_refs = [str(class_refs.get("id", class_refs))]
-        else:
-            class_refs = [str(class_refs)]
+    if linked_schedule_fields_enabled():
+        airtable_data = evt.airtable_data or {}
+        fields = airtable_data.get("fields", {})
+        class_refs = fields.get("Class")
         if class_refs:
-            return ("class", class_refs[0])
+            if isinstance(class_refs, list):
+                class_refs = [
+                    str(r.get("id", r)) if isinstance(r, dict) else str(r)
+                    for r in class_refs
+                ]
+            elif isinstance(class_refs, dict):
+                class_refs = [str(class_refs.get("id", class_refs))]
+            else:
+                class_refs = [str(class_refs)]
+            if class_refs:
+                return ("class", class_refs[0])
     return ("name", _norm(evt.name))
 
 

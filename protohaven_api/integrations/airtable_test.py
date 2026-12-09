@@ -500,12 +500,12 @@ def test_from_schedule(mocker):
 
 
 def test_from_schedule_unlinked(mocker):
-    """Unlinked Schedule rows read plain field names and text Class values."""
+    """Unlinked Schedule rows read plain field names and do not need Class."""
+    mocker.patch.object(a, "linked_schedule_fields_enabled", return_value=False)
     mocker.patch.object(a, "schedule_field", side_effect=lambda name: name)
     row = {
         "id": "rec456",
         "fields": {
-            "Class": "Test Class",
             "Hours": 3,
             "Sessions": f"{d(6, 10).isoformat()},{d(7, 10).isoformat()}",
             "Name": "Test Class",
@@ -665,6 +665,19 @@ def test_get_class_automation_schedule_raw(mocker):
     assert len(list(a.get_class_automation_schedule_raw(include_rejected=False))) == 1
 
 
+def test_get_class_automation_schedule_raw_unlinked(mocker):
+    """Unlinked raw schedule rows do not read the Class field."""
+    rows = [
+        {"fields": {"Sessions": d(6, 10).isoformat()}},
+        {"fields": {"Sessions": d(7, 10).isoformat(), "Rejected": "2025-01-01"}},
+        {"fields": {}},
+    ]
+    mocker.patch.object(a, "linked_schedule_fields_enabled", return_value=False)
+    mocker.patch.object(a, "get_all_records", return_value=rows)
+    assert len(list(a.get_class_automation_schedule_raw())) == 2
+    assert len(list(a.get_class_automation_schedule_raw(include_rejected=False))) == 1
+
+
 def test_get_class_automation_schedule_and_get_scheduled_class(mocker):
     """Schedule rows are converted and single records fetched by ID"""
     mocker.patch.object(
@@ -802,7 +815,14 @@ def test_append_classes_to_schedule_unlinked(mocker):
         },
     )
     insert = mocker.patch.object(a, "insert_records")
-    payload = [{"Instructor": "Jane", "Email": "j@x", "Sessions": "s", "Class": ["c1"]}]
+    payload = [
+        {
+            "Instructor": "Jane",
+            "Email": "j@x",
+            "Sessions": "s",
+            a.CLASS_TEMPLATE_REF_KEY: ["c1"],
+        }
+    ]
 
     a.append_classes_to_schedule(payload)
 
@@ -812,7 +832,6 @@ def test_append_classes_to_schedule_unlinked(mocker):
                 "Instructor": "Jane",
                 "Email": "j@x",
                 "Sessions": "s",
-                "Class": "Woodworking Basics",
                 "Name": "Woodworking Basics",
                 "Hours": 3,
                 "Days": 1,
@@ -843,7 +862,12 @@ def test_append_classes_to_schedule(mocker):
     mocker.patch.object(a, "_refid", side_effect=["ref1", "ref2"])
     insert = mocker.patch.object(a, "insert_records")
     payload = [
-        {"Instructor": "Jane", "Email": "j@x", "Sessions": "s", "Class": ["c1", "c2"]}
+        {
+            "Instructor": "Jane",
+            "Email": "j@x",
+            "Sessions": "s",
+            a.CLASS_TEMPLATE_REF_KEY: ["c1", "c2"],
+        }
     ]
     a.append_classes_to_schedule(payload)
     insert.assert_called_once_with(

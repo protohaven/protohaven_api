@@ -201,7 +201,7 @@ def _copyable_schedule_row():
     for row in airtable.get_class_automation_schedule_raw():
         f = row["fields"]
         if (
-            f.get("Class")
+            airtable_fixture.class_template_ref_for_schedule_row(f)
             and f.get("Instructor")
             and f.get("Email")
             and f.get("Sessions")
@@ -220,7 +220,9 @@ def test_post_classes(ctx: QAContext):
     # populate the lookups from the linked class template.
     src_fields = raw["fields"]
     fields = {
-        "Class": src_fields.get("Class"),
+        airtable.CLASS_TEMPLATE_REF_KEY: (
+            airtable_fixture.class_template_ref_for_schedule_row(src_fields)
+        ),
         "Instructor": src_fields.get("Instructor"),
         "Instructor ID": src_fields.get("Instructor ID"),
         "Email": src_fields.get("Email"),

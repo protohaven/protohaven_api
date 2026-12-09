@@ -220,7 +220,7 @@ def push_class_to_schedule(inst_id: NeonID, cls_id: RecordID, sessions: list[Int
         "Instructor ID": inst_id,
         "Email": m.email,
         "Sessions": ",".join([ss[0].isoformat() for ss in sessions]),
-        "Class": [cls_id],
+        airtable.CLASS_TEMPLATE_REF_KEY: [cls_id],
         "Confirmed": tznow().isoformat(),
     }
     log.info(f"Append class to schedule: {payload}")

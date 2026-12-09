@@ -50,6 +50,15 @@
 
 	export let c: ClassListingItem;
 
+	function scheduleField(fields: Record<string, unknown>, base: string): unknown {
+		return fields[`${base} (from Class)`] ?? fields[base];
+	}
+
+	function scalarField(fields: Record<string, unknown>, base: string): unknown {
+		const value = scheduleField(fields, base);
+		return Array.isArray(value) ? value[0] : value;
+	}
+
 	function open_signup() {
 		const url = `https://www.eventbrite.com/e/${String(c['id'])}/`;
 		window.open(url, '_blank');
@@ -60,7 +69,7 @@
 	let data: ClassCardData = {};
 	$: {
 		const fields = (c['airtable_data'] || { fields: {} }).fields || {};
-		const img_data = fields['Image Link (from Class)'];
+		const img_data = scheduleField(fields, 'Image Link');
 		if (Array.isArray(img_data) && img_data.length) {
 			const img = img_data[0] as AirtableImage;
 			console.log(img_data);
@@ -77,7 +86,7 @@
 
 			const dates: string[] = [];
 			const startDate = new Date(c['timestamp'] ?? Date.now());
-			const days = Number(f['Days (from Class)']) || 0;
+			const days = Number(scalarField(f, 'Days')) || 0;
 			for (let i = 0; i < days; i++) {
 				const d = new Date(startDate);
 				d.setDate(startDate.getDate() + 7 * i);
@@ -85,12 +94,12 @@
 			}
 
 			data = {
-				price: f['Price (from Class)'] as string | number | undefined,
-				hours: f['Hours (from Class)'] as string | number | undefined,
-				age: f['Age Requirement (from Class)'] as string | number | undefined,
-				description: f['Short Description (from Class)'] as string | undefined,
-				what_bring_wear: f['What to Bring/Wear (from Class)'] as string | undefined,
-				what_create: f['What you Will Create (from Class)'] as string | undefined,
+				price: scalarField(f, 'Price') as string | number | undefined,
+				hours: scalarField(f, 'Hours') as string | number | undefined,
+				age: scalarField(f, 'Age Requirement') as string | number | undefined,
+				description: scalarField(f, 'Short Description') as string | undefined,
+				what_bring_wear: scalarField(f, 'What to Bring/Wear') as string | undefined,
+				what_create: scalarField(f, 'What you Will Create') as string | undefined,
 				instructor: f['Instructor'] as string | undefined,
 				dates
 			};

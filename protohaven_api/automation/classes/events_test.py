@@ -356,3 +356,14 @@ def test_recommendations_ignore_garbage_state():
         "a@b.com", [], now=d(0), recommendation_state="not valid json"
     )
     assert [g["id"] for g in got] == ["1"]
+
+
+def test_event_signature_ignores_class_when_unlinked(mocker):
+    """Unlinked event signatures use the event name instead of Class."""
+    mocker.patch.object(eauto, "linked_schedule_fields_enabled", return_value=False)
+    evt = mocker.Mock(airtable_data={"fields": {"Class": ["cls-wood"]}})
+    evt.name = "Wood Basics"
+    assert eauto._event_signature(evt) == (  # pylint: disable=protected-access
+        "name",
+        "wood basics",
+    )
