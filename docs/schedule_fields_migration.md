@@ -75,6 +75,10 @@ When `linked_schedule_fields_enabled()` is false, the Schedule table has no
   private `CLASS_TEMPLATE_REF_KEY` payload key. `_unlinked_schedule_payload()`
   uses it only to look up the template, copies every present field from
   `SCHEDULE_TEMPLATE_FIELDS` onto the Schedule row, and does not write `Class`.
+- Because unlinked `Name (from Area)` and `Form Name (from Clearance)` are
+  short text fields, list-valued Class Template lookups are flattened to
+  comma-separated strings on insert. Schedule readers split those strings
+  back into lists.
 
 ## Migration steps
 

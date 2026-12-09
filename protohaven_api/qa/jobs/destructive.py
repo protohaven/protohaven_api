@@ -159,7 +159,7 @@ def test_cleanup_orphaned_class_reservations(ctx: QAContext):
 
     areas = raw["fields"].get(schedule_field("Name (from Area)")) or []
     if isinstance(areas, str):
-        areas = [areas]
+        areas = [a.strip() for a in areas.split(",") if a.strip()]
     assert areas, "No area available on copied schedule row"
     area = areas[0]
 

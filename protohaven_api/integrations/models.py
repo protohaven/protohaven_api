@@ -956,7 +956,7 @@ class Event:  # pylint: disable=too-many-public-methods
                 schedule_field("Name (from Area)")
             )
             if isinstance(s, str):
-                return [s] if s else []
+                return [v.strip() for v in s.split(",") if v.strip()]
             return s or []
         return []
 
@@ -969,7 +969,7 @@ class Event:  # pylint: disable=too-many-public-methods
             schedule_field("Form Name (from Clearance)")
         )
         if isinstance(s, str):
-            return [s.strip()] if s.strip() else []
+            return [v.strip() for v in s.split(",") if v.strip()]
         return [str(v).strip() for v in (s or []) if v and str(v).strip()]
 
     @property

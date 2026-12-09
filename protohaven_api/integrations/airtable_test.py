@@ -512,9 +512,9 @@ def test_from_schedule_unlinked(mocker):
             "Period": 7,
             "Capacity": 12,
             "Supply State": "In stock",
-            "Name (from Area)": ["Woodshop"],
+            "Name (from Area)": "Woodshop, Metal Shop",
             "Image Link": "https://example.com/unlinked.jpg",
-            "Form Name (from Clearance)": ["Safety Training"],
+            "Form Name (from Clearance)": "Safety Training, TLY",
             "Price": 80,
             "Email": "instructor@example.com",
             "Instructor": "Jane Doe",
@@ -534,8 +534,8 @@ def test_from_schedule_unlinked(mocker):
     assert result.capacity == 12
     assert result.image_link == "https://example.com/unlinked.jpg"
     assert result.price == 80
-    assert result.areas == ["Woodshop"]
-    assert result.clearances == ["Safety Training"]
+    assert result.areas == ["Woodshop", "Metal Shop"]
+    assert result.clearances == ["Safety Training", "TLY"]
     assert result.description["Short Description"] == "A short description"
 
 
@@ -837,9 +837,9 @@ def test_append_classes_to_schedule_unlinked(mocker):
                 "Days": 1,
                 "Period": 7,
                 "Capacity": 6,
-                "Name (from Area)": ["Woodshop"],
+                "Name (from Area)": "Woodshop",
                 "Image Link": "https://img.example/x.jpg",
-                "Form Name (from Clearance)": ["SBL"],
+                "Form Name (from Clearance)": "SBL",
                 "Price": 100,
                 "Short Description": "Learn woodworking",
                 "Summary (max 140 chars)": "A summary",
