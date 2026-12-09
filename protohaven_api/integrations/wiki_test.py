@@ -17,16 +17,16 @@ def test_get_page_tags(mocker):
 
 def test_get_page_tags_missing(mocker):
     """A page without tags returns an empty list"""
-    mocker.patch.object(wiki, "get_connector")
-    wiki.get_connector.return_value.bookstack_api_request.return_value = {}
+    connector = mocker.patch.object(wiki, "get_connector")
+    connector.return_value.bookstack_api_request.return_value = {}
     assert wiki.get_page_tags(47) == []
 
 
 def test_update_page_tags(mocker):
     """Tag replacement is delegated to the BookStack REST API"""
-    mocker.patch.object(wiki, "get_connector")
+    connector = mocker.patch.object(wiki, "get_connector")
     tags = [{"name": "tool_code", "value": "3D1"}]
     wiki.update_page_tags(47, tags)
-    wiki.get_connector.return_value.bookstack_api_request.assert_called_once_with(
+    connector.return_value.bookstack_api_request.assert_called_once_with(
         "PUT", "/api/pages/47", json={"tags": tags}
     )
