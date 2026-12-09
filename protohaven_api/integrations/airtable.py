@@ -39,19 +39,37 @@ from protohaven_api.integrations.models import (
     SignInEvent,
     ToolCode,
 )
-from protohaven_api.integrations.schedule_fields import (
-    SCHEDULE_TEMPLATE_FIELDS,
-    linked_schedule_fields_enabled,
-    schedule_field,
-)
 
 log = logging.getLogger("integrations.airtable")
 
 # Private payload key used to pass the Class Template reference to
-# append_classes_to_schedule(). In linked mode it is converted into the
-# Schedule ``Class`` link field; in unlinked mode the field is not written at
-# all, because the Schedule ``Class`` field no longer exists.
+# append_classes_to_schedule(). The reference is used only to copy template
+# fields onto the Schedule row and is not itself written to Airtable.
 CLASS_TEMPLATE_REF_KEY = "_class_template_id"
+
+# Class Template fields copied onto new Schedule rows. The Schedule table no
+# longer has a ``Class`` link, so these plain fields must be populated at
+# insert time.
+SCHEDULE_TEMPLATE_FIELDS = (
+    "Hours",
+    "Days",
+    "Name",
+    "Period",
+    "Capacity",
+    "Name (from Area)",
+    "Image Link",
+    "Form Name (from Clearance)",
+    "Price",
+    "Summary (max 140 chars)",
+    "Short Description",
+    "What you Will Create",
+    "What to Bring/Wear",
+    "Clearances Earned",
+    "Age Requirement",
+    "Supply Cost",
+    "Category",
+    "Level",
+)
 
 RecordID = str
 ForecastOverride = tuple[str, list[str], str]
@@ -132,7 +150,7 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
     """Represents a class template with scheduling information applied"""
 
     schedule_id: RecordID  # Record ID for the Schedule table
-    class_id: RecordID  # Record ID for the Class Templates table
+    class_id: RecordID  # Class Template name (or record ID) for this Schedule row
     event_id: EventID  # Eventbrite published ID
     name: str
     hours: list[float]
@@ -157,8 +175,8 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
         """Converts airtable schedule row into ScheduledClass"""
         f = row["fields"]
         hours = Class.resolve_hours(
-            _unwrap(f, schedule_field("Hours")),
-            _unwrap(f, schedule_field("Days")),
+            _unwrap(f, "Hours"),
+            _unwrap(f, "Days"),
         )
         if not hours:
             raise RuntimeError(
@@ -175,37 +193,34 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
         sessions = [
             (d, d + datetime.timedelta(hours=hours[i])) for i, d in enumerate(starts)
         ]
-        class_ids = _class_refs(row) if linked_schedule_fields_enabled() else []
         return cls(
             schedule_id=str(row["id"]),
-            class_id=(
-                str(class_ids[0]) if class_ids else _unwrap(f, schedule_field("Name"))
-            ),
+            class_id=_unwrap(f, "Name"),
             event_id=f.get("Event ID"),
-            name=_unwrap(f, schedule_field("Name")),
+            name=_unwrap(f, "Name"),
             hours=hours,
             period=datetime.timedelta(
-                days=int(_unwrap(f, schedule_field("Period")) or 0),
+                days=int(_unwrap(f, "Period") or 0),
             ),
-            capacity=int(_unwrap(f, schedule_field("Capacity")) or 0),
+            capacity=int(_unwrap(f, "Capacity") or 0),
             supply_state=f.get("Supply State") or "Unknown supply state",
-            areas=_csv_list(f.get(schedule_field("Name (from Area)"))),
+            areas=_csv_list(f.get("Name (from Area)")),
             confirmed=(
                 safe_parse_datetime(f.get("Confirmed")) if f.get("Confirmed") else None
             ),
             rejected=(
                 safe_parse_datetime(f.get("Rejected")) if f.get("Rejected") else None
             ),
-            image_link=_unwrap(f, schedule_field("Image Link")),
-            clearances=_csv_list(f.get(schedule_field("Form Name (from Clearance)"))),
-            price=int(_unwrap(f, schedule_field("Price")) or 0),
+            image_link=_unwrap(f, "Image Link"),
+            clearances=_csv_list(f.get("Form Name (from Clearance)")),
+            price=int(_unwrap(f, "Price") or 0),
             instructor_name=f.get("Instructor") or "",
             instructor_email=(f.get("Email") or "").strip().lower(),
             instructor_id=f.get("Instructor ID") or "",
             sessions=sessions,
             volunteer=f.get("Volunteer") or False,
             description={
-                k: _unwrap(f, schedule_field(k)) or ""
+                k: _unwrap(f, k) or ""
                 for k in (
                     "Summary (max 140 chars)",
                     "Short Description",
@@ -321,16 +336,6 @@ def _class_refs_from_value(class_ref):
     ]
 
 
-def _class_refs(row):
-    """Return normalized class references from a linked Schedule row.
-
-    Linked Schedule rows store ``Class`` as Airtable/NocoDB record IDs.
-    This helper is only called in linked mode; unlinked mode uses the
-    Schedule ``Name`` field instead.
-    """
-    return _class_refs_from_value(row["fields"].get("Class"))
-
-
 def _unwrap(row, field):
     """Lookup fields in Airtable vs Nocodb may be differently configured
     (e.g. many-to-many vs one-to-many). This causes a difference in
@@ -346,10 +351,7 @@ def get_class_automation_schedule_raw(include_rejected=True) -> Iterable[dict]:
     """Grab the current automated class schedule, raw data"""
     for row in get_all_records("class_automation", "schedule"):
         fields = row["fields"]
-        if linked_schedule_fields_enabled():
-            if not fields.get("Class"):
-                continue  # Empty/unlinked row; probably garbage
-        elif not fields.get("Sessions"):
+        if not fields.get("Sessions"):
             continue
         if not fields.get("Rejected") or include_rejected:
             yield row
@@ -471,8 +473,7 @@ def get_class_template(cls_id: RecordID) -> Class:
 def get_class_template_raw(cls_id: RecordID) -> dict | None:
     """Fetches the raw Airtable fields for a class template.
 
-    Accepts either a Class Template record ID (linked mode) or class name
-    (unlinked mode).
+    Accepts either a Class Template record ID or class name.
     """
     name_match = None
     for row in get_all_records("class_automation", "classes"):
@@ -483,17 +484,17 @@ def get_class_template_raw(cls_id: RecordID) -> dict | None:
     return name_match
 
 
-def _unlinked_schedule_payload(payload: dict) -> dict:
-    """Build a Schedule payload for unlinked Class Template fields.
+def _schedule_payload(payload: dict) -> dict:
+    """Build a Schedule payload from a Class Template reference.
 
-    Unlinked Schedule rows have no ``Class`` field, so the class template
-    reference is carried in the private ``CLASS_TEMPLATE_REF_KEY`` payload
-    entry and is not inserted into the Schedule table. The template values are
-    copied onto the row at insert time instead.
+    The class template reference is carried in the private
+    ``CLASS_TEMPLATE_REF_KEY`` payload entry and is not inserted into the
+    Schedule table. The template values are copied onto the row at insert
+    time instead.
 
     ``Name (from Area)`` and ``Form Name (from Clearance)`` are short text
-    fields on the unlinked Schedule table, so list-valued lookups from the
-    Class Template are flattened to comma-separated strings before insert.
+    fields on the Schedule table, so list-valued lookups from the Class
+    Template are flattened to comma-separated strings before insert.
     """
 
     def _stringify_list_value(field, value):
@@ -505,9 +506,7 @@ def _unlinked_schedule_payload(payload: dict) -> dict:
 
     cls_refs = _class_refs_from_value(payload.get(CLASS_TEMPLATE_REF_KEY))
     if not cls_refs:
-        raise RuntimeError(
-            "Cannot add unlinked Schedule row without a class template reference"
-        )
+        raise RuntimeError("Cannot add Schedule row without a class template reference")
 
     template = get_class_template_raw(cls_refs[0])
     if not template:
@@ -528,23 +527,11 @@ def append_classes_to_schedule(payload):
     """Takes {Instructor, Email, Sessions, ...} and adds to schedule.
 
     The Class Template reference must be provided under
-    ``CLASS_TEMPLATE_REF_KEY``. Linked mode converts it into the Schedule
-    ``Class`` link field; unlinked mode copies the template fields and does
-    not write ``Class`` at all.
+    ``CLASS_TEMPLATE_REF_KEY``; it is used to copy the template fields onto
+    each Schedule row and is not written to Airtable.
     """
     assert isinstance(payload, list)
-    if linked_schedule_fields_enabled():
-        for row_payload in payload:  # Ensure correct format for linking
-            cls_refs = _class_refs_from_value(row_payload.pop(CLASS_TEMPLATE_REF_KEY))
-            if not cls_refs:
-                raise RuntimeError(
-                    "Cannot add linked Schedule row without a class template reference"
-                )
-            row_payload["Class"] = [
-                _refid(i, "class_automation", "schedule") for i in cls_refs
-            ]
-    else:
-        payload = [_unlinked_schedule_payload(row_payload) for row_payload in payload]
+    payload = [_schedule_payload(row_payload) for row_payload in payload]
     return insert_records(payload, "class_automation", "schedule")
 
 

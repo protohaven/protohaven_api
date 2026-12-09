@@ -516,11 +516,11 @@ def test_event_properties():  # pylint: disable=too-many-statements
         "fields": {
             "Email": "test@example.com",
             "Instructor": "Test Instructor",
-            "Supply Cost (from Class)": "10.00",
+            "Supply Cost": "10.00",
             "Volunteer": ["Yes"],
             "Supply State": "Ordered",
-            "Category (from Class)": "Test Category",
-            "Level (from Class)": "Test Level",
+            "Category": "Test Category",
+            "Level": "Test Level",
         }
     }
     eb_attendees = [
@@ -591,23 +591,22 @@ def test_event_set_airtable_data_without_supply_cost():
 
 
 def test_event_areas_normalizes_single_string():
-    """Single area lookup strings are treated as a one-element list."""
+    """Single area strings are treated as a one-element list."""
     evt = Event()
     evt.set_airtable_data(
         {
             "fields": {
                 "Email": "a@b.com",
                 "Instructor": "Instructor Name",
-                "Name (from Area) (from Class)": "Woodshop",
+                "Name (from Area)": "Woodshop",
             }
         }
     )
     assert evt.areas == ["Woodshop"]
 
 
-def test_event_areas_splits_comma_separated_short_text(mocker):
-    """Unlinked short-text area fields may hold comma-separated names."""
-    mocker.patch.object(models, "schedule_field", side_effect=lambda name: name)
+def test_event_areas_splits_comma_separated_short_text():
+    """Short-text area fields may hold comma-separated names."""
     evt = Event()
     evt.set_airtable_data(
         {
@@ -623,8 +622,8 @@ def test_event_areas_splits_comma_separated_short_text(mocker):
     assert evt.clearances == ["SBL", "TLY"]
 
 
-def test_event_sessions_falls_back_when_days_lookup_is_zero():
-    """Days=0 from a linked template still yields the Airtable session time."""
+def test_event_sessions_falls_back_when_days_is_zero():
+    """Days=0 still yields the Airtable session time."""
     evt = Event()
     evt.set_airtable_data(
         {
@@ -632,8 +631,8 @@ def test_event_sessions_falls_back_when_days_lookup_is_zero():
                 "Email": "a@b.com",
                 "Instructor": "Instructor Name",
                 "Sessions": "2025-01-01T18:00:00-05:00",
-                "Hours (from Class)": "3",
-                "Days (from Class)": "0",
+                "Hours": "3",
+                "Days": "0",
             }
         }
     )
@@ -646,9 +645,8 @@ def test_event_sessions_falls_back_when_days_lookup_is_zero():
     ]
 
 
-def test_event_unlinked_schedule_fields(mocker):
-    """Event reads plain field names when Schedule is unlinked."""
-    mocker.patch.object(models, "schedule_field", side_effect=lambda name: name)
+def test_event_plain_schedule_fields():
+    """Event reads plain Schedule field names."""
     evt = Event()
     evt.set_airtable_data(
         {

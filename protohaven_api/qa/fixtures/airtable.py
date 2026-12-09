@@ -67,8 +67,6 @@ def create_schedule_row(ctx: QAContext, payload: dict[str, Any]) -> str:
 
 def class_template_ref_for_schedule_row(fields: dict[str, Any]) -> Any:
     """Return the Class Template reference to use when cloning a Schedule row."""
-    if airtable.linked_schedule_fields_enabled():
-        return fields.get("Class")
     return fields.get("Name")
 
 

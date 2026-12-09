@@ -191,7 +191,7 @@ def test_recommendations_include_events_without_airtable_schedule_entry():
     special = _recommendation_event("special", d(1), d(2), "Special Event")
     special.airtable_data = {}
     scheduled = _recommendation_event("scheduled", d(2), d(3), "Scheduled Class")
-    scheduled.airtable_data = {"fields": {"Class": ["cls-scheduled"]}}
+    scheduled.airtable_data = {"fields": {}}
 
     got = _cache([special, scheduled]).recommendations_for("a@b.com", [], now=d(0))
     assert [g["id"] for g in got] == ["special", "scheduled"]
@@ -209,14 +209,12 @@ def test_recommendations_excludes_existing_signup():
     assert [g["id"] for g in got] == ["2"]
 
 
-def test_recommendations_excludes_recent_class_by_airtable_template():
-    """Taking the same Airtable class within 60 days suppresses future sessions."""
+def test_recommendations_excludes_recent_class_by_name():
+    """Taking a class with the same name within 60 days suppresses future sessions."""
     past = _recommendation_event("past", d(-2), d(-1), "Wood Basics")
-    past.airtable_data = {"fields": {"Class": ["cls-wood"]}}
     past.set_attendee_data([_attendee("a@b.com", "att-past")])
 
     upcoming = _recommendation_event("up", d(1), d(2), "Wood Basics")
-    upcoming.airtable_data = {"fields": {"Class": ["cls-wood"]}}
 
     got = _cache([past, upcoming]).recommendations_for("a@b.com", [], now=d(0))
     assert got == []
@@ -225,9 +223,7 @@ def test_recommendations_excludes_recent_class_by_airtable_template():
 def test_recommendations_excludes_clearance_already_held():
     """Classes granting a clearance the member already has are hidden."""
     redundant = _recommendation_event("1", d(1), d(2), "SBL Clearance Class")
-    redundant.airtable_data = {
-        "fields": {"Form Name (from Clearance) (from Class)": ["SBL"]}
-    }
+    redundant.airtable_data = {"fields": {"Form Name (from Clearance)": ["SBL"]}}
     useful = _recommendation_event("2", d(2), d(3), "Open Class")
 
     got = _cache([redundant, useful]).recommendations_for(
@@ -239,9 +235,9 @@ def test_recommendations_excludes_clearance_already_held():
 def test_recommendations_prefers_cleared_areas():
     """Members with clearances see events in their cleared areas when available."""
     cleared = _recommendation_event("1", d(1), d(2), "Wood Class")
-    cleared.airtable_data = {"fields": {"Name (from Area) (from Class)": ["Woodshop"]}}
+    cleared.airtable_data = {"fields": {"Name (from Area)": ["Woodshop"]}}
     other = _recommendation_event("2", d(2), d(3), "Metal Class")
-    other.airtable_data = {"fields": {"Name (from Area) (from Class)": ["Metal Shop"]}}
+    other.airtable_data = {"fields": {"Name (from Area)": ["Metal Shop"]}}
 
     got = _cache([other, cleared], {"SBL": {"Woodshop"}}).recommendations_for(
         "a@b.com", ["SBL: Sandblaster"], now=d(0)
@@ -252,9 +248,9 @@ def test_recommendations_prefers_cleared_areas():
 def test_recommendations_falls_back_to_one_different_area_event():
     """When no cleared-area events exist, only one other-area event is shown."""
     other = _recommendation_event("1", d(1), d(2), "Metal Class")
-    other.airtable_data = {"fields": {"Name (from Area) (from Class)": ["Metal Shop"]}}
+    other.airtable_data = {"fields": {"Name (from Area)": ["Metal Shop"]}}
     other2 = _recommendation_event("2", d(2), d(3), "Metal Class 2")
-    other2.airtable_data = {"fields": {"Name (from Area) (from Class)": ["Metal Shop"]}}
+    other2.airtable_data = {"fields": {"Name (from Area)": ["Metal Shop"]}}
 
     got = _cache([other2, other], {"SBL": {"Woodshop"}}).recommendations_for(
         "a@b.com", ["SBL: Sandblaster"], now=d(0)
@@ -291,16 +287,15 @@ def test_recommendations_suppressed_after_opt_out():
     assert got == []
 
 
-def test_recommendations_avoid_templates_from_last_impression():
-    """Classes sharing a template with the prior impression are skipped."""
+def test_recommendations_avoid_names_from_last_impression():
+    """Classes sharing a name with the prior impression are skipped."""
     shown = _recommendation_event("1", d(4), d(5), "Wood Basics")
-    shown.airtable_data = {"fields": {"Class": ["cls-wood"]}}
     other = _recommendation_event("2", d(4), d(5), "Metal Basics")
 
     state = json.dumps(
         {
             "impressed_at": d(0).isoformat(),
-            "signatures": [["class", "cls-wood"]],
+            "signatures": [["name", "wood basics"]],
         }
     )
     got = _cache([shown, other]).recommendations_for(
@@ -358,11 +353,9 @@ def test_recommendations_ignore_garbage_state():
     assert [g["id"] for g in got] == ["1"]
 
 
-def test_event_signature_ignores_class_when_unlinked(mocker):
-    """Unlinked event signatures use the event name instead of Class."""
-    mocker.patch.object(eauto, "linked_schedule_fields_enabled", return_value=False)
-    evt = mocker.Mock(airtable_data={"fields": {"Class": ["cls-wood"]}})
-    evt.name = "Wood Basics"
+def test_event_signature_uses_name():
+    """Event signatures use the event name."""
+    evt = _recommendation_event("1", d(1), d(2), "Wood Basics")
     assert eauto._event_signature(evt) == (  # pylint: disable=protected-access
         "name",
         "wood basics",
