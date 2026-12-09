@@ -266,6 +266,61 @@ def test_bookstack_request_failure(mocker):
     assert "404: Not Found" in str(exc_info.value)
 
 
+def test_bookstack_api_request_success(mocker):
+    """BookStack REST requests use the standard Token authorization header"""
+    mocker.patch.object(
+        con,
+        "get_config",
+        side_effect=lambda v, default=None: {  # pylint: disable=unnecessary-lambda
+            "bookstack/base_url": "http://example.com",
+            "bookstack/api_key": "id:secret",  # pragma: allowlist secret
+            "connector/timeout": 5.0,
+        }.get(v, default),
+    )
+    mock_request = mocker.patch.object(
+        con.requests,
+        "request",
+        return_value=mocker.Mock(status_code=200, json=lambda: {"tags": []}),
+    )
+
+    c = con.Connector()
+    response = c.bookstack_api_request("PUT", "/api/pages/47", json={"tags": []})
+
+    mock_request.assert_called_once_with(
+        "PUT",
+        "http://example.com/api/pages/47",
+        headers={"Authorization": "Token id:secret"},
+        timeout=5.0,
+        json={"tags": []},
+    )
+    assert response == {"tags": []}
+
+
+def test_bookstack_api_request_failure(mocker):
+    """BookStack REST requests raise on non-success responses"""
+    mocker.patch.object(
+        con,
+        "get_config",
+        side_effect=lambda v, default=None: {  # pylint: disable=unnecessary-lambda
+            "bookstack/base_url": "http://example.com",
+            "bookstack/api_key": "id:secret",  # pragma: allowlist secret
+            "connector/timeout": 5.0,
+        }.get(v, default),
+    )
+    mocker.patch.object(
+        con.requests,
+        "request",
+        return_value=mocker.Mock(status_code=404, content="Not Found"),
+    )
+
+    c = con.Connector()
+
+    with pytest.raises(RuntimeError) as exc_info:
+        c.bookstack_api_request("PUT", "/api/pages/47", json={})
+
+    assert "404: Not Found" in str(exc_info.value)
+
+
 @pytest.mark.parametrize(
     "response_content,json_error,expected_result,expected_error",
     [
