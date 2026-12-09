@@ -32,9 +32,21 @@ function run_filedump($outpath) {
   return $retval;
 }
 
+function backup_dump_auth_error($request) {
+  if (!isAPIKeyValid($request)) {
+    Log::info("Unauthorized backup dump attempt");
+    return response("Unauthorized", 401);
+  }
+  return null;
+}
+
 Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
   $router->get('/backups/dump_db', function (Request $request) {
     Log::info("dump_db called");
+    $auth_error = backup_dump_auth_error($request);
+    if ($auth_error) {
+      return $auth_error;
+    }
     $path = "/tmp/db_dump.sql.gz";
     $retval = run_mysqldump($path);
     if ($retval != 0) {
@@ -46,6 +58,10 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
 
   $router->get('/backups/dump_files', function (Request $request) {
     Log::info("dump_files called");
+    $auth_error = backup_dump_auth_error($request);
+    if ($auth_error) {
+      return $auth_error;
+    }
     $path = "/tmp/files_dump.tar.gz";
     $retval = run_filedump($path);
     if ($retval != 0) {
