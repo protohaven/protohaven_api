@@ -88,32 +88,6 @@ def test_fetch_upcoming_events_attendees_callable(mocker):
     )
 
 
-def test_airtable_merge_prefers_event_id_then_neon_id(mocker):
-    """Airtable rows match the configured event-ID field first, then legacy."""
-    mocker.patch.object(eauto, "schedule_event_id_field", return_value="Event ID")
-    mocker.patch.object(eauto, "schedule_event_id_field_legacy", return_value="Neon ID")
-    mocker.patch.object(eauto, "tznow", return_value=d(0))
-    eb_event = mocker.Mock(end_date=d(1), event_id="eb_1", published=True)
-    legacy_event = mocker.Mock(end_date=d(2), event_id="neon_1", published=True)
-    mocker.patch.object(
-        eauto.eventbrite,
-        "fetch_events",
-        return_value=[[eb_event, legacy_event]],
-    )
-    eb_row = {"fields": {"Event ID": "eb_1", "Neon ID": "wrong", "Name": "EB"}}
-    legacy_row = {"fields": {"Neon ID": "neon_1", "Name": "Legacy"}}
-    mocker.patch.object(
-        eauto.airtable,
-        "get_class_automation_schedule_raw",
-        return_value=[eb_row, legacy_row],
-    )
-
-    got = list(eauto.fetch_upcoming_events(merge_airtable=True))
-    assert got == [eb_event, legacy_event]
-    eb_event.set_airtable_data.assert_called_once_with(eb_row)
-    legacy_event.set_airtable_data.assert_called_once_with(legacy_row)
-
-
 def test_fetch_event_eventbrite_only(mocker):
     """fetch_event delegates to Eventbrite with ticketing when requested"""
     mock_fetch = mocker.patch.object(eauto.eventbrite, "fetch_event", return_value=1)

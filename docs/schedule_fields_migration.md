@@ -122,10 +122,6 @@ AIRTABLE_CLASS_AUTOMATION_LINKED_SCHEDULE_FIELDS=false
 
 Then restart the API/worker processes so the new config value is loaded.
 
-If the event ID field is also changing (`Neon ID` to `Event ID`, or vice
-versa), set `AIRTABLE_SCHEDULE_EVENT_ID_FIELD` as well. The code reads the
-configured field first and falls back to the legacy field name for reads.
-
 ### 4. Validate
 
 - Fetch the schedule through `get_class_automation_schedule()` and confirm
@@ -134,7 +130,7 @@ configured field first and falls back to the legacy field name for reads.
 - Schedule a new class through `push_class_to_schedule()` and confirm the
   inserted Schedule row contains copied template fields and no `Class` field.
 - Publish or update a class and confirm the Eventbrite event ID is written to
-  the configured event ID field.
+  the Schedule `Event ID` field.
 - If the class-listing frontend is in use, confirm class cards still render;
   see the frontend notes below.
 

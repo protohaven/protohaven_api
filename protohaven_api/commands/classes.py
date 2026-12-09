@@ -25,7 +25,6 @@ from protohaven_api.integrations import (  # pylint: disable=import-error
 )
 from protohaven_api.integrations.comms import Msg
 from protohaven_api.integrations.models import EventID
-from protohaven_api.integrations.schedule_fields import schedule_event_id_field
 
 log = logging.getLogger("cli.classes")
 
@@ -400,15 +399,12 @@ class Commands:
 
             if apply:
                 airtable.update_record(
-                    {schedule_event_id_field(): event.event_id},
+                    {"Event ID": event.event_id},
                     "class_automation",
                     "schedule",
                     event.schedule_id,
                 )
-                log.info(
-                    "- Event ID written to %s field in Airtable",
-                    schedule_event_id_field(),
-                )
+                log.info("- Event ID written to Airtable")
             else:
                 log.info(f"  Skipped Airtable update ({event.schedule_id})")
 
@@ -425,7 +421,7 @@ class Commands:
                 log.info(eventbrite.delete_event_unsafe(result_id))
 
                 airtable.update_record(
-                    {schedule_event_id_field(): ""},
+                    {"Event ID": ""},
                     "class_automation",
                     "schedule",
                     event.schedule_id,
