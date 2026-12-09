@@ -12,7 +12,7 @@ function run_mysqldump($outpath) {
   $db_name = env('DB_DATABASE');
   $output = null;
   $retval = null;
-  $cmd = "mysqldump -P $db_port -h $db_host -u $db_user '-p$db_pass' $db_name | gzip > $outpath";
+  $cmd = "/usr/bin/mariadb-dump --skip-ssl -P $db_port -h $db_host -u $db_user '-p$db_pass' $db_name | gzip > $outpath";
   Log::info("$cmd\n");
   exec($cmd, $output, $retval);
   return $retval;
