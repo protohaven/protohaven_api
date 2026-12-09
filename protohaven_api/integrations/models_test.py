@@ -605,6 +605,24 @@ def test_event_areas_normalizes_single_string():
     assert evt.areas == ["Woodshop"]
 
 
+def test_event_areas_splits_comma_separated_short_text(mocker):
+    """Unlinked short-text area fields may hold comma-separated names."""
+    mocker.patch.object(models, "schedule_field", side_effect=lambda name: name)
+    evt = Event()
+    evt.set_airtable_data(
+        {
+            "fields": {
+                "Email": "a@b.com",
+                "Instructor": "Instructor Name",
+                "Name (from Area)": "Woodshop, Metal Shop",
+                "Form Name (from Clearance)": "SBL, TLY",
+            }
+        }
+    )
+    assert evt.areas == ["Woodshop", "Metal Shop"]
+    assert evt.clearances == ["SBL", "TLY"]
+
+
 def test_event_sessions_falls_back_when_days_lookup_is_zero():
     """Days=0 from a linked template still yields the Airtable session time."""
     evt = Event()

@@ -58,6 +58,13 @@ ForecastOverride = tuple[str, list[str], str]
 Interval = tuple[datetime.datetime, datetime.datetime]
 
 
+def _csv_list(value):
+    """Return a list of trimmed values from a list or comma-separated string."""
+    if isinstance(value, str):
+        return [v.strip() for v in value.split(",") if v.strip()]
+    return value or []
+
+
 @dataclass
 class Class:  # pylint: disable=too-many-instance-attributes
     """Represents a class template"""
@@ -182,7 +189,7 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
             ),
             capacity=int(_unwrap(f, schedule_field("Capacity")) or 0),
             supply_state=f.get("Supply State") or "Unknown supply state",
-            areas=f.get(schedule_field("Name (from Area)")) or [],
+            areas=_csv_list(f.get(schedule_field("Name (from Area)"))),
             confirmed=(
                 safe_parse_datetime(f.get("Confirmed")) if f.get("Confirmed") else None
             ),
@@ -190,7 +197,7 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
                 safe_parse_datetime(f.get("Rejected")) if f.get("Rejected") else None
             ),
             image_link=_unwrap(f, schedule_field("Image Link")),
-            clearances=f.get(schedule_field("Form Name (from Clearance)")) or [],
+            clearances=_csv_list(f.get(schedule_field("Form Name (from Clearance)"))),
             price=int(_unwrap(f, schedule_field("Price")) or 0),
             instructor_name=f.get("Instructor") or "",
             instructor_email=(f.get("Email") or "").strip().lower(),
@@ -483,7 +490,19 @@ def _unlinked_schedule_payload(payload: dict) -> dict:
     reference is carried in the private ``CLASS_TEMPLATE_REF_KEY`` payload
     entry and is not inserted into the Schedule table. The template values are
     copied onto the row at insert time instead.
+
+    ``Name (from Area)`` and ``Form Name (from Clearance)`` are short text
+    fields on the unlinked Schedule table, so list-valued lookups from the
+    Class Template are flattened to comma-separated strings before insert.
     """
+
+    def _stringify_list_value(field, value):
+        if field in ("Name (from Area)", "Form Name (from Clearance)") and isinstance(
+            value, (list, tuple)
+        ):
+            return ", ".join(str(v) for v in value)
+        return value
+
     cls_refs = _class_refs_from_value(payload.get(CLASS_TEMPLATE_REF_KEY))
     if not cls_refs:
         raise RuntimeError(
@@ -501,7 +520,7 @@ def _unlinked_schedule_payload(payload: dict) -> dict:
     result["Name"] = _unwrap(fields, "Name")
     for field in SCHEDULE_TEMPLATE_FIELDS:
         if field in fields:
-            result[field] = fields[field]
+            result[field] = _stringify_list_value(field, fields[field])
     return result
 
 
