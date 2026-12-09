@@ -351,7 +351,7 @@ class Connector:  # pylint: disable=too-many-public-methods
             return file.tell()
 
     def bookstack_request(self, mode, api_suffix, *args, **kwargs):
-        """Make a request to the Booked reservation system"""
+        """Make a request to a Protohaven Bookstack theme endpoint"""
         url = urljoin(get_config("bookstack/base_url"), api_suffix.lstrip("/"))
         headers = {
             "X-Protohaven-Bookstack-API-Key": get_config("bookstack/api_key"),
@@ -362,6 +362,29 @@ class Connector:  # pylint: disable=too-many-public-methods
         if r.status_code != 200:
             raise RuntimeError(
                 f"bookstack_request(mode={mode}, url={url}, args={args}, "
+                + f"kwargs={kwargs}) returned {r.status_code}: {_fmt_content(r.content)}"
+            )
+        try:
+            return r.json()
+        except requests.exceptions.JSONDecodeError:
+            return r.content
+
+    def bookstack_api_request(self, mode, api_suffix, *args, **kwargs):
+        """Make a request to the standard BookStack REST API.
+
+        The configured Bookstack API key is expected to be a BookStack API
+        token pair (``token_id:token_secret``).
+        """
+        url = urljoin(get_config("bookstack/base_url"), api_suffix.lstrip("/"))
+        headers = {
+            "Authorization": f"Token {get_config('bookstack/api_key')}",
+        }
+        r = requests.request(
+            mode, url, *args, headers=headers, timeout=self.timeout, **kwargs
+        )
+        if r.status_code not in (200, 204):
+            raise RuntimeError(
+                f"bookstack_api_request(mode={mode}, url={url}, args={args}, "
                 + f"kwargs={kwargs}) returned {r.status_code}: {_fmt_content(r.content)}"
             )
         try:
