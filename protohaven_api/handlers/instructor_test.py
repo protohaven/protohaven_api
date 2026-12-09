@@ -1161,6 +1161,27 @@ def test_edu_lead_push_class(lead_client, mocker):
     )
 
 
+def test_edu_lead_custom_event_options(lead_client, mocker):
+    """Custom event options are fetched from class automation tables."""
+    mocker.patch.object(
+        instructor.airtable,
+        "get_class_areas",
+        return_value=[{"id": "area1", "name": "Woodshop"}],
+    )
+    mocker.patch.object(
+        instructor.airtable,
+        "get_clearance_codes",
+        return_value=[{"id": "cc1", "code": "WOD", "name": "Woodshop"}],
+    )
+
+    rep = lead_client.get("/edu_lead/custom_event_options")
+    assert rep.status_code == 200
+    assert rep.json == {
+        "areas": [{"id": "area1", "name": "Woodshop"}],
+        "clearance_codes": [{"id": "cc1", "code": "WOD", "name": "Woodshop"}],
+    }
+
+
 def test_edu_lead_custom_event_validation_error(lead_client, mocker):
     """Custom events return validation errors without inserting a Schedule row."""
     mocker.patch.object(

@@ -886,6 +886,22 @@ def test_get_clearance_codes(mocker):
     ]
 
 
+def test_get_class_areas(mocker):
+    """Class scheduling area options are sorted and include their record IDs"""
+    mocker.patch.object(
+        a,
+        "get_all_records",
+        return_value=[
+            {"id": "area2", "fields": {"Name": "Metal Shop"}},
+            {"id": "area1", "fields": {"Name": "Woodshop"}},
+        ],
+    )
+    assert a.get_class_areas() == [
+        {"id": "area2", "name": "Metal Shop"},
+        {"id": "area1", "name": "Woodshop"},
+    ]
+
+
 def test_set_instructor_private_instruction(mocker):
     """Private instruction updates convert IDs to linked record format"""
     update = mocker.patch.object(a, "update_record", return_value=(200, "ok"))

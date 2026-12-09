@@ -1,4 +1,5 @@
 <script type="typescript" lang="ts">
+	import { onMount } from 'svelte';
 	import {
 		Alert,
 		Button,
@@ -14,8 +15,9 @@
 		Row,
 		Spinner
 	} from '@sveltestrap/sveltestrap';
-	import { post } from '$lib/api.ts';
+	import { get, post } from '$lib/api.ts';
 	import type { InstructorListData } from '$lib/instructor/types';
+	import MultiSelectChips from './multi_select_chips.svelte';
 
 	export let visible: boolean;
 	export let data: InstructorListData | null = null;
@@ -25,6 +27,17 @@
 		neon_id: string;
 		name: string;
 		email: string;
+	}
+
+	interface CustomEventOption {
+		id: string;
+		name?: string | null;
+		code?: string | null;
+	}
+
+	interface CustomEventOptions {
+		areas: CustomEventOption[];
+		clearance_codes: CustomEventOption[];
 	}
 
 	interface CustomEventForm {
@@ -41,8 +54,8 @@
 		capacity: number;
 		hours: number;
 		start: string;
-		areas: string;
-		clearances: string;
+		areas: string[];
+		clearances: string[];
 		image_link: string;
 		category: string;
 		level: string;
@@ -50,6 +63,9 @@
 	}
 
 	let instructors: InstructorOption[] = [];
+	let area_options: CustomEventOption[] = [];
+	let clearance_options: CustomEventOption[] = [];
+	let options_error: Error | null = null;
 	let submitting = false;
 	let error: Error | null = null;
 	let validation_errors: string[] = [];
@@ -69,8 +85,8 @@
 		capacity: 6,
 		hours: 3,
 		start: '',
-		areas: '',
-		clearances: '',
+		areas: [],
+		clearances: [],
 		image_link: '',
 		category: '',
 		level: '',
@@ -91,6 +107,17 @@
 		}
 	}
 
+	onMount(() => {
+		get('/edu_lead/custom_event_options')
+			.then((data: CustomEventOptions) => {
+				area_options = data.areas || [];
+				clearance_options = data.clearance_codes || [];
+			})
+			.catch((err) => {
+				options_error = err;
+			});
+	});
+
 	function prefill_techs_defaults() {
 		form = {
 			...form,
@@ -98,7 +125,9 @@
 			capacity: 6,
 			hours: 3,
 			start: '',
-			published: false
+			published: false,
+			areas: [],
+			clearances: []
 		};
 		validation_errors = [];
 		error = null;
@@ -178,6 +207,9 @@
 			{#if error}
 				<Alert color="danger">{String(error)}</Alert>
 			{/if}
+			{#if options_error}
+				<Alert color="danger">Failed to load Areas and Clearances options: {String(options_error)}</Alert>
+			{/if}
 			{#if success}
 				<Alert color="success">
 					Custom event added to the Schedule table. It will be posted by the next
@@ -244,14 +276,24 @@
 							<span class="ms-2">Public / listed</span>
 						</Col>
 						<Col md="6">
-							<Label for="custom_event_areas">Areas (comma-separated)</Label>
-							<Input id="custom_event_areas" bind:value={form.areas} />
+							<MultiSelectChips
+								label="Areas"
+								input_id="custom_event_areas"
+								search_label="Search areas"
+								options={area_options}
+								bind:selected={form.areas}
+							/>
 						</Col>
 					</Row>
 					<Row>
 						<Col md="6">
-							<Label for="custom_event_clearances">Clearances (comma-separated)</Label>
-							<Input id="custom_event_clearances" bind:value={form.clearances} />
+							<MultiSelectChips
+								label="Clearances"
+								input_id="custom_event_clearances"
+								search_label="Search clearances"
+								options={clearance_options}
+								bind:selected={form.clearances}
+							/>
 						</Col>
 						<Col md="6">
 							<Label for="custom_event_image_link">Image Link</Label>

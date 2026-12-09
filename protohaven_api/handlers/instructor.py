@@ -818,6 +818,22 @@ def _resolve_custom_event_params():  # pylint: disable=too-many-locals,too-many-
     return cls, sessions, inst_id, payload, None
 
 
+@page.route("/edu_lead/custom_event_options", methods=["GET"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_custom_event_options():
+    """Fetch options for the custom event Areas and Clearances chip selectors."""
+    return {
+        "areas": airtable.get_class_areas(),
+        "clearance_codes": airtable.get_clearance_codes(),
+    }
+
+
 @page.route("/edu_lead/custom_event", methods=["POST"])
 @require_login_role(
     Role.SHOP_TECH_LEAD,

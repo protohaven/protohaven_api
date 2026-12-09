@@ -614,6 +614,18 @@ def get_clearance_codes() -> list[dict[str, Any]]:
     return sorted(result, key=lambda c: (c["code"] or c["name"] or "").lower())
 
 
+def get_class_areas() -> list[dict[str, Any]]:
+    """Fetch class scheduling areas from the Class Automation base.
+
+    These records populate the Areas chip selector on the custom event form.
+    """
+    result = []
+    for row in get_all_records("class_automation", "areas"):
+        fields = row["fields"]
+        result.append({"id": str(row["id"]), "name": fields.get("Name")})
+    return sorted(result, key=lambda a: (a["name"] or "").lower())
+
+
 def set_instructor_private_instruction(
     record_id: str, clearance_code_ids: Iterable[str]
 ) -> None:

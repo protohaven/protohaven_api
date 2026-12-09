@@ -15,6 +15,18 @@ function mountEduLeadPage(roles: string[] = ['Education Lead']) {
 	cy.intercept('GET', '**/edu_lead/schedule', {
 		body: []
 	}).as('eduLeadSchedule');
+	cy.intercept('GET', '**/edu_lead/custom_event_options', {
+		body: {
+			areas: [
+				{ id: 'area1', name: 'Woodshop' },
+				{ id: 'area2', name: 'Metal Shop' }
+			],
+			clearance_codes: [
+				{ id: 'cc1', code: 'WOD', name: 'Woodshop' },
+				{ id: 'cc2', code: 'MET', name: 'Metal Shop' }
+			]
+		}
+	}).as('customEventOptions');
 
 	cy.window().then((win) => {
 		win.location.hash = '#roster';
@@ -50,14 +62,23 @@ describe('education lead console', () => {
 		cy.contains('Run post_classes via Cronicle').should('be.visible');
 	});
 
-	it('shows the custom event tab', () => {
+	it('shows the custom event tab with area and clearance chip selectors', () => {
 		mountEduLeadPage();
 
 		cy.wait('@instructorList');
 		cy.contains('a', 'Custom Event').click();
+		cy.wait('@customEventOptions');
 		cy.contains('Create a one-off event directly on the Schedule table.').should('be.visible');
 		cy.contains('button', 'Use /techs event defaults').should('be.visible');
 		cy.contains('button', 'Create Custom Event').should('be.visible');
+
+		cy.get('input[aria-label="Search areas"]').click().type('Wood');
+		cy.contains('button.dropdown-item', 'Woodshop').click();
+		cy.contains('.badge', 'Woodshop').should('be.visible');
+
+		cy.get('input[aria-label="Search clearances"]').click().type('MET');
+		cy.contains('button.dropdown-item', 'Metal Shop').click();
+		cy.contains('.badge', 'Metal Shop').should('be.visible');
 	});
 
 	it('denies access to users without an admin role', () => {
