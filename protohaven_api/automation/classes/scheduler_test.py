@@ -92,6 +92,30 @@ def test_gen_class_and_area_stats_exclusions(mocker):
     ]
 
 
+def test_validate_custom_event_skips_template_and_teachability_checks(mocker):
+    """Custom events reuse the normal session validation without Class Templates."""
+    from protohaven_api.automation.classes import validation as val
+
+    inst_id = "abc"
+    c = mocker.MagicMock()
+    c.approved = False
+    c.schedulable = False
+    c.days = 1
+    c.approved_instructors = []
+    c.hours = [3]
+    c.areas = []
+    c.class_id = "custom:Demo"
+
+    mocker.patch.object(
+        s, "gen_class_and_area_stats", return_value=val.ClassAreaEnv.with_defaults()
+    )
+    mocker.patch.object(val, "tznow", return_value=d(0, 12))
+
+    errors = s.validate_custom_event(inst_id, c, [(d(5, 10), d(5, 13))])
+
+    assert errors == []
+
+
 def test_get_reserved_area_occupancy(mocker):
     """Test that reservations are correctly grouped by area"""
     mock_records = [

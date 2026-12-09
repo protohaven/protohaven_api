@@ -390,6 +390,24 @@ def edu_lead_svelte_files(typ, path):
     return current_app.send_static_file(f"svelte/_app/immutable/{typ}/{path}")
 
 
+@page.route("/edu_leads")
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+)
+def edu_leads():
+    """Return svelte compiled static page for the /edu_leads alias"""
+    return current_app.send_static_file("svelte/edu_leads.html")
+
+
+@page.route("/edu_leads/_app/immutable/<typ>/<path>")
+def edu_leads_svelte_files(typ, path):
+    """Return svelte compiled static assets for the /edu_leads alias"""
+    return current_app.send_static_file(f"svelte/_app/immutable/{typ}/{path}")
+
+
 @page.route("/instructor/class_details")
 @require_login_role(
     Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
@@ -655,6 +673,211 @@ def _resolve_edu_lead_class_proposal_params():
     return cls_id, sessions, inst_id, None, skip_val
 
 
+def _csv_list(value):
+    """Return a list of trimmed values from a list or comma-separated string."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [v.strip() for v in value.split(",") if v.strip()]
+    if isinstance(value, (list, tuple)):
+        return [str(v).strip() for v in value if str(v).strip()]
+    return [str(value).strip()] if str(value).strip() else []
+
+
+def _resolve_custom_event_params():  # pylint: disable=too-many-locals,too-many-return-statements,too-many-branches
+    """Parse and validate a custom event submission from the Edu Lead console.
+
+    Returns ``(cls, sessions, inst_id, payload, error_response)``. The class
+    is a transient ``airtable.Class`` built from the form so the normal
+    scheduling validation path can run without a Class Templates row.
+    """
+    data = request.json or {}
+    name = str(data.get("name") or "").strip()
+    if not name:
+        return (
+            None,
+            None,
+            None,
+            None,
+            Response("`name` required in JSON body", status=400),
+        )
+
+    start_str = data.get("start")
+    if not start_str:
+        return (
+            None,
+            None,
+            None,
+            None,
+            Response("`start` required in JSON body", status=400),
+        )
+    try:
+        start = safe_parse_datetime(start_str)
+    except (ValueError, TypeError) as exc:
+        return None, None, None, None, Response(f"Invalid `start`: {exc}", status=400)
+
+    try:
+        hours = float(data.get("hours"))
+    except (TypeError, ValueError):
+        return None, None, None, None, Response("`hours` must be a number", status=400)
+    if hours <= 0:
+        return (
+            None,
+            None,
+            None,
+            None,
+            Response("`hours` must be greater than zero", status=400),
+        )
+
+    try:
+        capacity = int(data.get("capacity"))
+    except (TypeError, ValueError):
+        return (
+            None,
+            None,
+            None,
+            None,
+            Response("`capacity` must be an integer", status=400),
+        )
+    if capacity < 0 or capacity > 100:
+        return None, None, None, None, Response("capacity field invalid", status=400)
+
+    try:
+        price = int(data.get("price") or 0)
+        supply_cost = int(data.get("supply_cost") or 0)
+    except (TypeError, ValueError):
+        return (
+            None,
+            None,
+            None,
+            None,
+            Response("`price` and `supply_cost` must be integers", status=400),
+        )
+    if price < 0 or supply_cost < 0:
+        return (
+            None,
+            None,
+            None,
+            None,
+            Response("price and supply_cost must be non-negative", status=400),
+        )
+
+    if data.get("instructor_id"):
+        inst_id = str(data["instructor_id"])
+    elif data.get("instructor_email"):
+        members = list(
+            neon.search_members_by_email(data["instructor_email"], fields=[])
+        )
+        if len(members) == 0:
+            return (
+                None,
+                None,
+                None,
+                None,
+                Response(
+                    f"No Neon accounts with email {data['instructor_email'].lower()}",
+                    status=404,
+                ),
+            )
+        inst_id = members[0].neon_id
+    else:
+        return (
+            None,
+            None,
+            None,
+            None,
+            Response(
+                "`instructor_id` or `instructor_email` required in JSON body",
+                status=400,
+            ),
+        )
+
+    areas = _csv_list(data.get("areas"))
+    clearances = _csv_list(data.get("clearances"))
+    sessions = [(start, start + datetime.timedelta(hours=hours))]
+    cls = airtable.Class(
+        class_id=f"custom:{name}",
+        name=name,
+        hours=[hours],
+        capacity=capacity,
+        price=price,
+        supply_cost=supply_cost,
+        period=datetime.timedelta(days=0),
+        approved=True,
+        schedulable=True,
+        approved_instructors=[],
+        areas=areas,
+        image_link=str(data.get("image_link") or ""),
+        clearances=clearances,
+    )
+    payload = {
+        "Name": name,
+        "Hours": hours,
+        "Days": 1,
+        "Period": 0,
+        "Capacity": capacity,
+        "Price": price,
+        "Supply Cost": supply_cost,
+        "Summary (max 140 chars)": str(data.get("summary") or ""),
+        "Short Description": str(data.get("short_description") or ""),
+        "What you Will Create": str(data.get("what_you_will_create") or ""),
+        "What to Bring/Wear": str(data.get("what_to_bring_wear") or ""),
+        "Clearances Earned": str(data.get("clearances_earned") or ""),
+        "Age Requirement": str(data.get("age_requirement") or ""),
+        "Name (from Area)": ", ".join(areas),
+        "Form Name (from Clearance)": ", ".join(clearances),
+        "Image Link": str(data.get("image_link") or ""),
+        "Category": str(data.get("category") or ""),
+        "Level": str(data.get("level") or ""),
+        "Sessions": start.isoformat(),
+        "Confirmed": tznow().isoformat(),
+        "published": bool(data.get("published")),
+    }
+    return cls, sessions, inst_id, payload, None
+
+
+@page.route("/edu_lead/custom_event", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_custom_event():
+    """Create a custom Schedule row without a Class Template reference."""
+    cls, sessions, inst_id, payload, rep = _resolve_custom_event_params()
+    if rep:
+        return rep
+
+    log.info(
+        f"Validating edu lead custom event for instructor {inst_id}: "
+        f"{cls.name}: {sessions}"
+    )
+    errors = scheduler.validate_custom_event(inst_id, cls, sessions)
+    log.info(f"Result: {errors}")
+    if errors:
+        return {"valid": False, "errors": errors}
+
+    instructor_acct = neon_base.fetch_account(inst_id)
+    if not instructor_acct:
+        raise RuntimeError(f"Failed to fetch details of Neon account #{inst_id}")
+
+    payload.update(
+        {
+            "Instructor": instructor_acct.name,
+            "Instructor ID": inst_id,
+            "Email": instructor_acct.email,
+        }
+    )
+    status, content = airtable.append_custom_event_to_schedule(payload)
+    if status != 200:
+        log.error(f"Failed to insert custom event Schedule row: {content}")
+        return Response(f"Failed to insert custom event: {content}", status=500)
+
+    return {"valid": True, "errors": [], "success": True}
+
+
 def _edu_lead_schedule_response(scheduled_class):
     """Convert a pending ScheduledClass into a JSON-friendly response."""
     return {
@@ -804,7 +1027,7 @@ def edu_lead_force_schedule():
     try:
         cmd.schedule_event(
             event,
-            publish=True,
+            publish=True if event.published is None else event.published,
             registration=True,
             reserve=True,
             apply=True,

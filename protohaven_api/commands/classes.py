@@ -543,7 +543,9 @@ class Commands:
             try:
                 self.schedule_event(
                     event,
-                    publish=args.publish,
+                    publish=(
+                        args.publish if event.published is None else event.published
+                    ),
                     registration=args.registration,
                     reserve=args.reserve,
                     apply=args.apply,

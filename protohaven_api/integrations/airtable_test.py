@@ -457,6 +457,7 @@ def test_from_schedule(mocker):
             "What to Bring/Wear": ["Safety glasses"],
             "Clearances Earned": ["Woodshop clearance"],
             "Age Requirement": ["18+"],
+            "Published": [False],
         },
     }
 
@@ -479,6 +480,7 @@ def test_from_schedule(mocker):
     assert result.instructor_email == "instructor@example.com"
     assert result.instructor_name == "John Doe"
     assert result.volunteer is False
+    assert result.published is False
     expected_sessions = [(d(6, 10), d(6, 13)), (d(7, 10), d(7, 13))]
     assert result.sessions == expected_sessions
     assert result.description == {
@@ -794,6 +796,38 @@ def test_append_classes_to_schedule(mocker):
                 "Supply Cost": 10,
                 "Category": "Wood",
                 "Level": "Beginner",
+            }
+        ],
+        "class_automation",
+        "schedule",
+    )
+
+
+def test_append_custom_event_to_schedule(mocker):
+    """Custom events insert Schedule fields directly and track visibility."""
+    insert = mocker.patch.object(a, "insert_records")
+    payload = {
+        "Name": "Custom Lathe Demo",
+        "Hours": 3,
+        "Capacity": 6,
+        "Price": 50,
+        "Sessions": "2026-02-01T18:00:00-05:00",
+        "published": False,
+    }
+
+    a.append_custom_event_to_schedule(payload)
+
+    insert.assert_called_once_with(
+        [
+            {
+                "Name": "Custom Lathe Demo",
+                "Hours": 3,
+                "Capacity": 6,
+                "Price": 50,
+                "Sessions": "2026-02-01T18:00:00-05:00",
+                "Published": False,
+                "Days": 1,
+                "Period": 0,
             }
         ],
         "class_automation",

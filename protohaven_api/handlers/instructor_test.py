@@ -736,6 +736,18 @@ def test_edu_lead_page_serves_svelte(client, mocker):
     mock_send.assert_called_once_with("svelte/edu_lead.html")
 
 
+def test_edu_leads_page_serves_svelte(lead_client, mocker):
+    """The plural /edu_leads alias serves the education lead Svelte page."""
+    mock_send = mocker.patch.object(
+        lead_client.application, "send_static_file", return_value="svelte html"
+    )
+
+    response = lead_client.get("/edu_leads")
+    assert response.status_code == 200
+    assert response.data == b"svelte html"
+    mock_send.assert_called_once_with("svelte/edu_leads.html")
+
+
 def test_instructor_enroll(inst_client, mocker):
     """Test instructor enrollment endpoint"""
     # Mock the patch_member_role function
@@ -1161,11 +1173,72 @@ def test_edu_lead_push_class(lead_client, mocker):
     )
 
 
+def test_edu_lead_custom_event_validation_error(lead_client, mocker):
+    """Custom events return validation errors without inserting a Schedule row."""
+    mocker.patch.object(
+        instructor.scheduler,
+        "validate_custom_event",
+        return_value=["Start time is in the past"],
+    )
+    insert = mocker.patch.object(instructor.airtable, "append_custom_event_to_schedule")
+
+    rep = lead_client.post(
+        "/edu_lead/custom_event",
+        json={
+            "name": "Custom Event",
+            "start": "2099-01-01T18:00",
+            "hours": 3,
+            "capacity": 6,
+            "instructor_id": "abc",
+        },
+    )
+
+    assert rep.status_code == 200
+    assert rep.json == {"valid": False, "errors": ["Start time is in the past"]}
+    insert.assert_not_called()
+
+
+def test_edu_lead_custom_event_creates_schedule_row(lead_client, mocker):
+    """A valid custom event is inserted directly into the Schedule table."""
+    mocker.patch.object(instructor.scheduler, "validate_custom_event", return_value=[])
+    acct = mocker.MagicMock()
+    acct.name = "Test Instructor"
+    acct.email = "a@b.com"
+    mocker.patch.object(instructor.neon_base, "fetch_account", return_value=acct)
+    insert = mocker.patch.object(
+        instructor.airtable, "append_custom_event_to_schedule", return_value=(200, None)
+    )
+
+    rep = lead_client.post(
+        "/edu_lead/custom_event",
+        json={
+            "name": "Custom Event",
+            "start": "2099-01-01T18:00",
+            "hours": 3,
+            "capacity": 6,
+            "price": 25,
+            "supply_cost": 5,
+            "published": False,
+            "instructor_id": "abc",
+            "areas": "Woodshop",
+            "clearances": "SBL",
+        },
+    )
+
+    assert rep.status_code == 200
+    assert rep.json == {"valid": True, "errors": [], "success": True}
+    assert insert.call_args[0][0]["Name"] == "Custom Event"
+    assert insert.call_args[0][0]["Instructor"] == "Test Instructor"
+    assert insert.call_args[0][0]["Email"] == "a@b.com"
+    assert insert.call_args[0][0]["published"] is False
+
+
 def test_edu_lead_force_schedule(lead_client, mocker):
     """Force scheduling a pending class posts it immediately and sends alerts."""
     event = mocker.MagicMock()
     event.event_id = None
     event.instructor_email = "a@b.com"
+    event.published = None
     mocker.patch.object(instructor.airtable, "get_scheduled_class", return_value=event)
     cmd = mocker.MagicMock()
     mocker.patch.object(instructor, "ClassesCommands", return_value=cmd)

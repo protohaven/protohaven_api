@@ -50,6 +50,16 @@ describe('education lead console', () => {
 		cy.contains('Run post_classes via Cronicle').should('be.visible');
 	});
 
+	it('shows the custom event tab', () => {
+		mountEduLeadPage();
+
+		cy.wait('@instructorList');
+		cy.contains('a', 'Custom Event').click();
+		cy.contains('Create a one-off event directly on the Schedule table.').should('be.visible');
+		cy.contains('button', 'Use /techs event defaults').should('be.visible');
+		cy.contains('button', 'Create Custom Event').should('be.visible');
+	});
+
 	it('denies access to users without an admin role', () => {
 		mountEduLeadPage([]);
 
