@@ -1,0 +1,378 @@
+# Mapping of BookStack page IDs to Airtable tool codes for Protohaven tool docs.
+# Clearance pages are in the "clearances" BookStack book; tutorial pages are
+# in the "tool-guides" BookStack book. The sync_tool_docs CLI command applies
+# these tags by setting the `tool_code` BookStack tag on each page.
+#
+# Page IDs are stable in BookStack and were sourced from
+# https://wiki.protohaven.org/approvals. If a page is recreated, update its ID here.
+clearance_pages:
+  47:
+  - 3D1
+  - 3D2
+  - 3D3
+  - 3D4
+  48:
+  - CCR
+  110:
+  - PDB
+  117:
+  - LPT
+  120:
+  - PNL
+  145:
+  - WDP
+  146:
+  - WDS
+  147:
+  - SPS
+  148:
+  - SCS
+  149:
+  - MTR
+  150:
+  - WDB
+  151:
+  - TB1
+  - TB2
+  153:
+  - MCS
+  154:
+  - MDP
+  155:
+  - VMB
+  156:
+  - SBG
+  157:
+  - GDD
+  173:
+  - SBL
+  201:
+  - RBP
+  202:
+  - BPS1
+  - BPS2
+  344:
+  - IRN
+  354:
+  - CSW
+  363:
+  - TWD
+  364:
+  - LPC
+  - SPD
+  365:
+  - MPL
+  367:
+  - FRG1
+  - FRG2
+  - FRG3
+  369:
+  - ESR
+  370:
+  - MSS
+  371:
+  - HBR
+  372:
+  - TRP
+  373:
+  - HNR
+  374:
+  - MLL
+  375:
+  - MML
+  376:
+  - TMH
+  380:
+  - PPS
+  381:
+  - PSD
+  382:
+  - IJM
+  383:
+  - RTB
+  386:
+  - LS1
+  - LS2
+  387:
+  - TRT
+  388:
+  - KLN
+  389:
+  - VLC
+  770:
+  - WLH
+  861:
+  - PGM
+  1239:
+  - RSB
+  1241:
+  - JNT
+  1242:
+  - DRS
+  1243:
+  - PNR
+  1244:
+  - DFT
+  1251:
+  - SPW
+  1252:
+  - HAS
+  1253:
+  - ERO
+  1255:
+  - FGR1
+  - FGR2
+  1256:
+  - MLM1
+  - MLM2
+  1257:
+  - OSC1
+  - OSC2
+  1258:
+  - MWD
+  1259:
+  - CPS
+  1260:
+  - SHR
+  1261:
+  - SHP
+  1265:
+  - PT1
+  - PT2
+  - PT3
+  1273:
+  - ABG
+  1275:
+  - HRB
+  1276:
+  - CLD
+  1277:
+  - SRG
+  1278:
+  - SLT
+  1279:
+  - PKL
+  1280:
+  - USC
+  1281:
+  - TMB
+  1282:
+  - PMC
+  1288:
+  - ISS
+  1289:
+  - IWF
+  1292:
+  - ISG
+  1302:
+  - BGR
+  1306:
+  - OAT
+  1307:
+  - WGR
+  1308:
+  - TGR
+  1314:
+  - VFM
+  1315:
+  - RHT
+  1316:
+  - HTG
+  - SFP
+  1318:
+  - RTT
+  1319:
+  - JHT
+  1320:
+  - JHS
+  1321:
+  - RLM
+  1323:
+  - CEM
+  1324:
+  - CHP
+  - HPR
+  1325:
+  - DSB
+  1328:
+  - MCM
+  1331:
+  - PRT
+  1405:
+  - PHR
+  1421:
+  - FTH
+tutorial_pages:
+  264:
+  - PDB
+  421:
+  - 3D1
+  - 3D2
+  - 3D3
+  - 3D4
+  433:
+  - FRG1
+  - FRG2
+  - FRG3
+  437:
+  - CHP
+  - HPR
+  441:
+  - CEM
+  445:
+  - TMH
+  449:
+  - CPS
+  453:
+  - CCR
+  461:
+  - DRS
+  465:
+  - DSB
+  469:
+  - HAS
+  497:
+  - SLT
+  501:
+  - KLN
+  505:
+  - JNT
+  509:
+  - LS1
+  - LS2
+  513:
+  - TMB
+  517:
+  - HRB
+  521:
+  - MML
+  525:
+  - MLL
+  529:
+  - MSS
+  533:
+  - ABG
+  - SBG
+  537:
+  - GDD
+  541:
+  - MCM
+  545:
+  - PNR
+  549:
+  - IJM
+  553:
+  - PPS
+  569:
+  - ISG
+  573:
+  - CSW
+  577:
+  - ISS
+  581:
+  - IWF
+  585:
+  - SHP
+  589:
+  - SRG
+  597:
+  - WLH
+  624:
+  - ERO
+  631:
+  - LPC
+  - SPD
+  683:
+  - IRN
+  684:
+  - CLD
+  741:
+  - VMB
+  762:
+  - PNL
+  772:
+  - PGM
+  798:
+  - PRT
+  848:
+  - TGR
+  858:
+  - MCS
+  878:
+  - PSD
+  897:
+  - VFM
+  995:
+  - BGR
+  997:
+  - SFP
+  998:
+  - RHT
+  1116:
+  - TRT
+  1166:
+  - SPS
+  1167:
+  - WDS
+  1168:
+  - MTR
+  1169:
+  - WDB
+  1172:
+  - SCS
+  1174:
+  - TB1
+  - TB2
+  1175:
+  - WDP
+  1181:
+  - RSB
+  1182:
+  - RTB
+  1185:
+  - TWD
+  1188:
+  - MWD
+  1203:
+  - DFT
+  1232:
+  - SBL
+  1338:
+  - MPL
+  1404:
+  - PHR
+  1419:
+  - RLM
+  1427:
+  - PKL
+  - USC
+  1446:
+  - SHR
+  1447:
+  - TRP
+  1448:
+  - HNR
+  1449:
+  - JHS
+  1450:
+  - HBR
+  1451:
+  - SPW
+  1452:
+  - ESR
+  1453:
+  - OAT
+  1455:
+  - VLC
+  1458:
+  - MLM1
+  - MLM2
+  1459:
+  - BPS1
+  - BPS2
+  1460:
+  - FGR1
+  - FGR2
+  1461:
+  - OSC1
+  - OSC2

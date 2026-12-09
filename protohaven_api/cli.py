@@ -9,6 +9,7 @@ from protohaven_api.commands import (
     clearances,
     comms,
     cronicle,
+    docs,
     finances,
     forwarding,
     maintenance,
@@ -57,6 +58,7 @@ class ProtohavenCLI(  # pylint: disable=too-many-ancestors
     clearances.Commands,
     cronicle.Commands,
     qa.Commands,
+    docs.Commands,
 ):
     """argparser-based CLI for protohaven operations"""
 
