@@ -716,6 +716,22 @@ def test_tech_openings_omits_instructor_name_when_unknown():
     assert "Test Event with" not in body
 
 
+def test_wiki_backup_summary_alert_mentions_softwaredev():
+    """Wiki backup summary alert mode pings @SoftwareDev."""
+    _, body, _ = c.render(
+        "wiki_backup_summary",
+        stats=[
+            {"name": "db.ext", "drive_id": "CDE", "size_kb": 1},
+            {"name": "files.ext", "drive_id": "ABC", "size_kb": 2},
+        ],
+        parent_id="PAR",
+        alert=True,
+    )
+    assert "@SoftwareDev" in body
+    assert "db.ext" in body
+    assert "files.ext" in body
+
+
 @pytest.mark.parametrize("template_name, template_kwargs", TESTED_TEMPLATES)
 def test_template_rendering(template_name, template_kwargs):
     """Test jinja templates with dummy arguments, ensuring they match

@@ -406,17 +406,47 @@ def test_backup_eventbrite(mocker, cli):
 def test_backup_wiki(mocker, cli):
     """Test backing up with mocked actions"""
     mocker.patch.object(m, "tznow", return_value=d(0))
-    mocker.patch.object(m.wiki, "fetch_db_backup", return_value=1024)
-    mocker.patch.object(m.wiki, "fetch_files_backup", return_value=2048)
+    mocker.patch.object(m.wiki, "fetch_db_backup", return_value=8 * 1024)
+    mocker.patch.object(
+        m.wiki, "fetch_files_backup", return_value=1 * 1024 * 1024 * 1024
+    )
     mock_do_backup = mocker.patch.object(m.drive, "upload_file", return_value="fileid")
-
-    args = mocker.Mock()
-    args.parent_id = "test_parent_id"
 
     got = cli("backup_wiki", ["--parent_id=test_parent_id", "--apply"])
 
     assert mock_do_backup.call_count == 2
     assert "test_parent_id" in got[0]["body"]
+    assert len(got) == 1
+    assert got[0]["target"] == "#docs-automation"
+    assert "@SoftwareDev" not in got[0]["body"]
+
+
+def test_backup_wiki_small_backups_alert_softwaredev(mocker, cli):
+    """Small wiki backups alert @SoftwareDev in the normal #docs-automation message"""
+    mocker.patch.object(m, "tznow", return_value=d(0))
+    mocker.patch.object(m.wiki, "fetch_db_backup", return_value=1024)
+    mocker.patch.object(m.wiki, "fetch_files_backup", return_value=2048)
+    mocker.patch.object(m.drive, "upload_file", return_value="fileid")
+
+    got = cli("backup_wiki", ["--parent_id=test_parent_id", "--apply"])
+
+    assert len(got) == 1
+    assert got[0]["target"] == "#docs-automation"
+    assert "@SoftwareDev" in got[0]["body"]
+    assert "db_backup" in got[0]["body"]
+    assert "files_backup" in got[0]["body"]
+
+
+def test_backup_wiki_dry_run_small_backups_do_not_alert(mocker, cli):
+    """Dry-run backup_wiki should not emit a small-backup alert"""
+    mocker.patch.object(m, "tznow", return_value=d(0))
+    mocker.patch.object(m.wiki, "fetch_db_backup", return_value=1024)
+    mocker.patch.object(m.wiki, "fetch_files_backup", return_value=2048)
+
+    got = cli("backup_wiki", ["--parent_id=test_parent_id", "--no-apply"])
+
+    assert len(got) == 1
+    assert "@SoftwareDev" not in got[0]["body"]
 
 
 def test_backup_neon(mocker, cli):

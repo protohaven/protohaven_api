@@ -28,6 +28,9 @@ from protohaven_api.integrations.comms import Msg
 
 log = logging.getLogger("cli.maintenance")
 
+DB_BACKUP_MIN_SIZE_KB = 8
+WIKI_BACKUP_MIN_SIZE_KB = 1024 * 1024
+
 
 SALUTATIONS = [
     "Tools ready, techs!",
@@ -498,6 +501,11 @@ class Commands:
                 parent_id=args.parent_id,
                 stats=stats,
                 target="#docs-automation",
+                alert=args.apply
+                and (
+                    stats[0]["size_kb"] < DB_BACKUP_MIN_SIZE_KB
+                    or stats[1]["size_kb"] < WIKI_BACKUP_MIN_SIZE_KB
+                ),
             )
         )
         log.info("Done")
