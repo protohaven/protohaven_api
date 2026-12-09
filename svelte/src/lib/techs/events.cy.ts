@@ -114,7 +114,7 @@ describe('techs events', () => {
 	it('shows a highlighted link to the education lead custom event tab for admins', () => {
 		mountEvents();
 
-		cy.contains('a', 'Open Custom Event')
+		cy.contains('a', 'New Event')
 			.should('be.visible')
 			.and('have.attr', 'href', '/edu_leads#custom_event');
 	});
