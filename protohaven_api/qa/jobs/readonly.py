@@ -10,10 +10,6 @@ from protohaven_api.automation.techs import techs as forecast
 from protohaven_api.config import safe_parse_datetime, tznow
 from protohaven_api.integrations import airtable, eventbrite, neon_base
 from protohaven_api.integrations.data.neon import CustomField
-from protohaven_api.integrations.schedule_fields import (
-    schedule_event_id_field,
-    schedule_event_id_field_legacy,
-)
 from protohaven_api.qa.base import (
     QAContext,
     assert_log_contains,
@@ -251,7 +247,6 @@ _SCHEDULE_WRITABLE_FIELDS = {
     "Instructor",
     "Confirmed",
     "Rejected",
-    "Neon ID",
     "Event ID",
     "Supply State",
     "Instructor ID",
@@ -305,10 +300,9 @@ def _create_class_event(
             )
 
     fields = {k: v for k, v in raw["fields"].items() if k in _SCHEDULE_WRITABLE_FIELDS}
-    fields.pop(schedule_event_id_field_legacy(), None)
     fields.update(
         {
-            schedule_event_id_field(): event_id,
+            "Event ID": event_id,
             "Sessions": start.isoformat(),
             "Confirmed": tznow().isoformat(),
             "Rejected": "",

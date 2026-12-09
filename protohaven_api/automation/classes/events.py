@@ -10,10 +10,6 @@ from protohaven_api.integrations import airtable, eventbrite
 from protohaven_api.integrations.data.warm_cache import WarmDict
 from protohaven_api.integrations.eventbrite import EventbriteID
 from protohaven_api.integrations.models import Attendee, Event
-from protohaven_api.integrations.schedule_fields import (
-    schedule_event_id_field,
-    schedule_event_id_field_legacy,
-)
 
 
 def fetch_upcoming_events(
@@ -39,11 +35,7 @@ def fetch_upcoming_events(
     )
     airtable_map = {}
     for s in airtable_raw:
-        # Prefer the configured event-ID field; fall back to the legacy field
-        # for rows that predate the Eventbrite migration.
-        evt_id = s["fields"].get(schedule_event_id_field()) or s["fields"].get(
-            schedule_event_id_field_legacy()
-        )
+        evt_id = s["fields"].get("Event ID")
         if evt_id:
             airtable_map[str(evt_id)] = s
 
