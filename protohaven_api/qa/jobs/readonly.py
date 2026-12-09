@@ -245,7 +245,6 @@ def test_check_empty_shifts(ctx: QAContext):
 # (e.g. "Name (from Class)") and system fields ("Id", "nc_order") are derived
 # or maintained by the database and reject inserts when included explicitly.
 _SCHEDULE_WRITABLE_FIELDS = {
-    "Class",
     "Sessions",
     "Email",
     "Instructor",
@@ -308,6 +307,9 @@ def _create_class_event(
     fields.pop(schedule_event_id_field_legacy(), None)
     fields.update(
         {
+            airtable.CLASS_TEMPLATE_REF_KEY: (
+                airtable_fixture.class_template_ref_for_schedule_row(raw["fields"])
+            ),
             schedule_event_id_field(): event_id,
             "Sessions": start.isoformat(),
             "Confirmed": tznow().isoformat(),

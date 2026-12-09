@@ -60,20 +60,21 @@ When `linked_schedule_fields_enabled()` is true:
 
 ## Unlinked mode behavior
 
-When `linked_schedule_fields_enabled()` is false:
+When `linked_schedule_fields_enabled()` is false, the Schedule table has no
+`Class` field at all:
 
 - Schedule reads look for plain field names (`schedule_field()` returns the
   base name unchanged).
-- `Class` is expected to contain the Class Template name as a string, rather
-  than a linked record reference.
-- `ScheduledClass.from_schedule()` falls back to the Schedule `Name` field for
-  `class_id` when there is no linked `Class` reference.
+- `ScheduledClass.from_schedule()` does not read `Class`; it uses the Schedule
+  `Name` field for `class_id`.
+- `get_class_automation_schedule_raw()` does not read `Class`; it filters rows
+  on `Sessions` instead.
 - `get_class_template_raw()` accepts either a Class Template record ID or a
-  class name, so existing/new rows can still resolve their template.
-- `append_classes_to_schedule()` calls `_unlinked_schedule_payload()` for each
-  row. That helper looks up the Class Template, writes its `Name` into the
-  Schedule `Class` field, and copies every present field from
-  `SCHEDULE_TEMPLATE_FIELDS` onto the Schedule row before insertion.
+  class name, so callers can still resolve the template from a name.
+- `append_classes_to_schedule()` carries the Class Template reference in the
+  private `CLASS_TEMPLATE_REF_KEY` payload key. `_unlinked_schedule_payload()`
+  uses it only to look up the template, copies every present field from
+  `SCHEDULE_TEMPLATE_FIELDS` onto the Schedule row, and does not write `Class`.
 
 ## Migration steps
 
@@ -103,15 +104,13 @@ For each Schedule row:
 1. Use the existing `Class` link to identify the Class Template row.
 2. For every field in `SCHEDULE_TEMPLATE_FIELDS` that exists on the template,
    copy the value into the matching plain Schedule field.
-3. Replace the linked `Class` value with the Class Template `Name` string, or
-   convert/recreate the `Class` field so it stores names rather than links.
-4. Preserve the non-template Schedule fields such as `Instructor`,
+3. Preserve the non-template Schedule fields such as `Instructor`,
    `Instructor ID`, `Email`, `Sessions`, `Confirmed`, `Rejected`,
    `Volunteer`, `Supply State`, and the event ID field.
 
-Backfill while the `Class` link still exists; once the link is removed or the
-field type is changed, the link target needed for the copy is harder to
-recover.
+Backfill while the `Class` link still exists. After backfill and after the
+config switch below, delete the Schedule `Class` field. The unlinked code
+path does not read or write it.
 
 ### 3. Update configuration and deploy
 
@@ -133,18 +132,18 @@ configured field first and falls back to the legacy field name for reads.
   `ScheduledClass.from_schedule()` returns names, hours, descriptions,
   clearances, areas, capacity, and price from the plain fields.
 - Schedule a new class through `push_class_to_schedule()` and confirm the
-  inserted Schedule row contains copied template fields and a text `Class`
-  name.
+  inserted Schedule row contains copied template fields and no `Class` field.
 - Publish or update a class and confirm the Eventbrite event ID is written to
   the configured event ID field.
 - If the class-listing frontend is in use, confirm class cards still render;
-  see the caveat below.
+  see the frontend notes below.
 
 ### 5. Clean up
 
-After the unlinked mode has been verified, the now-unused `(from Class)`
-lookup fields can be removed from the Schedule table. Do not remove them until
-you have verified the backfill and are comfortable with the rollback plan.
+After the unlinked mode has been verified, delete the Schedule `Class` field
+and remove the now-unused `(from Class)` lookup fields. Do not remove them
+until you have verified the backfill and are comfortable with the rollback
+plan.
 
 ## Rollback
 
@@ -154,12 +153,11 @@ works cleanly if the linked `Class` field and `(from Class)` lookup fields are
 still present (or can be restored), because linked mode reads the suffixed
 fields and treats `Class` as a link reference.
 
-## Caveat: raw Schedule data in the class-listing frontend
+## Frontend class cards
 
-The Python backend normalizes most Schedule access through `schedule_field()`.
-However, `svelte/src/lib/classes/class_card.svelte` currently reads raw
-Schedule fields with hardcoded linked names such as
-`Days (from Class)` and `Price (from Class)`. If unlinked mode is enabled
-without also normalizing the `airtable_data` returned by `/class_listing` or
-updating that frontend component, class cards will not show template-derived
-values. Check and update that path as part of the migration.
+`svelte/src/lib/classes/class_card.svelte` reads raw Schedule data from
+`/class_listing`. It now resolves each template-derived field by checking the
+linked name (`Days (from Class)`, `Price (from Class)`, etc.) first and then
+falling back to the unlinked plain name (`Days`, `Price`, etc.). This keeps
+class cards working in both modes without requiring the frontend to know
+which mode the backend is using.

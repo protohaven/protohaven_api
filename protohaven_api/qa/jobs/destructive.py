@@ -8,6 +8,7 @@ import re
 
 from protohaven_api.config import tznow
 from protohaven_api.integrations import (
+    airtable,
     booked,
     eventbrite,
     neon,
@@ -169,7 +170,9 @@ def test_cleanup_orphaned_class_reservations(ctx: QAContext):
     # Class)"), so insert only the writable schedule fields and let Airtable
     # populate the lookups from the linked class template.
     fields = {
-        "Class": raw["fields"].get("Class"),
+        airtable.CLASS_TEMPLATE_REF_KEY: (
+            airtable_fixture.class_template_ref_for_schedule_row(raw["fields"])
+        ),
         "Instructor": raw["fields"].get("Instructor"),
         "Instructor ID": raw["fields"].get("Instructor ID"),
         "Email": raw["fields"].get("Email"),

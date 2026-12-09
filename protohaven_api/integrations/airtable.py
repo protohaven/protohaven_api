@@ -49,6 +49,12 @@ from protohaven_api.integrations.schedule_fields import (
 
 log = logging.getLogger("integrations.airtable")
 
+# Private payload key used to pass the Class Template reference to
+# append_classes_to_schedule(). In linked mode it is converted into the
+# Schedule ``Class`` link field; in unlinked mode the field is not written at
+# all, because the Schedule ``Class`` field no longer exists.
+CLASS_TEMPLATE_REF_KEY = "_class_template_id"
+
 RecordID = str
 ForecastOverride = tuple[str, list[str], str]
 Interval = tuple[datetime.datetime, datetime.datetime]
@@ -164,7 +170,7 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
         sessions = [
             (d, d + datetime.timedelta(hours=hours[i])) for i, d in enumerate(starts)
         ]
-        class_ids = _class_refs(row)
+        class_ids = _class_refs(row) if linked_schedule_fields_enabled() else []
         return cls(
             schedule_id=str(row["id"]),
             class_id=(
@@ -298,13 +304,8 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
         }
 
 
-def _class_refs(row):
-    """Return normalized class references from a Schedule row.
-
-    Linked Schedule rows store ``Class`` as Airtable/NocoDB record IDs.
-    Unlinked rows may store the class name as a string instead.
-    """
-    class_ref = row["fields"].get("Class")
+def _class_refs_from_value(class_ref):
+    """Normalize a Class Template reference to a list of string IDs/names."""
     if class_ref is None:
         return []
     if isinstance(class_ref, dict):
@@ -315,6 +316,16 @@ def _class_refs(row):
         str(ref.get("id", ref)) if isinstance(ref, dict) else str(ref)
         for ref in class_ref
     ]
+
+
+def _class_refs(row):
+    """Return normalized class references from a linked Schedule row.
+
+    Linked Schedule rows store ``Class`` as Airtable/NocoDB record IDs.
+    This helper is only called in linked mode; unlinked mode uses the
+    Schedule ``Name`` field instead.
+    """
+    return _class_refs_from_value(row["fields"].get("Class"))
 
 
 def _unwrap(row, field):
@@ -332,9 +343,11 @@ def get_class_automation_schedule_raw(include_rejected=True) -> Iterable[dict]:
     """Grab the current automated class schedule, raw data"""
     for row in get_all_records("class_automation", "schedule"):
         fields = row["fields"]
-        if not fields.get("Class"):
-            if linked_schedule_fields_enabled() or not fields.get("Sessions"):
+        if linked_schedule_fields_enabled():
+            if not fields.get("Class"):
                 continue  # Empty/unlinked row; probably garbage
+        elif not fields.get("Sessions"):
+            continue
         if not fields.get("Rejected") or include_rejected:
             yield row
 
@@ -470,20 +483,26 @@ def get_class_template_raw(cls_id: RecordID) -> dict | None:
 def _unlinked_schedule_payload(payload: dict) -> dict:
     """Build a Schedule payload for unlinked Class Template fields.
 
-    Unlinked Schedule rows cannot rely on Airtable lookup fields, so copy the
-    class template values into the row at insert time.
+    Unlinked Schedule rows have no ``Class`` field, so the class template
+    reference is carried in the private ``CLASS_TEMPLATE_REF_KEY`` payload
+    entry and is not inserted into the Schedule table. The template values are
+    copied onto the row at insert time instead.
     """
-    cls_refs = _class_refs({"fields": {"Class": payload.get("Class")}})
+    cls_refs = _class_refs_from_value(payload.get(CLASS_TEMPLATE_REF_KEY))
     if not cls_refs:
-        raise RuntimeError("Cannot add unlinked Schedule row without a Class reference")
+        raise RuntimeError(
+            "Cannot add unlinked Schedule row without a class template reference"
+        )
 
     template = get_class_template_raw(cls_refs[0])
     if not template:
         raise RuntimeError(f"Class template {cls_refs[0]} not found")
 
-    result = {key: value for key, value in payload.items() if key != "Class"}
+    result = {
+        key: value for key, value in payload.items() if key != CLASS_TEMPLATE_REF_KEY
+    }
     fields = template["fields"]
-    result["Class"] = _unwrap(fields, "Name")
+    result["Name"] = _unwrap(fields, "Name")
     for field in SCHEDULE_TEMPLATE_FIELDS:
         if field in fields:
             result[field] = fields[field]
@@ -491,12 +510,23 @@ def _unlinked_schedule_payload(payload: dict) -> dict:
 
 
 def append_classes_to_schedule(payload):
-    """Takes {Instructor, Email, Sessions, [Class]} and adds to schedule"""
+    """Takes {Instructor, Email, Sessions, ...} and adds to schedule.
+
+    The Class Template reference must be provided under
+    ``CLASS_TEMPLATE_REF_KEY``. Linked mode converts it into the Schedule
+    ``Class`` link field; unlinked mode copies the template fields and does
+    not write ``Class`` at all.
+    """
     assert isinstance(payload, list)
     if linked_schedule_fields_enabled():
         for row_payload in payload:  # Ensure correct format for linking
+            cls_refs = _class_refs_from_value(row_payload.pop(CLASS_TEMPLATE_REF_KEY))
+            if not cls_refs:
+                raise RuntimeError(
+                    "Cannot add linked Schedule row without a class template reference"
+                )
             row_payload["Class"] = [
-                _refid(i, "class_automation", "schedule") for i in row_payload["Class"]
+                _refid(i, "class_automation", "schedule") for i in cls_refs
             ]
     else:
         payload = [_unlinked_schedule_payload(row_payload) for row_payload in payload]
