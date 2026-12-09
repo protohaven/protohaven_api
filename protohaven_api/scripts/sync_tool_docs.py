@@ -26,7 +26,13 @@ import yaml
 # other scripts in this directory.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from protohaven_api.config import get_config  # noqa: E402
 from protohaven_api.integrations import airtable, wiki  # noqa: E402
+from protohaven_api.integrations.data.connector import Connector  # noqa: E402
+from protohaven_api.integrations.data.connector import (  # noqa: E402
+    init as init_connector,
+)
+from protohaven_api.integrations.data.dev_connector import DevConnector  # noqa: E402
 
 log = logging.getLogger("scripts.sync_tool_docs")
 
@@ -62,6 +68,13 @@ def _invert(pages: dict[int, list[str]]) -> dict[str, set[int]]:
         for code in codes:
             result.setdefault(code, set()).add(page_id)
     return result
+
+
+def init_connector_for_environment():
+    """Initialize the data connector based on the configured server mode."""
+    server_mode = get_config("general/server_mode").lower()
+    init_connector(Connector if server_mode == "prod" else DevConnector)
+    log.info(f"Mode is {server_mode}")
 
 
 def run(apply=False, filter_codes=None):
@@ -148,9 +161,7 @@ def run(apply=False, filter_codes=None):
                 preserved_tags = [
                     tag for tag in old_tags if tag.get("name") != "tool_code"
                 ]
-                tool_tags = [
-                    {"name": "tool_code", "value": code} for code in new_codes
-                ]
+                tool_tags = [{"name": "tool_code", "value": code} for code in new_codes]
                 wiki.update_page_tags(page_id, preserved_tags + tool_tags)
                 log.info(
                     "Updated %s page #%s: tool_code %s -> %s",
@@ -221,6 +232,8 @@ def build_parser():
 
 def main(argv=None):
     """Run the tool doc sync script."""
+    logging.basicConfig(level=get_config("general/log_level").upper())
+    init_connector_for_environment()
     args = build_parser().parse_args(argv)
     filter_codes = None
     if args.filter is not None:

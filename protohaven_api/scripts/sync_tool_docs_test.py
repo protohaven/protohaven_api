@@ -168,9 +168,7 @@ def test_run_reports_unknown_and_missing_tutorial(mocker):
 
     got = s.run()
 
-    assert got["unknown_tool_codes"] == [
-        {"page_id": 47, "tool_code": "OLD"}
-    ]
+    assert got["unknown_tool_codes"] == [{"page_id": 47, "tool_code": "OLD"}]
     assert got["missing_tutorials"] == []
     assert got["changes"] == []
 
@@ -220,13 +218,33 @@ def test_run_reports_unmapped_tool_with_clearance(mocker):
 
     got = s.run()
 
-    assert got["unmapped_tools"] == [
-        {"tool_code": "MDP", "clearance_code": "MDP"}
-    ]
+    assert got["unmapped_tools"] == [{"tool_code": "MDP", "clearance_code": "MDP"}]
+
+
+def test_init_connector_for_environment_prod(mocker):
+    """Prod server mode initializes the production connector"""
+    mocker.patch.object(s, "get_config", return_value="PROD")
+    mocker.patch.object(s, "init_connector")
+
+    s.init_connector_for_environment()
+
+    s.init_connector.assert_called_once_with(s.Connector)
+
+
+def test_init_connector_for_environment_dev(mocker):
+    """Non-prod server mode initializes the dev connector"""
+    mocker.patch.object(s, "get_config", return_value="dev")
+    mocker.patch.object(s, "init_connector")
+
+    s.init_connector_for_environment()
+
+    s.init_connector.assert_called_once_with(s.DevConnector)
 
 
 def test_main(capsys, mocker):
-    """main parses filter args and prints a YAML report"""
+    """main initializes the connector, parses filter args, and prints YAML"""
+    mocker.patch.object(s, "get_config", return_value="INFO")
+    mocker.patch.object(s, "init_connector_for_environment")
     mocker.patch.object(
         s,
         "run",
@@ -239,5 +257,6 @@ def test_main(capsys, mocker):
     )
 
     assert s.main(["--filter=3D1,3D2"]) == 0
+    s.init_connector_for_environment.assert_called_once_with()
     s.run.assert_called_once_with(apply=False, filter_codes={"3D1", "3D2"})
     assert "- changes: []" in capsys.readouterr().out
