@@ -28,6 +28,9 @@ from protohaven_api.integrations.comms import Msg
 
 log = logging.getLogger("cli.maintenance")
 
+DB_BACKUP_MIN_SIZE_KB = 8
+WIKI_BACKUP_MIN_SIZE_KB = 1024 * 1024
+
 
 SALUTATIONS = [
     "Tools ready, techs!",
@@ -492,14 +495,27 @@ class Commands:
             )
             pct[1] = 1.0
 
-        print_yaml(
+        msgs = [
             Msg.tmpl(
                 "wiki_backup_summary",
                 parent_id=args.parent_id,
                 stats=stats,
                 target="#docs-automation",
             )
-        )
+        ]
+        if args.apply and (
+            stats[0]["size_kb"] < DB_BACKUP_MIN_SIZE_KB
+            or stats[1]["size_kb"] < WIKI_BACKUP_MIN_SIZE_KB
+        ):
+            msgs.append(
+                Msg.tmpl(
+                    "wiki_backup_state_alert",
+                    parent_id=args.parent_id,
+                    stats=stats,
+                    target="#db-automation",
+                )
+            )
+        print_yaml(msgs)
         log.info("Done")
 
     @command(

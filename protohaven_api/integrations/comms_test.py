@@ -630,6 +630,16 @@ TESTED_TEMPLATES = [
             "parent_id": "PAR",
         },
     ),
+    (
+        "wiki_backup_state_alert",
+        {
+            "stats": [
+                {"name": "db.ext", "drive_id": "CDE", "size_kb": 1},
+                {"name": "files.ext", "drive_id": "ABC", "size_kb": 2},
+            ],
+            "parent_id": "PAR",
+        },
+    ),
 ]
 
 HASHES = {
@@ -693,6 +703,7 @@ HASHES = {
     "violation_started": "12527581a8fbdd2d",  # pragma: allowlist secret
     "volunteer_refresh_summary": "a2858fc78352ea01",  # pragma: allowlist secret
     "wiki_backup_summary": "453ee303bc5f3a02",  # pragma: allowlist secret
+    "wiki_backup_state_alert": "0d4bccc004f14310",  # pragma: allowlist secret
 }
 
 

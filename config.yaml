@@ -109,6 +109,7 @@ comms:
     storage: ${WEBHOOK_STORAGE}
     finance-automation: ${WEBHOOK_FINANCE_AUTOMATION}
     docs-automation: ${WEBHOOK_DOCS_AUTOMATION}
+    db-automation: ${WEBHOOK_DB_AUTOMATION}
     discord-automation: ${WEBHOOK_DISCORD_AUTOMATION}
     cronicle-automation: ${WEBHOOK_CRONICLE_AUTOMATION}
     qa-automation: ${WEBHOOK_QA_AUTOMATION}
