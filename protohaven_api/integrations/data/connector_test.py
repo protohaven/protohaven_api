@@ -312,9 +312,11 @@ def test_bookstack_request_rejects_missing_token_pair(mocker, c):
         }.get(v, default),
     )
 
+    mock_request = mocker.patch.object(con.requests, "request")
+
     with pytest.raises(RuntimeError, match="PH_BOOKSTACK_API_KEY"):
         c.bookstack_request("GET", "/api/pages/47")
-    con.requests.request.assert_not_called()
+    mock_request.assert_not_called()
 
 
 @pytest.mark.parametrize(
