@@ -13,14 +13,14 @@ function testBackupDumpAuthError() {
 
   $validReq = new class {
     public function header($name) {
-      return "test-api-key";
+      return "Token test-api-key";
     }
   };
   assert_equal(backup_dump_auth_error($validReq), null, "Valid API key is authorized");
 
   $invalidReq = new class {
     public function header($name) {
-      return "wrong-key";
+      return "Token wrong-key";
     }
   };
   $resp = backup_dump_auth_error($invalidReq);

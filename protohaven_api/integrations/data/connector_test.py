@@ -174,7 +174,9 @@ def test_bookstack_download(mocker, tmp_path, c):
     mocker.patch.object(
         con,
         "get_config",
-        side_effect=lambda key: "mock_key" if "api_key" in key else "mock_url",
+        side_effect=lambda key: (
+            "mock_key:mock_secret" if "api_key" in key else "mock_url"
+        ),
     )
 
     mock_response = mocker.MagicMock()
@@ -196,7 +198,9 @@ def test_bookstack_download_zero_bytes(mocker, tmp_path, c):
     mocker.patch.object(
         con,
         "get_config",
-        side_effect=lambda key: "mock_key" if "api_key" in key else "mock_url",
+        side_effect=lambda key: (
+            "mock_key:mock_secret" if "api_key" in key else "mock_url"
+        ),
     )
 
     mock_response = mocker.MagicMock()
@@ -219,7 +223,7 @@ def test_bookstack_request_success(mocker):
         "get_config",
         side_effect=lambda v, default=None: {  # pylint: disable=unnecessary-lambda
             "bookstack/base_url": "http://example.com",
-            "bookstack/api_key": "test-api-key",  # pragma: allowlist secret
+            "bookstack/api_key": "test-api-key:test-secret",  # pragma: allowlist secret
             "connector/timeout": 5.0,
         }.get(v, default),
     )
@@ -235,7 +239,7 @@ def test_bookstack_request_success(mocker):
     mock_request.assert_called_once_with(
         "GET",
         "http://example.com/api/data",
-        headers={"X-Protohaven-Bookstack-API-Key": "test-api-key"},
+        headers={"Authorization": "Token test-api-key:test-secret"},
         timeout=5.0,
     )
     assert response == {"key": "value"}
@@ -248,7 +252,7 @@ def test_bookstack_request_failure(mocker):
         "get_config",
         side_effect=lambda v, default=None: {  # pylint: disable=unnecessary-lambda
             "bookstack/base_url": "http://example.com",
-            "bookstack/api_key": "test-api-key",  # pragma: allowlist secret
+            "bookstack/api_key": "test-api-key:test-secret",  # pragma: allowlist secret
             "connector/timeout": 5.0,
         }.get(v, default),
     )
@@ -266,8 +270,8 @@ def test_bookstack_request_failure(mocker):
     assert "404: Not Found" in str(exc_info.value)
 
 
-def test_bookstack_api_request_success(mocker):
-    """BookStack REST requests use the standard Token authorization header"""
+def test_bookstack_request_api_success(mocker):
+    """BookStack requests pass JSON kwargs through to the REST API"""
     mocker.patch.object(
         con,
         "get_config",
@@ -284,7 +288,7 @@ def test_bookstack_api_request_success(mocker):
     )
 
     c = con.Connector()
-    response = c.bookstack_api_request("PUT", "/api/pages/47", json={"tags": []})
+    response = c.bookstack_request("PUT", "/api/pages/47", json={"tags": []})
 
     mock_request.assert_called_once_with(
         "PUT",
@@ -296,29 +300,23 @@ def test_bookstack_api_request_success(mocker):
     assert response == {"tags": []}
 
 
-def test_bookstack_api_request_failure(mocker):
-    """BookStack REST requests raise on non-success responses"""
+def test_bookstack_request_rejects_missing_token_pair(mocker, c):
+    """BookStack requests fail clearly when no token pair is configured"""
     mocker.patch.object(
         con,
         "get_config",
         side_effect=lambda v, default=None: {  # pylint: disable=unnecessary-lambda
             "bookstack/base_url": "http://example.com",
-            "bookstack/api_key": "id:secret",  # pragma: allowlist secret
+            "bookstack/api_key": "not-a-token-pair",  # pragma: allowlist secret
             "connector/timeout": 5.0,
         }.get(v, default),
     )
-    mocker.patch.object(
-        con.requests,
-        "request",
-        return_value=mocker.Mock(status_code=404, content="Not Found"),
-    )
 
-    c = con.Connector()
+    mock_request = mocker.patch.object(con.requests, "request")
 
-    with pytest.raises(RuntimeError) as exc_info:
-        c.bookstack_api_request("PUT", "/api/pages/47", json={})
-
-    assert "404: Not Found" in str(exc_info.value)
+    with pytest.raises(RuntimeError, match="PH_BOOKSTACK_API_KEY"):
+        c.bookstack_request("GET", "/api/pages/47")
+    mock_request.assert_not_called()
 
 
 @pytest.mark.parametrize(
