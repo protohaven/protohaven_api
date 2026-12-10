@@ -13,21 +13,62 @@
 		count: number;
 		pct: number;
 		color: string;
+		description: string;
 	}
 
 	const TOOL_STATUSES = [
-		{ label: 'Red', color: 'danger' },
-		{ label: 'Yellow', color: 'warning' },
-		{ label: 'Blue', color: 'info' },
-		{ label: 'Green', color: 'success' },
-		{ label: 'Unknown', color: 'secondary' }
+		{
+			label: 'Red',
+			color: 'danger',
+			description: 'Tools marked Red (non-functional or unsafe); excludes Grey (N/A) tools'
+		},
+		{
+			label: 'Yellow',
+			color: 'warning',
+			description: 'Tools marked Yellow (usable with caution); excludes Grey (N/A) tools'
+		},
+		{
+			label: 'Blue',
+			color: 'info',
+			description: 'Tools marked Blue (needs set-up); excludes Grey (N/A) tools'
+		},
+		{
+			label: 'Green',
+			color: 'success',
+			description: 'Tools marked Green (fully operational); excludes Grey (N/A) tools'
+		},
+		{
+			label: 'Unknown',
+			color: 'secondary',
+			description: 'Tools with unknown maintenance status; excludes Grey (N/A) tools'
+		}
 	];
 
 	const DOC_STATUSES = [
-		{ label: 'Missing', color: 'danger' },
-		{ label: 'No approval', color: 'warning' },
-		{ label: 'Approved', color: 'success' },
-		{ label: 'Unexpected clearance', color: 'orange' }
+		{
+			label: 'Missing',
+			color: 'danger',
+			description:
+				'Clearance tools (matched in Clearance Codes) missing a clearance doc, plus reservable tools missing a tutorial doc'
+		},
+		{
+			label: 'No approval',
+			color: 'warning',
+			description:
+				'Clearance docs on clearance tools or tutorial docs on any tool lacking required approvals or matching multiple pages'
+		},
+		{
+			label: 'Approved',
+			color: 'success',
+			description:
+				'Approved clearance docs on clearance tools and approved tutorial docs on any tool (including non-reservable tools)'
+		},
+		{
+			label: 'Unexpected clearance',
+			color: 'orange',
+			description:
+				'Clearance docs linked to tools with no matching code in the Airtable Clearance Codes table'
+		}
 	];
 
 	function tool_status_label(status: string) {
@@ -70,11 +111,12 @@
 			counts.set(label, (counts.get(label) || 0) + 1);
 		}
 		const total = tools.length;
-		return TOOL_STATUSES.map(({ label, color }) => {
+		return TOOL_STATUSES.map(({ label, color, description }) => {
 			const count = counts.get(label) || 0;
 			return {
 				label,
 				color,
+				description,
 				count,
 				pct: total > 0 ? (count / total) * 100 : 0
 			};
@@ -92,11 +134,12 @@
 			}
 		}
 		const total = Array.from(counts.values()).reduce((sum, count) => sum + count, 0);
-		return DOC_STATUSES.map(({ label, color }) => {
+		return DOC_STATUSES.map(({ label, color, description }) => {
 			const count = counts.get(label) || 0;
 			return {
 				label,
 				color,
+				description,
 				count,
 				pct: total > 0 ? (count / total) * 100 : 0
 			};
@@ -127,13 +170,14 @@
 					<div
 						class="tool-state-chart-segment bg-{seg.color}"
 						style="width:{seg.pct}%;"
-						title="{seg.label}: {seg.count}"
+						title="{seg.label}: {seg.count} — {seg.description}"
 					></div>
 				{/each}
 			</div>
 			<div class="tool-state-chart-legend d-flex flex-wrap gap-2 mt-1">
 				{#each tool_segments as seg}
-					<span class="me-2"><span class="badge bg-{seg.color}">{seg.count}</span> {seg.label}</span
+					<span class="me-2" title="{seg.label}: {seg.count} — {seg.description}"
+						><span class="badge bg-{seg.color}">{seg.count}</span> {seg.label}</span
 					>
 				{/each}
 			</div>
@@ -155,13 +199,13 @@
 						<div
 							class="tool-state-chart-segment bg-{seg.color}"
 							style="width:{seg.pct}%;"
-							title="{seg.label}: {seg.count}"
+							title="{seg.label}: {seg.count} — {seg.description}"
 						></div>
 					{/each}
 				</div>
 				<div class="tool-state-chart-legend d-flex flex-wrap gap-2 mt-1">
 					{#each doc_segments as seg}
-						<span class="me-2"
+						<span class="me-2" title="{seg.label}: {seg.count} — {seg.description}"
 							><span class="badge bg-{seg.color}">{seg.count}</span> {seg.label}</span
 						>
 					{/each}

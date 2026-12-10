@@ -11,7 +11,8 @@
 		CardSubtitle,
 		CardFooter,
 		CardBody,
-		Spinner
+		Spinner,
+		Table
 	} from '@sveltestrap/sveltestrap';
 	import { get } from '$lib/api.ts';
 	import ToolStateChart from './tool_state_chart.svelte';
@@ -205,71 +206,101 @@
 			{:then}
 				{#if tools_sorted}
 					<ToolStateChart {tool_state} />
-					<Dropdown>
-						<DropdownToggle color="light" caret>
-							Sort by {sort_name[sort_type]}
-						</DropdownToggle>
-						<DropdownMenu>
-							{#each sort_keys as sn}
-								<DropdownItem on:click={() => (sort_type = sn)}>{sort_name[sn]}</DropdownItem>
-							{/each}
-						</DropdownMenu>
-					</Dropdown>
-					<Dropdown>
-						<DropdownToggle color="light" caret>
-							{#if !area_filter}Show All Areas{:else}Show {area_filter}{/if}
-						</DropdownToggle>
-						<DropdownMenu>
-							<DropdownItem on:click={() => (area_filter = null)}>All Areas</DropdownItem>
-							{#each areas as a}
-								<DropdownItem on:click={() => (area_filter = a)}>{a}</DropdownItem>
-							{/each}
-						</DropdownMenu>
-					</Dropdown>
+					<div class="d-flex flex-wrap gap-2 my-2">
+						<Dropdown>
+							<DropdownToggle color="light" caret>
+								Sort by {sort_name[sort_type]}
+							</DropdownToggle>
+							<DropdownMenu>
+								{#each sort_keys as sn}
+									<DropdownItem on:click={() => (sort_type = sn)}>{sort_name[sn]}</DropdownItem>
+								{/each}
+							</DropdownMenu>
+						</Dropdown>
+						<Dropdown>
+							<DropdownToggle color="light" caret>
+								{#if !area_filter}Show All Areas{:else}Show {area_filter}{/if}
+							</DropdownToggle>
+							<DropdownMenu>
+								<DropdownItem on:click={() => (area_filter = null)}>All Areas</DropdownItem>
+								{#each areas as a}
+									<DropdownItem on:click={() => (area_filter = a)}>{a}</DropdownItem>
+								{/each}
+							</DropdownMenu>
+						</Dropdown>
+					</div>
 
-					{#each tools_sorted as tool}
-						<Card>
-							<CardHeader
-								>{tool.name}
-								<Badge class="mx-2" id="btn-{tool.code}" color={get_color(tool.status)}
-									>{tool.date} ({tool.modified} day{#if tool.modified !== 1}s{/if} ago)</Badge
-								>
-							</CardHeader>
-							<CardBody>
-								<div>Code: {tool.code}</div>
-								<div>Area: {tool.area}</div>
-								<div>Status: {tool.message}</div>
-								{#if tool.docs_err}
-									<em>Error fetching documentation state - see browser console</em>
-								{:else}
-									{#if tool.clearance_doc}
-										<div>
-											Clearance doc: <Badge
-												color={tool.clearance_doc.color}
-												href={tool.clearance_doc.url}
-												target="_blank">{tool.clearance_doc.status}</Badge
+					<Table striped hover class="tool-state-table mt-2">
+						<thead>
+							<tr>
+								<th>Tool</th>
+								<th>Status</th>
+								<th>Code</th>
+								<th>Area</th>
+								<th>Docs</th>
+								<th>History</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each tools_sorted as tool}
+								<tr>
+									<td class="tool-name-cell" data-label="Tool">
+										{tool.name}
+									</td>
+									<td class="tool-status-cell" data-label="Status">
+										<div class="d-flex flex-wrap align-items-center gap-1">
+											<Badge id="btn-{tool.code}" color={get_color(tool.status)}
+												>{tool.status}</Badge
 											>
+											<small class="text-muted">
+												{#if tool.date}{tool.date}
+												{/if}({tool.modified} day{#if tool.modified !== 1}s{/if} ago)
+											</small>
 										</div>
-									{/if}
-									{#if tool.tutorial_doc}
-										<div>
-											Tutorial doc: <Badge
-												color={tool.tutorial_doc.color}
-												href={tool.tutorial_doc.url}
-												target="_blank">{tool.tutorial_doc.status}</Badge
-											>
-										</div>
-									{/if}
-								{/if}
-								<div>
-									<a
-										href="https://airtable.com/appbIlORlmbIxNU1L/shr9Hbyf7tdf7Y5LD/tblalZYdLVoTICzE6?filter_Tool Name={tool.name}"
-										target="_blank">history</a
-									>
-								</div>
-							</CardBody>
-						</Card>
-					{/each}
+										<div class="small mt-1">{tool.message}</div>
+									</td>
+									<td class="tool-code-cell" data-label="Code">
+										{tool.code || '—'}
+									</td>
+									<td class="tool-area-cell" data-label="Area">
+										{Array.isArray(tool.area) ? tool.area.join(', ') : tool.area}
+									</td>
+									<td class="tool-docs-cell" data-label="Docs">
+										{#if tool.docs_err}
+											<em>Error fetching documentation state - see browser console</em>
+										{:else}
+											<div class="d-flex flex-wrap gap-2">
+												{#if tool.clearance_doc}
+													<span>
+														Clearance doc: <Badge
+															color={tool.clearance_doc.color}
+															href={tool.clearance_doc.url}
+															target="_blank">{tool.clearance_doc.status}</Badge
+														>
+													</span>
+												{/if}
+												{#if tool.tutorial_doc}
+													<span>
+														Tutorial doc: <Badge
+															color={tool.tutorial_doc.color}
+															href={tool.tutorial_doc.url}
+															target="_blank">{tool.tutorial_doc.status}</Badge
+														>
+													</span>
+												{/if}
+											</div>
+										{/if}
+									</td>
+									<td class="tool-history-cell" data-label="History">
+										<a
+											href="https://airtable.com/appbIlORlmbIxNU1L/shr9Hbyf7tdf7Y5LD/tblalZYdLVoTICzE6?filter_Tool Name={tool.name}"
+											target="_blank">history</a
+										>
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</Table>
 				{/if}
 			{/await}
 		</CardBody>
@@ -286,5 +317,88 @@
 	:global(.text-bg-orange) {
 		background-color: #fd7e14;
 		color: #000;
+	}
+
+	:global(.tool-state-table .badge) {
+		white-space: normal;
+		text-align: left;
+	}
+
+	@media (max-width: 767.98px) {
+		:global(.tool-state-table thead) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			padding: 0;
+			margin: -1px;
+			overflow: hidden;
+			clip: rect(0, 0, 0, 0);
+			white-space: nowrap;
+			border: 0;
+		}
+
+		:global(.tool-state-table tbody),
+		:global(.tool-state-table tr) {
+			display: block;
+			width: 100%;
+		}
+
+		:global(.tool-state-table tbody tr) {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			grid-template-areas:
+				'name code'
+				'status status'
+				'area history'
+				'docs docs';
+			gap: 0.35rem 0.75rem;
+			padding: 0.75rem 0.5rem;
+			border-bottom: 1px solid var(--bs-border-color);
+		}
+
+		:global(.tool-state-table tbody td) {
+			display: block;
+			padding: 0;
+			border: 0;
+			background: transparent;
+		}
+
+		:global(.tool-state-table td.tool-name-cell) {
+			grid-area: name;
+			font-weight: 600;
+			font-size: 1rem;
+			word-break: break-word;
+		}
+
+		:global(.tool-state-table td.tool-code-cell) {
+			grid-area: code;
+			font-family: var(--bs-font-monospace);
+			font-size: 0.875rem;
+			align-self: center;
+		}
+
+		:global(.tool-state-table td.tool-status-cell) {
+			grid-area: status;
+		}
+
+		:global(.tool-state-table td.tool-area-cell) {
+			grid-area: area;
+			font-size: 0.875rem;
+		}
+
+		:global(.tool-state-table td.tool-area-cell::before) {
+			content: attr(data-label) ': ';
+			font-weight: 600;
+		}
+
+		:global(.tool-state-table td.tool-history-cell) {
+			grid-area: history;
+			font-size: 0.875rem;
+			justify-self: end;
+		}
+
+		:global(.tool-state-table td.tool-docs-cell) {
+			grid-area: docs;
+		}
 	}
 </style>

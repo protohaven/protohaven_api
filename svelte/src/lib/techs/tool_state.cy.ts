@@ -70,46 +70,89 @@ function mountToolState(
 
 function toolHeaders() {
 	return cy
-		.get('.card .card-header')
-		.then((els) =>
-			[...els]
-				.map((el) => el.textContent || '')
-				.filter((t) => !t.includes('Tool Maintenance State'))
-		);
+		.get('table.tool-state-table tbody tr .tool-name-cell')
+		.then((els) => [...els].map((el) => (el.textContent || '').trim()));
 }
 
 describe('techs tool state', () => {
-	it('shows stacked completion charts for tools and docs', () => {
+	it('shows stacked completion charts for tools and docs with explanatory hovertext', () => {
 		mountToolState();
 
 		cy.get('.tool-state-charts').should('be.visible');
-		cy.get('[aria-label="Tool states stacked bar chart"] [title="Red: 1"]').should('exist');
-		cy.get('[aria-label="Tool states stacked bar chart"] [title="Green: 1"]').should('exist');
+		cy.get('[aria-label="Tool states stacked bar chart"] [title^="Red: 1"]')
+			.should('exist')
+			.and('have.attr', 'title')
+			.and('include', 'non-functional or unsafe');
+		cy.get('[aria-label="Tool states stacked bar chart"] [title^="Green: 1"]')
+			.should('exist')
+			.and('have.attr', 'title')
+			.and('include', 'fully operational');
+		cy.get('[aria-label="Tool documentation states stacked bar chart"] [title^="Missing: 2"]')
+			.should('exist')
+			.and('have.attr', 'title')
+			.and('include', 'Clearance Codes')
+			.and('include', 'reservable');
+		cy.get('[aria-label="Tool documentation states stacked bar chart"] [title^="No approval: 1"]')
+			.should('exist')
+			.and('have.attr', 'title')
+			.and('include', 'approvals');
+		cy.get('[aria-label="Tool documentation states stacked bar chart"] [title^="Approved: 1"]')
+			.should('exist')
+			.and('have.attr', 'title')
+			.and('include', 'non-reservable');
 		cy.get(
-			'[aria-label="Tool documentation states stacked bar chart"] [title="Missing: 2"]'
-		).should('exist');
-		cy.get(
-			'[aria-label="Tool documentation states stacked bar chart"] [title="No approval: 1"]'
-		).should('exist');
-		cy.get(
-			'[aria-label="Tool documentation states stacked bar chart"] [title="Approved: 1"]'
-		).should('exist');
-		cy.get(
-			'[aria-label="Tool documentation states stacked bar chart"] [title="Unexpected clearance: 0"]'
-		).should('exist');
+			'[aria-label="Tool documentation states stacked bar chart"] [title^="Unexpected clearance: 0"]'
+		)
+			.should('exist')
+			.and('have.attr', 'title')
+			.and('include', 'no matching code in the Airtable Clearance Codes table');
 	});
 
-	it('loads tool state and shows a history link for each tool', () => {
+	it('loads tool state in a table and shows a history link for each tool', () => {
+		cy.viewport(1280, 720);
 		mountToolState();
 
-		cy.contains('Band Saw').should('be.visible');
-		cy.contains('Drill Press').should('be.visible');
+		cy.get('table.tool-state-table thead th').should('be.visible');
+		cy.contains('table.tool-state-table tbody tr', 'Band Saw').within(() => {
+			cy.contains('Green (fully operational)').should('be.visible');
+			cy.contains('Running well').should('be.visible');
+			cy.contains('BS').should('be.visible');
+			cy.contains('Woodshop').should('be.visible');
+		});
+		cy.contains('table.tool-state-table tbody tr', 'Drill Press').within(() => {
+			cy.contains('Red (non-functional or unsafe)').should('be.visible');
+			cy.contains('Down for repairs').should('be.visible');
+		});
 		cy.get('a[href*="filter_Tool Name=Band Saw"]')
 			.should('have.length', 1)
 			.and('contain', 'history');
 		cy.get('a[href*="filter_Tool Name=Drill Press"]')
 			.should('have.length', 1)
 			.and('contain', 'history');
+	});
+
+	it('keeps tool name and status clearly visible on mobile viewports without horizontal overflow', () => {
+		cy.viewport(375, 667);
+		mountToolState();
+
+		cy.contains('table.tool-state-table tbody tr', 'Band Saw').within(() => {
+			cy.get('.tool-name-cell').should('be.visible').and('contain', 'Band Saw');
+			cy.get('.tool-status-cell')
+				.should('be.visible')
+				.and('contain', 'Green (fully operational)')
+				.and('contain', 'Running well');
+		});
+		cy.contains('table.tool-state-table tbody tr', 'Drill Press').within(() => {
+			cy.get('.tool-name-cell').should('be.visible').and('contain', 'Drill Press');
+			cy.get('.tool-status-cell')
+				.should('be.visible')
+				.and('contain', 'Red (non-functional or unsafe)')
+				.and('contain', 'Down for repairs');
+		});
+		cy.get('table.tool-state-table').then(($table) => {
+			const el = $table[0];
+			expect(el.scrollWidth).to.be.at.most(el.clientWidth + 1);
+		});
 	});
 
 	it('shows guide and clearance documentation status with wiki links', () => {
@@ -226,14 +269,14 @@ describe('techs tool state', () => {
 		mountToolState(tools, docs);
 
 		// Bench Grinder: neither clearance nor tutorial should be indicated as missing
-		cy.contains('.card', 'Bench Grinder').within(() => {
+		cy.contains('table.tool-state-table tbody tr', 'Bench Grinder').within(() => {
 			cy.contains('Clearance doc').should('not.exist');
 			cy.contains('Tutorial doc').should('not.exist');
 			cy.contains('missing').should('not.exist');
 		});
 
 		// Belt Sander: clearance is missing, tutorial is not required so not missing
-		cy.contains('.card', 'Belt Sander').within(() => {
+		cy.contains('table.tool-state-table tbody tr', 'Belt Sander').within(() => {
 			cy.contains('Clearance doc').should('be.visible');
 			cy.contains('a', 'missing').should(
 				'have.attr',
@@ -244,7 +287,7 @@ describe('techs tool state', () => {
 		});
 
 		// Conference Table: tutorial is missing, clearance is not required so not missing
-		cy.contains('.card', 'Conference Table').within(() => {
+		cy.contains('table.tool-state-table tbody tr', 'Conference Table').within(() => {
 			cy.contains('Clearance doc').should('not.exist');
 			cy.contains('Tutorial doc').should('be.visible');
 			cy.contains('a', 'missing').should(
@@ -256,7 +299,7 @@ describe('techs tool state', () => {
 
 		cy.contains('.tool-state-chart', 'Tool docs').should('contain', '2 total');
 		cy.get(
-			'[aria-label="Tool documentation states stacked bar chart"] [title="Missing: 2"]'
+			'[aria-label="Tool documentation states stacked bar chart"] [title^="Missing: 2"]'
 		).should('exist');
 	});
 
@@ -299,7 +342,7 @@ describe('techs tool state', () => {
 
 		mountToolState(tools, docs);
 
-		cy.contains('.card', 'Hand Tool Station').within(() => {
+		cy.contains('table.tool-state-table tbody tr', 'Hand Tool Station').within(() => {
 			cy.contains('Clearance doc')
 				.find('a.badge.text-bg-orange')
 				.should('contain', 'unexpected (no clearance code)')
@@ -312,13 +355,13 @@ describe('techs tool state', () => {
 
 		cy.contains('.tool-state-chart', 'Tool docs').should('contain', '2 total');
 		cy.get(
-			'[aria-label="Tool documentation states stacked bar chart"] [title="Unexpected clearance: 1"].bg-orange'
+			'[aria-label="Tool documentation states stacked bar chart"] [title^="Unexpected clearance: 1"].bg-orange'
 		).should('exist');
 		cy.get(
-			'[aria-label="Tool documentation states stacked bar chart"] [title="Approved: 1"]'
+			'[aria-label="Tool documentation states stacked bar chart"] [title^="Approved: 1"]'
 		).should('exist');
 		cy.get(
-			'[aria-label="Tool documentation states stacked bar chart"] [title="Missing: 0"]'
+			'[aria-label="Tool documentation states stacked bar chart"] [title^="Missing: 0"]'
 		).should('exist');
 	});
 });
