@@ -5,6 +5,7 @@ import base64
 import datetime
 import json
 import logging
+import os
 import random
 import time
 from email.mime.text import MIMEText
@@ -372,12 +373,29 @@ class Connector:  # pylint: disable=too-many-public-methods
     def bookstack_api_request(self, mode, api_suffix, *args, **kwargs):
         """Make a request to the standard BookStack REST API.
 
-        The configured Bookstack API key is expected to be a BookStack API
-        token pair (``token_id:token_secret``).
+        Authentication uses ``bookstack/api_token`` when set. Otherwise the
+        token is built from ``bookstack/api_token_id`` and
+        ``bookstack/api_token_secret``. As a fallback for environments that
+        store the full token pair in ``bookstack/api_key``, that value is used
+        when it is already in ``token_id:token_secret`` form.
         """
         url = urljoin(get_config("bookstack/base_url"), api_suffix.lstrip("/"))
+        api_token = os.getenv("PH_BOOKSTACK_API_TOKEN")
+        if not api_token:
+            token_id = os.getenv("PH_BOOKSTACK_API_TOKEN_ID")
+            token_secret = os.getenv("PH_BOOKSTACK_API_TOKEN_SECRET")
+            if token_id and token_secret:
+                api_token = f"{token_id}:{token_secret}"
+        if not api_token:
+            api_token = get_config("bookstack/api_key")
+        if not api_token or ":" not in str(api_token):
+            raise RuntimeError(
+                "BookStack REST API token is not configured correctly; "
+                "set PH_BOOKSTACK_API_TOKEN to token_id:token_secret or set "
+                "PH_BOOKSTACK_API_TOKEN_ID and PH_BOOKSTACK_API_TOKEN_SECRET"
+            )
         headers = {
-            "Authorization": f"Token {get_config('bookstack/api_key')}",
+            "Authorization": f"Token {api_token}",
         }
         r = requests.request(
             mode, url, *args, headers=headers, timeout=self.timeout, **kwargs

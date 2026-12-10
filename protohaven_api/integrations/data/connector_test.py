@@ -277,6 +277,7 @@ def test_bookstack_api_request_success(mocker):
             "connector/timeout": 5.0,
         }.get(v, default),
     )
+    mocker.patch.object(con.os, "getenv", return_value=None)
     mock_request = mocker.patch.object(
         con.requests,
         "request",
@@ -296,6 +297,61 @@ def test_bookstack_api_request_success(mocker):
     assert response == {"tags": []}
 
 
+def test_bookstack_api_request_separate_token_id_and_secret(mocker):
+    """BookStack REST auth can be built from separate token id and secret"""
+    mocker.patch.object(
+        con,
+        "get_config",
+        side_effect=lambda v, default=None: {  # pylint: disable=unnecessary-lambda
+            "bookstack/base_url": "http://example.com",
+            "bookstack/api_key": "legacy",  # pragma: allowlist secret
+            "connector/timeout": 5.0,
+        }.get(v, default),
+    )
+    mocker.patch.object(
+        con.os,
+        "getenv",
+        side_effect=lambda key, default=None: {
+            "PH_BOOKSTACK_API_TOKEN": None,
+            "PH_BOOKSTACK_API_TOKEN_ID": "id",
+            "PH_BOOKSTACK_API_TOKEN_SECRET": "secret",  # pragma: allowlist secret
+        }.get(key, default),
+    )
+    mock_request = mocker.patch.object(
+        con.requests,
+        "request",
+        return_value=mocker.Mock(status_code=200, json=lambda: {"tags": []}),
+    )
+
+    c = con.Connector()
+    c.bookstack_api_request("GET", "/api/pages/47")
+
+    mock_request.assert_called_once_with(
+        "GET",
+        "http://example.com/api/pages/47",
+        headers={"Authorization": "Token id:secret"},
+        timeout=5.0,
+    )
+
+
+def test_bookstack_api_request_rejects_missing_token_pair(mocker, c):
+    """BookStack REST requests fail clearly when no token pair is configured"""
+    mocker.patch.object(
+        con,
+        "get_config",
+        side_effect=lambda v, default=None: {  # pylint: disable=unnecessary-lambda
+            "bookstack/base_url": "http://example.com",
+            "bookstack/api_key": "not-a-token-pair",  # pragma: allowlist secret
+            "connector/timeout": 5.0,
+        }.get(v, default),
+    )
+    mocker.patch.object(con.os, "getenv", return_value=None)
+
+    with pytest.raises(RuntimeError, match="not configured correctly"):
+        c.bookstack_api_request("GET", "/api/pages/47")
+    con.requests.request.assert_not_called()
+
+
 def test_bookstack_api_request_failure(mocker):
     """BookStack REST requests raise on non-success responses"""
     mocker.patch.object(
@@ -307,6 +363,7 @@ def test_bookstack_api_request_failure(mocker):
             "connector/timeout": 5.0,
         }.get(v, default),
     )
+    mocker.patch.object(con.os, "getenv", return_value=None)
     mocker.patch.object(
         con.requests,
         "request",
