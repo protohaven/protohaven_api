@@ -87,6 +87,69 @@ def test_set_tech_custom_fields(mocker):
     m.assert_called_with("13245", (152, "Sunday PM"), (148, "doing things"))
 
 
+def test_set_sign_in_recommendations(mocker):
+    """set_sign_in_recommendations writes the custom field through Neon."""
+    mocker.patch.object(n.neon_base, "set_custom_fields", return_value={"status": "OK"})
+    assert n.set_sign_in_recommendations("123", "opted out 2025-01-01") == {
+        "status": "OK"
+    }
+    n.neon_base.set_custom_fields.assert_called_once_with(
+        "123", (170, "opted out 2025-01-01")
+    )
+
+
+def test_cache_sign_in_recommendations_local(mocker):
+    """Local cache updates happen in-place without a Neon lookup."""
+    member = mocker.MagicMock()
+    accounts = {"123": member}
+    cache = mocker.MagicMock()
+    cache.get.return_value = accounts
+    mocker.patch.object(n, "get_config", return_value=False)
+    mocker.patch.object(n, "cache", cache)
+
+    n.cache_sign_in_recommendations("a@b.com", 123, "STATE")
+
+    member.set_sign_in_recommendations.assert_called_once_with("STATE")
+    cache.get.assert_called_once_with("a@b.com", {}, fetch_if_missing=False)
+    cache.__setitem__.assert_called_once_with("a@b.com", accounts)
+
+
+def test_cache_sign_in_recommendations_cache_server_async(mocker):
+    """Cache server mode dispatches the update without blocking the caller."""
+    mocker.patch.object(n, "get_config", return_value=True)
+    thread = mocker.patch.object(n.threading, "Thread")
+
+    n.cache_sign_in_recommendations("a@b.com", 123, "STATE")
+
+    thread.assert_called_once_with(
+        target=n._cache_server_set_sign_in_recommendations,
+        daemon=True,
+        args=("a@b.com", "123", "STATE"),
+    )
+    thread.return_value.start.assert_called_once()
+
+
+def test_cache_server_set_sign_in_recommendations(mocker):
+    """The async cache server helper sends the expected request."""
+    connector = mocker.patch.object(n, "get_connector")
+    connector.return_value.cache_server_request.return_value = {"status": "OK"}
+
+    n._cache_server_set_sign_in_recommendations("a@b.com", 123, "STATE")
+
+    connector.return_value.cache_server_request.assert_called_once_with(
+        "/set_sign_in_recommendations",
+        {"key": "a@b.com", "neon_id": "123", "value": "STATE"},
+    )
+
+
+def test_cache_server_set_sign_in_recommendations_best_effort(mocker):
+    """Cache server failures do not escape the sign-in flow."""
+    connector = mocker.patch.object(n, "get_connector")
+    connector.return_value.cache_server_request.side_effect = RuntimeError("down")
+
+    n._cache_server_set_sign_in_recommendations("a@b.com", 123, "STATE")
+
+
 def test_account_cache_case_insensitive(mocker):
     """Confirm that lookups are case insensitive, and that non-string
     types are handled safely"""
@@ -195,6 +258,53 @@ def test_account_cache_miss_inactive(mocker):
     assert c["asdf"][123].account_current_membership_status == "Active"
 
 
+@pytest.mark.parametrize(
+    "email",
+    [
+        "hello+testmember@protohaven.org\\",
+        'hello"testmember@protohaven.org',
+        "hello testmember@protohaven.org",
+        "hello,testmember@protohaven.org",
+        "hello(testmember)@protohaven.org",
+        "hello[testmember]@protohaven.org",
+        "hello<testmember>@protohaven.org",
+        "hello:testmember@protohaven.org",
+    ],
+)
+def test_account_cache_get_forbidden_chars_skip_neon_search(mocker, email):
+    """Invalid email characters cause Neon search 500s, so treat them as misses."""
+    search = mocker.patch.object(
+        n,
+        "search_members_by_email",
+        side_effect=AssertionError("Neon search should not be called"),
+    )
+    c = n.AccountCache()
+
+    assert c.get(email, {}) == {}
+    with pytest.raises(KeyError):
+        c[email]
+    search.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "email",
+    [
+        "foo_bar@example.com",
+        "first.last+tag@example.com",
+        "user@sub.example.com",
+        "O'Brien@example.com",
+        "foo!bar@example.com",
+    ],
+)
+def test_account_cache_get_valid_email_search(mocker, email):
+    """Valid email characters should still reach the Neon search fallback."""
+    search = mocker.patch.object(n, "search_members_by_email", return_value=[])
+    c = n.AccountCache()
+
+    assert c.get(email, {}) == {}
+    search.assert_called_once_with(email, fields=c.FIELDS, fetch_memberships=False)
+
+
 def test_account_update_causes_cache_hit(mocker):
     """Confirm that a call to update() fills the cache and does not require
     a Neon lookup upon fetch"""
@@ -215,6 +325,135 @@ def test_account_update_causes_cache_hit(mocker):
     c.update(want)
     assert c.get(want.email) == {123: want}
     assert c[want.email] == {123: want}
+
+
+def test_account_cache_indexes_discord_user(mocker):
+    """AccountCache.update should index accounts by Discord username."""
+    want = mocker.MagicMock(
+        email="asdf",
+        fname="foo",
+        lname="bar",
+        neon_id=123,
+        account_current_membership_status="Active",
+        discord_user="Ada",
+    )
+    mocker.patch.object(
+        n,
+        "search_members_by_email",
+        side_effect=AssertionError("should never be called"),
+    )
+    c = n.AccountCache()
+    c.update(want)
+
+    assert c.get_by_discord_user("Ada") == {123: want}
+    assert c.get_by_discord_user("ada") == {123: want}
+    assert c.get_by_discord_user("nobody") == {}
+
+
+def test_cached_get_by_discord_user_local(mocker):
+    """cached_get_by_discord_user uses local cache when cache server is disabled."""
+    mocker.patch.object(n, "get_config", return_value=False)
+    cache = mocker.patch.object(n, "cache")
+    cache.get_by_discord_user.return_value = {"123": "member"}
+
+    assert n.cached_get_by_discord_user("Ada") == {"123": "member"}
+    cache.get_by_discord_user.assert_called_once_with("Ada")
+
+
+def test_cached_get_by_discord_user_cache_server(mocker):
+    """cached_get_by_discord_user uses the cache server when enabled."""
+    mocker.patch.object(n, "get_config", return_value=True)
+    connector = mocker.patch.object(n, "get_connector")
+    connector.return_value.cache_server_request.return_value = {
+        "123": {
+            "neon_raw_data": {},
+            "neon_search_data": {},
+            "neon_membership_data": None,
+            "airtable_bio_data": {},
+        }
+    }
+
+    result = n.cached_get_by_discord_user("Ada")
+
+    connector.return_value.cache_server_request.assert_called_once_with(
+        "/get_by_discord_user", {"discord_user": "Ada"}
+    )
+    assert set(result) == {"123"}
+    assert result["123"].neon_raw_data == {}
+
+
+def test_cached_get_fetch_if_missing_disabled(mocker):
+    """cached_get with fetch_if_missing=False must not fall back to Neon"""
+    mocker.patch.object(n, "get_config", return_value=False)
+    cache = mocker.patch.object(n, "cache")
+    cache.get.return_value = {}
+
+    assert n.cached_get("a@b.com", fetch_if_missing=False) == {}
+    cache.get.assert_called_once_with("a@b.com", {}, fetch_if_missing=False)
+
+
+def test_cached_get_fetch_if_missing_enabled(mocker):
+    """cached_get with fetch_if_missing=True uses the cache miss fallback"""
+    mocker.patch.object(n, "get_config", return_value=False)
+    cache = mocker.patch.object(n, "cache")
+    cache.get.return_value = {"123": "member"}
+
+    assert n.cached_get("a@b.com", fetch_if_missing=True) == {"123": "member"}
+    cache.get.assert_called_once_with("a@b.com", {})
+
+
+def test_cached_membership_and_roles_active(mocker):
+    """Active accounts produce normalized status and deduped role names"""
+    mocker.patch.object(
+        n,
+        "cached_get",
+        return_value={
+            "1": mocker.MagicMock(
+                account_current_membership_status="Active",
+                roles=[{"name": "Instructor"}, {"name": "Shop Tech"}],
+            ),
+            "2": mocker.MagicMock(
+                account_current_membership_status="Inactive",
+                roles=[{"name": "Shop Tech"}],
+            ),
+        },
+    )
+
+    assert n.cached_membership_and_roles("a@b.com") == {
+        "membership_status": "active",
+        "roles": ["Instructor", "Shop Tech"],
+    }
+
+
+def test_cached_membership_and_roles_guest(mocker):
+    """Missing accounts or email produce guest status and no roles"""
+    mocker.patch.object(n, "cached_get", return_value={})
+
+    assert n.cached_membership_and_roles("a@b.com") == {
+        "membership_status": "guest",
+        "roles": [],
+    }
+    assert n.cached_membership_and_roles("") == {
+        "membership_status": "guest",
+        "roles": [],
+    }
+
+
+def test_cached_membership_and_roles_no_membership_data_is_guest(mocker):
+    """Accounts without a membership status are guests, not inactive"""
+    mocker.patch.object(
+        n,
+        "cached_get",
+        return_value={
+            "1": mocker.MagicMock(account_current_membership_status=None, roles=[]),
+            "2": mocker.MagicMock(account_current_membership_status="", roles=[]),
+        },
+    )
+
+    assert n.cached_membership_and_roles("a@b.com") == {
+        "membership_status": "guest",
+        "roles": [],
+    }
 
 
 def test_account_cache_miss_keyerror(mocker):
@@ -277,3 +516,23 @@ def test_accounts_backup(mocker):
                 got
                 == '[{"a": "foo", "memberships": null}, {"a": "bar", "memberships": "baz"}]'
             )
+
+
+def test_accounts_backup_limit(mocker):
+    mocker.patch.object(
+        n,
+        "search_all_members",
+        return_value=[
+            mocker.MagicMock(neon_raw_data={"a": "foo"}, neon_membership_data=None),
+            mocker.MagicMock(neon_raw_data={"a": "bar"}, neon_membership_data="baz"),
+            mocker.MagicMock(neon_raw_data={"a": "qux"}, neon_membership_data=None),
+        ],
+    )
+    with tempfile.TemporaryDirectory() as d:
+        dest = Path(d) / "out.tar.gz"
+        sz = n.accounts_backup(dest, limit=1)
+        assert sz > 0
+
+        with tarfile.open(dest, "r:gz") as tar:
+            got = tar.extractfile("accounts.json").read().decode("utf8")
+            assert got == '[{"a": "foo", "memberships": null}]'

@@ -237,17 +237,16 @@ def test_check_empty_shifts(ctx: QAContext):
     assert_log_contains(result.text, ["has nobody on duty"])
 
 
-# Only writable Schedule table fields should be sent to NocoDB. Lookup fields
-# (e.g. "Name (from Class)") and system fields ("Id", "nc_order") are derived
-# or maintained by the database and reject inserts when included explicitly.
+# Only writable non-template Schedule fields should be passed through here.
+# Class Template fields are copied by append_classes_to_schedule() from the
+# template reference, and system fields ("Id", "nc_order") are maintained by
+# the database and reject inserts when included explicitly.
 _SCHEDULE_WRITABLE_FIELDS = {
-    "Class",
     "Sessions",
     "Email",
     "Instructor",
     "Confirmed",
     "Rejected",
-    "Neon ID",
     "Event ID",
     "Supply State",
     "Instructor ID",
@@ -303,7 +302,10 @@ def _create_class_event(
     fields = {k: v for k, v in raw["fields"].items() if k in _SCHEDULE_WRITABLE_FIELDS}
     fields.update(
         {
-            "Neon ID": event_id,
+            airtable.CLASS_TEMPLATE_REF_KEY: (
+                airtable_fixture.class_template_ref_for_schedule_row(raw["fields"])
+            ),
+            "Event ID": event_id,
             "Sessions": start.isoformat(),
             "Confirmed": tznow().isoformat(),
             "Rejected": "",
@@ -501,11 +503,6 @@ def test_membership_val(ctx: QAContext):
     now = tznow()
     ids = []
 
-    # Active membership with no end date.
-    acct = neon_fixture.create_mock_account(ctx, "membership-val-no-end")
-    neon_fixture.create_membership(acct.neon_id, now, None, term_unit="LIFE")
-    ids.append(acct.neon_id)
-
     # Shop Tech membership without the API server role.
     acct = neon_fixture.create_mock_account(ctx, "membership-val-shop-tech")
     neon_fixture.create_membership(
@@ -550,7 +547,6 @@ def test_membership_val(ctx: QAContext):
         result.text,
         [
             "validation problems found",
-            "no end date",
             "Needs role Shop Tech",
             "Mismatch between Income based rate",
         ],

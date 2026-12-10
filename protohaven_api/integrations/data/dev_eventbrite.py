@@ -37,7 +37,8 @@ def post_event(org_id):  # pylint: disable=unused-argument
     return {"id": event_id}
 
 
-@app.route("/events/<evt_id>", methods=["GET", "DELETE"])
+@app.route("/events/<evt_id>", methods=["GET"])
+@app.route("/events/<evt_id>/", methods=["DELETE"])
 def event(evt_id):
     """Mock single event fetch and deletion"""
     if request.method == "DELETE":

@@ -36,16 +36,20 @@
 	let admin = false;
 	let user: WhoAmI | null = null;
 	let activeTab = 'cal';
+	let login_href = 'http://api.protohaven.org/login?referrer=/techs';
 	$: page_title = `Techs Dashboard: ${tab_titles[activeTab] || 'Cal'}`;
 	onMount(() => {
 		activeTab = (window.location.hash || '#cal').substring(1).trim();
+		login_href = `http://api.protohaven.org/login?referrer=${encodeURIComponent(
+			'/techs' + window.location.search + window.location.hash
+		)}`;
 		const urlParams = new URLSearchParams(window.location.search);
 		let e = urlParams.get('email');
 		if (!e) {
 			promise = get('/whoami')
 				.then((d) => {
 					admin = (d.roles || []).some((role: string) =>
-						['Tech Lead', 'Education Lead', 'Admin', 'Board Member', 'Staff'].includes(role)
+						['Shop Tech Lead', 'Education Lead', 'Admin', 'Staff'].includes(role)
 					);
 					user = d;
 				})
@@ -85,6 +89,18 @@
 			<NavLink href="https://protohaven.org/injury" target="_blank">Injury Report</NavLink>
 		</NavItem>
 		<NavItem>
+			<NavLink
+				href="https://form.asana.com/?k=syF2O04JfU-Z82q6NcEJKg&d=1199692158232291"
+				target="_blank">Purchase Requests</NavLink
+			>
+		</NavItem>
+		<NavItem>
+			<NavLink
+				href="https://form.asana.com/?k=451Hcri9SaktORnZKKj63w&d=1199692158232291"
+				target="_blank">Phone Message Form</NavLink
+			>
+		</NavItem>
+		<NavItem>
 			<NavLink href="https://wiki.protohaven.org/shelves/shop-techs" target="_blank">Wiki</NavLink>
 		</NavItem>
 		<NavItem>
@@ -92,7 +108,7 @@
 				<Spinner />
 			{:then}
 				{#if !user || !user.fullname}
-					<NavLink href="http://api.protohaven.org/login?referrer=/techs">Login</NavLink>
+					<NavLink href={login_href}>Login</NavLink>
 				{:else}
 					<NavLink href="/logout">{user.fullname} (Logout)</NavLink>
 				{/if}

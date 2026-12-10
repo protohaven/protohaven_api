@@ -5,6 +5,7 @@ import json
 import pytest
 
 from protohaven_api.integrations.data import connector as con
+from protohaven_api.integrations.data import dev_connector as devcon
 
 
 @pytest.fixture(name="c")
@@ -63,6 +64,33 @@ def test_airtable_read_max_retries(c):
         c.db_request("GET", "tools_and_equipment", "tools")
 
 
+def test_airtable_write_read_timeout_retries_when_requested(mocker, c):
+    """Write requests retry read timeouts only when explicitly requested"""
+    con.requests.request.side_effect = [
+        con.requests.exceptions.ReadTimeout("Whoopsie"),
+        mocker.MagicMock(status_code=200, content=json.dumps({"id": "rec1"})),
+    ]
+    status, content = c.db_request(
+        "POST",
+        "people",
+        "sign_ins",
+        data={"records": []},
+        retry_timeouts=True,
+    )
+    assert status == 200
+    assert content == {"id": "rec1"}
+    con.time.sleep.assert_called_once()
+
+
+def test_airtable_write_read_timeout_raises_by_default(c):
+    """Write requests do not retry read timeouts without an explicit opt-in"""
+    con.requests.request.side_effect = [con.requests.exceptions.ReadTimeout("Whoopsie")]
+    with pytest.raises(con.requests.exceptions.ReadTimeout):
+        c.db_request("POST", "people", "sign_ins", data={"records": []})
+    assert con.requests.request.call_count == 1  # pylint: disable=no-member
+    con.time.sleep.assert_not_called()
+
+
 def test_airtable_meta_request(mocker, c):
     """Airtable schema metadata is fetched from the meta endpoint"""
     mocker.patch.object(
@@ -118,6 +146,29 @@ def test_neon_request_retry_success(mocker, c):
     con.time.sleep.assert_called()
 
 
+def test_neon_request_retry_success_after_read_timeout(mocker, c):
+    """ReadTimeout on a Neon request is retried."""
+    con.requests.request.side_effect = [
+        con.requests.exceptions.ReadTimeout("Whoopsie"),
+        mocker.Mock(status_code=200, json=lambda: "ok"),
+    ]
+    assert c.neon_request("api_key", "/other_endpoint") == "ok"
+    con.time.sleep.assert_called_once()
+
+
+def test_neon_request_read_timeout_limit(c):
+    """ReadTimeout is retried until the configured attempt limit is reached."""
+    con.requests.request.side_effect = [
+        con.requests.exceptions.ReadTimeout("Whoopsie"),
+        con.requests.exceptions.ReadTimeout("Whoopsie again"),
+        con.requests.exceptions.ReadTimeout("Last fail"),
+    ]
+    with pytest.raises(con.requests.exceptions.ReadTimeout):
+        c.neon_request("api_key", "/other_endpoint")
+    assert con.requests.request.call_count == 3  # pylint: disable=no-member
+    assert con.time.sleep.call_count == 2
+
+
 def test_bookstack_download(mocker, tmp_path, c):
     """Tests the bookstack_download method under happy path"""
     mocker.patch.object(
@@ -166,11 +217,11 @@ def test_bookstack_request_success(mocker):
     mocker.patch.object(
         con,
         "get_config",
-        side_effect=lambda v: {  # pylint: disable=unnecessary-lambda
+        side_effect=lambda v, default=None: {  # pylint: disable=unnecessary-lambda
             "bookstack/base_url": "http://example.com",
             "bookstack/api_key": "test-api-key",  # pragma: allowlist secret
             "connector/timeout": 5.0,
-        }.get(v),
+        }.get(v, default),
     )
     mock_request = mocker.patch.object(
         con.requests,
@@ -195,11 +246,11 @@ def test_bookstack_request_failure(mocker):
     mocker.patch.object(
         con,
         "get_config",
-        side_effect=lambda v: {  # pylint: disable=unnecessary-lambda
+        side_effect=lambda v, default=None: {  # pylint: disable=unnecessary-lambda
             "bookstack/base_url": "http://example.com",
             "bookstack/api_key": "test-api-key",  # pragma: allowlist secret
             "connector/timeout": 5.0,
-        }.get(v),
+        }.get(v, default),
     )
     mocker.patch.object(
         con.requests,
@@ -211,6 +262,61 @@ def test_bookstack_request_failure(mocker):
 
     with pytest.raises(RuntimeError) as exc_info:
         c.bookstack_request("GET", "/api/data")
+
+    assert "404: Not Found" in str(exc_info.value)
+
+
+def test_bookstack_api_request_success(mocker):
+    """BookStack REST requests use the standard Token authorization header"""
+    mocker.patch.object(
+        con,
+        "get_config",
+        side_effect=lambda v, default=None: {  # pylint: disable=unnecessary-lambda
+            "bookstack/base_url": "http://example.com",
+            "bookstack/api_key": "id:secret",  # pragma: allowlist secret
+            "connector/timeout": 5.0,
+        }.get(v, default),
+    )
+    mock_request = mocker.patch.object(
+        con.requests,
+        "request",
+        return_value=mocker.Mock(status_code=200, json=lambda: {"tags": []}),
+    )
+
+    c = con.Connector()
+    response = c.bookstack_api_request("PUT", "/api/pages/47", json={"tags": []})
+
+    mock_request.assert_called_once_with(
+        "PUT",
+        "http://example.com/api/pages/47",
+        headers={"Authorization": "Token id:secret"},
+        timeout=5.0,
+        json={"tags": []},
+    )
+    assert response == {"tags": []}
+
+
+def test_bookstack_api_request_failure(mocker):
+    """BookStack REST requests raise on non-success responses"""
+    mocker.patch.object(
+        con,
+        "get_config",
+        side_effect=lambda v, default=None: {  # pylint: disable=unnecessary-lambda
+            "bookstack/base_url": "http://example.com",
+            "bookstack/api_key": "id:secret",  # pragma: allowlist secret
+            "connector/timeout": 5.0,
+        }.get(v, default),
+    )
+    mocker.patch.object(
+        con.requests,
+        "request",
+        return_value=mocker.Mock(status_code=404, content="Not Found"),
+    )
+
+    c = con.Connector()
+
+    with pytest.raises(RuntimeError) as exc_info:
+        c.bookstack_api_request("PUT", "/api/pages/47", json={})
 
     assert "404: Not Found" in str(exc_info.value)
 
@@ -315,3 +421,82 @@ def test_cache_server_request_http_error(mocker):
     connector = con.Connector()
     with pytest.raises(RuntimeError, match="returned 500"):
         connector.cache_server_request("/get", {"key": "foo"})
+
+
+def test_parse_nocodb_tables():
+    """connector/nocodb_tables is parsed as a whitespace-tolerant CSV set."""
+    # pylint: disable=protected-access
+    assert con.Connector._parse_nocodb_tables(None) == set()
+    assert con.Connector._parse_nocodb_tables("") == set()
+    assert con.Connector._parse_nocodb_tables("sign_ins, tools") == {
+        "sign_ins",
+        "tools",
+    }
+    assert con.Connector._parse_nocodb_tables("people/sign_ins, sign_ins") == {
+        "people/sign_ins",
+        "sign_ins",
+    }
+
+
+def test_connector_db_format_routes_configured_tables(mocker):
+    """Connector routes configured table names to NocoDB, defaulting to Airtable."""
+    mocker.patch.object(
+        con,
+        "get_config",
+        side_effect={
+            "connector/timeout": 5.0,
+            "connector/backup_timeout": 300.0,
+            "connector/num_attempts": 3,
+            "connector/max_retry_delay_sec": 1.0,
+            "connector/nocodb_tables": "sign_ins, people/recertification",
+        }.get,
+    )
+
+    c = con.Connector()
+    assert c.db_format("people", "sign_ins") == "nocodb"
+    assert c.db_format("people", "recertification") == "nocodb"
+    assert c.db_format("people", "storage_agreements") == "airtable"
+    assert c.db_format() == "airtable"
+
+
+def test_connector_db_format_uses_db_mode_for_unlisted_tables(mocker):
+    """Unlisted tables follow general/db_mode instead of a hard-coded format."""
+    mocker.patch.object(
+        con,
+        "get_config",
+        side_effect={
+            "connector/timeout": 5.0,
+            "connector/backup_timeout": 300.0,
+            "connector/num_attempts": 3,
+            "connector/max_retry_delay_sec": 1.0,
+            "connector/nocodb_tables": "sign_ins",
+            "general/db_mode": "nocodb",
+        }.get,
+    )
+
+    c = con.Connector()
+    assert c.db_format("people", "sign_ins") == "nocodb"
+    assert c.db_format("people", "storage_agreements") == "nocodb"
+
+
+def test_dev_connector_db_format_ignores_nocodb_tables(mocker):
+    """DevConnector keeps the global db_mode behavior, ignoring per-table routing."""
+    mocker.patch.object(
+        con,
+        "get_config",
+        side_effect={
+            "connector/timeout": 5.0,
+            "connector/backup_timeout": 300.0,
+            "connector/num_attempts": 3,
+            "connector/max_retry_delay_sec": 1.0,
+            "connector/nocodb_tables": "sign_ins",
+        }.get,
+    )
+    mocker.patch.object(
+        devcon,
+        "get_config",
+        side_effect={"general/db_mode": "airtable"}.get,
+    )
+
+    c = devcon.DevConnector()
+    assert c.db_format("people", "sign_ins") == "airtable"

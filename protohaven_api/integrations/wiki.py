@@ -22,6 +22,23 @@ def get_tool_docs_summary():
     return get_connector().bookstack_request("GET", "/tool_docs_report")
 
 
+def get_page_tags(page_id: int) -> list[dict]:
+    """Fetch all tags for a BookStack page via the REST API."""
+    page = get_connector().bookstack_api_request("GET", f"/api/pages/{page_id}")
+    return page.get("tags") or []
+
+
+def update_page_tags(page_id: int, tags: list[dict]) -> dict:
+    """Replace all tags on a BookStack page via the REST API.
+
+    Callers are responsible for preserving any non-tool_code tags by
+    fetching the page first (see ``get_page_tags``).
+    """
+    return get_connector().bookstack_api_request(
+        "PUT", f"/api/pages/{page_id}", json={"tags": tags}
+    )
+
+
 def fetch_db_backup(dest: str) -> int:
     """Fetches a backup of the postgres DB for the wiki"""
     return get_connector().bookstack_download("/backups/dump_db", dest)

@@ -122,7 +122,58 @@ def test_log_sign_in(mocker):
     m = mocker.patch.object(s, "_apply_async")
 
     s.log_sign_in(data, result, {})
-    m.assert_called_once()
+    assert m.call_count == 2
+    assert m.call_args_list[0].args[0] == s.submit_airtable_signin
+    assert m.call_args_list[1].args[0] == s.submit_google_form
+    assert m.call_args_list[0].kwargs["args"] == m.call_args_list[1].kwargs["args"]
+
+
+def test_submit_airtable_signin_success(mocker):
+    """Airtable insertion success does not send a failure notification"""
+    evt = SignInEvent(
+        email="a@b.com",
+        dependent_info="none",
+        waiver_ack=True,
+        member_agreement_accepted=False,
+        referrer=None,
+        purpose="I'm a member, just signing in!",
+        am_member=True,
+        full_name="First Last",
+        clearances=[],
+        violations=[],
+        status="Active",
+    )
+    insert = mocker.patch.object(s.airtable, "insert_signin", return_value=(200, "ok"))
+    notify = mocker.patch.object(s, "notify_async")
+
+    s.submit_airtable_signin(evt)
+
+    insert.assert_called_once_with(evt.to_airtable())
+    notify.assert_not_called()
+
+
+def test_submit_airtable_signin_failure_notifies_and_raises(mocker):
+    """Airtable insertion failure raises and notifies staff"""
+    evt = SignInEvent(
+        email="a@b.com",
+        dependent_info="none",
+        waiver_ack=True,
+        member_agreement_accepted=False,
+        referrer=None,
+        purpose="I'm a member, just signing in!",
+        am_member=True,
+        full_name="First Last",
+        clearances=[],
+        violations=[],
+        status="Active",
+    )
+    mocker.patch.object(s.airtable, "insert_signin", return_value=(500, "boom"))
+    notify = mocker.patch.object(s, "notify_async")
+
+    with pytest.raises(RuntimeError, match="status 500"):
+        s.submit_airtable_signin(evt)
+
+    notify.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -385,22 +436,56 @@ def test_handle_notify_violations(mocker):
     s.handle_notify_violations(
         ["Overdue fees"], "Dana", "dana@example.com", "http://example.com"
     )
-    mock_notify_async.assert_called_once_with(MatchStr("Overdue fees"))
+    mock_notify_async.assert_called_once_with(
+        MatchStr("with 1 active policy violation")
+    )
+
+
+def test_format_violation_for_discord(mocker):
+    """Violations render as readable markdown, not raw Airtable records"""
+    violation = {
+        "id": "recCnEcYSYH0JhLeV",
+        "createdTime": "2026-11-16T22:30:27.000Z",
+        "fields": {
+            "Neon ID": 2252,
+            "Tag Number": 8,
+            "Accrued": 0,
+            "Daily Fee": 10,
+            "Relevant Sections": ["recdPZZG0EOeN8s81"],
+            "Evidence": [
+                {
+                    "url": "https://example.com/evidence.jpeg",
+                    "filename": "kWhUgB7.jpeg",
+                }
+            ],
+            "Instance #": 137,
+            "Calculation": "Tag #8 opened 2026-11-16T22:17:15.714Z (ID #137)",
+            "Section (from Relevant Sections)": [
+                "storage being used without paying for it"
+            ],
+        },
+    }
+    assert s._format_violation_for_discord(violation) == (
+        "**storage being used without paying for it**\n"
+        "- Details: Tag #8 opened 2026-11-16 17:17 ET (ID #137)\n"
+        "- Fees: $10/day · $0 accrued\n"
+        "- Evidence: [kWhUgB7.jpeg](https://example.com/evidence.jpeg)"
+    )
 
 
 def test_handle_announcements_recent_last_ack(mocker):
-    """Test announcements handling with a recent last_ack. Also test that survey responses are stripped"""
+    """Test announcements handling with a recent last_ack"""
     mocker.patch.object(
         s.airtable.cache,
         "announcements_after",
         return_value=[
-            {"name": "a", "Sign-In Survey Responses": [1, 2, 3]},
+            {"Title": "a", "Message": "msg"},
         ],
     )
     assert s.handle_announcements(
         "2025-02-01T00:00:00Z", [], ["General"], False, False
     ) == [
-        {"name": "a"},
+        {"Title": "a", "Message": "msg"},
     ]
 
 
@@ -516,14 +601,17 @@ def test_handle_waiver_checks_expiration(mocker):
 def test_as_guest_no_referrer(mocker):
     """Guest data with no referrer is omitted from form submission"""
     m = mocker.patch.object(s, "_apply_async")
+    cached_get = mocker.patch.object(s.neon, "cached_get", return_value={})
     got = s.as_guest({"person": "guest", "email": "a@b.com", "waiver_ack": True})
     assert got["waiver_signed"] == True
+    cached_get.assert_called_once_with("a@b.com", fetch_if_missing=False)
     m.assert_not_called()
 
 
 def test_as_guest_referrer(mocker):
     """Guest sign in with referrer data is submitted"""
     m = mocker.patch.object(s, "_apply_async")
+    mocker.patch.object(s.neon, "cached_get", return_value={})
     s.as_guest(
         {
             "person": "guest",
@@ -536,6 +624,47 @@ def test_as_guest_referrer(mocker):
     m.assert_called()
 
 
+def test_as_guest_referrer_logs_cached_clearances(mocker):
+    """Guest sign-in clearances from the accounts cache are recorded"""
+    mocker.patch.object(
+        s.neon,
+        "cached_get",
+        return_value={
+            "123": mocker.MagicMock(
+                neon_id="123", company_id="456", clearances=["Woodshop"]
+            )
+        },
+    )
+    log = mocker.patch.object(s, "log_sign_in")
+    data = {
+        "person": "guest",
+        "waiver_ack": True,
+        "referrer": "TEST",
+        "email": "a@b.com",
+        "dependent_info": "DEP_INFO",
+    }
+    s.as_guest(data)
+    log.assert_called_once_with(data, mocker.ANY, {"clearances": ["Woodshop"]})
+
+
+def test_guest_clearances_dedupes_and_skips_companies(mocker):
+    """Guest clearances are collected from individual accounts only"""
+    individual = mocker.MagicMock(
+        neon_id="123", company_id="456", clearances=["Woodshop", "Woodshop", ""]
+    )
+    company = mocker.MagicMock(neon_id="789", company_id="789", clearances=["Laser"])
+    mocker.patch.object(
+        s.neon, "cached_get", return_value={"123": individual, "789": company}
+    )
+    assert s._guest_clearances("a@b.com") == ["Woodshop"]
+
+
+def test_guest_clearances_cache_lookup_failure(mocker):
+    """Guest clearances are optional and must not block sign-in"""
+    mocker.patch.object(s.neon, "cached_get", side_effect=RuntimeError("boom"))
+    assert s._guest_clearances("a@b.com") == []
+
+
 def test_as_member_notfound(mocker):
     """Ensure form does not get called if member not found"""
     m = mocker.patch.object(s, "_apply_async")
@@ -544,7 +673,6 @@ def test_as_member_notfound(mocker):
         {
             "person": "member",
             "waiver_ack": True,
-            "referrer": "TEST",
             "email": "a@b.com",
             "dependent_info": "DEP_INFO",
         },
@@ -560,6 +688,7 @@ def test_as_member_notfound(mocker):
         "waiver_signed": False,
         "neon_id": "",
         "reservations": [],
+        "recommendations": [],
         "nfc_token_ids": [],
         "wrong_time": False,
         "wrong_time_window": "",
@@ -701,7 +830,9 @@ def test_as_member_violations(mocker):
         {"fields": {"Neon ID": "12345", "Notes": "This one is shown"}}
     ]
     s.notify_async.assert_called_with(
-        "[First (a@b.com)](https://protohaven.app.neoncrm.com/admin/accounts/12345) just signed in at the front desk with violations: `[{'fields': {'Neon ID': '12345', 'Notes': 'This one is shown'}}]` ([wiki](https://wiki.protohaven.org/books/it-maintenance/"
+        "[First (a@b.com)](https://protohaven.app.neoncrm.com/admin/accounts/12345) just signed in at the front desk with 1 active policy violation:\n"
+        "**Policy violation**\n- Notes: This one is shown\n"
+        "([wiki](https://wiki.protohaven.org/books/it-maintenance/"
         "page/membership-validation))\n"
     )
 
@@ -799,6 +930,62 @@ def test_as_member_duplicates(mocker):
     )
 
 
+def test_duplicate_account_selection_prefers_active_with_clearances(mocker):
+    """When duplicate active accounts share an email, prefer the one with clearances"""
+    mocker.patch.object(s, "notify_async")
+    clear = mocker.MagicMock(
+        neon_id="clear",
+        company_id="other",
+        account_current_membership_status="Active",
+        clearances=["Clearance A"],
+        account_automation_ran="",
+    )
+    no_clear = mocker.MagicMock(
+        neon_id="no_clear",
+        company_id="other",
+        account_current_membership_status="Active",
+        clearances=[],
+        account_automation_ran="",
+    )
+    mocker.patch.object(
+        s.neon, "cached_get", return_value={"clear": clear, "no_clear": no_clear}
+    )
+
+    got, deferred = s.get_member_and_activation_state("a@b.com")
+
+    assert got == clear
+    assert deferred is False
+
+
+def test_duplicate_account_selection_prefers_active_over_inactive_with_clearances(
+    mocker,
+):
+    """Active membership status is more important than clearances on an old account"""
+    mocker.patch.object(s, "notify_async")
+    active = mocker.MagicMock(
+        neon_id="active",
+        company_id="other",
+        account_current_membership_status="Active",
+        clearances=[],
+        account_automation_ran="",
+    )
+    inactive = mocker.MagicMock(
+        neon_id="inactive",
+        company_id="other",
+        account_current_membership_status="Inactive",
+        clearances=["Clearance A"],
+        account_automation_ran="",
+    )
+    mocker.patch.object(
+        s.neon, "cached_get", return_value={"active": active, "inactive": inactive}
+    )
+
+    got, deferred = s.get_member_and_activation_state("a@b.com")
+
+    assert got == active
+    assert deferred is False
+
+
 def test_as_member_announcements_ok(mocker):
     """Test that form submission triggers and announcements are returned when OK member logs in"""
     m = mocker.patch.object(s, "_apply_async")
@@ -853,29 +1040,113 @@ def test_as_member_announcements_ok(mocker):
             "Title": "test Announcement",
         }
     ]
-    m.assert_called_with(
-        s.submit_forms,
-        args=(
-            SignInEvent(
-                email="a@b.com",
-                dependent_info="DEP_INFO",
-                waiver_ack=True,
-                member_agreement_accepted=False,
-                referrer=None,
-                purpose="I'm a member, just signing in!",
-                am_member=True,
-                full_name="First Last",
-                clearances=["Clearance A", "Clearance B"],
-                violations=[],
-                status="Active",
-            ),
-        ),
+    expected = SignInEvent(
+        email="a@b.com",
+        dependent_info="DEP_INFO",
+        waiver_ack=True,
+        member_agreement_accepted=False,
+        referrer=None,
+        purpose="I'm a member, just signing in!",
+        am_member=True,
+        full_name="First Last",
+        clearances=["Clearance A", "Clearance B"],
+        violations=[],
+        status="Active",
+    )
+    m.assert_any_call(s.submit_google_form, args=(expected,))
+    m.assert_any_call(s.submit_airtable_signin, args=(expected,))
+
+
+def test_as_member_recommendations(mocker):
+    """Recommendations are returned from the Eventbrite cache with member clearances."""
+    apply_async = mocker.patch.object(s, "_apply_async")
+    mocker.patch.object(s, "notify_async")
+    mocker.patch.object(s, "tznow", return_value=d(0))
+    mocker.patch.object(
+        s.neon,
+        "cache",
+        {
+            "a@b.com": {
+                12345: mocker.MagicMock(
+                    neon_id=12345,
+                    company_id=12346,
+                    account_current_membership_status="Active",
+                    roles=[],
+                    fname="First",
+                    lname="Last",
+                    clearances=["SBL: Sandblaster"],
+                    account_automation_ran="",
+                    waiver_accepted=(None, None),
+                    member_agreement_accepted=(None, None),
+                    announcements_acknowledged=None,
+                    event_discount_pct=mocker.MagicMock(return_value=20),
+                ),
+            }
+        },
+    )
+    mocker.patch.object(s.airtable.cache, "announcements_after", return_value=[])
+    mocker.patch.object(s.airtable.cache, "violations_for", return_value=[])
+    mocker.patch.object(
+        s,
+        "handle_recommendations",
+        return_value=[{"id": "1", "name": "Recommended"}],
+    )
+    mocker.patch.object(s.eauto, "build_recommendation_state", return_value="STATE")
+    mocker.patch.object(s.neon, "set_sign_in_recommendations")
+    cache_update = mocker.patch.object(s.neon, "cache_sign_in_recommendations")
+
+    rep = s.as_member(
+        {
+            "person": "member",
+            "waiver_ack": True,
+            "email": "a@b.com",
+            "dependent_info": "DEP_INFO",
+        },
+        mocker.MagicMock(),
+    )
+    assert rep["recommendations"] == [{"id": "1", "name": "Recommended"}]
+    s.handle_recommendations.assert_called_once_with(
+        "a@b.com",
+        ["SBL: Sandblaster"],
+        discount_pct=20,
+        now=d(0),
+        recommendation_state=mocker.ANY,
+    )
+    s.eauto.build_recommendation_state.assert_called_once_with(
+        rep["recommendations"], now=d(0)
+    )
+    apply_async.assert_any_call(s.neon.set_sign_in_recommendations, (12345, "STATE"))
+    cache_update.assert_called_once_with("a@b.com", 12345, "STATE")
+
+
+def test_as_guest_recommendations(mocker):
+    """Guest recommendations use cached guest clearances when available."""
+    mocker.patch.object(
+        s.neon,
+        "cached_get",
+        return_value={
+            "123": mocker.MagicMock(
+                neon_id="123", company_id="456", clearances=["SBL: Sandblaster"]
+            )
+        },
+    )
+    mocker.patch.object(s, "tznow", return_value=d(0))
+    mocker.patch.object(
+        s,
+        "handle_recommendations",
+        return_value=[{"id": "9", "name": "Guest Class"}],
+    )
+
+    got = s.as_guest({"person": "guest", "email": "a@b.com", "waiver_ack": True})
+    assert got["recommendations"] == [{"id": "9", "name": "Guest Class"}]
+    s.handle_recommendations.assert_called_once_with(
+        "a@b.com", ["SBL: Sandblaster"], now=d(0)
     )
 
 
 def test_as_member_announcements_exception(mocker):
-    """Test that form submission triggers even if announcement gathering
-    raises an exception"""
+    """Test that form submission triggers and retains clearances even if
+    announcement gathering raises an exception"""
     m = mocker.patch.object(s, "_apply_async")
     mocker.patch.object(s, "notify_async")
     mocker.patch.object(s, "tznow", return_value=d(0))
@@ -889,7 +1160,8 @@ def test_as_member_announcements_exception(mocker):
                     account_current_membership_status="Active",
                     roles=[{"name": "Shop Tech"}],
                     fname="First",
-                    clearances=[],
+                    lname="Last",
+                    clearances=["Clearance A"],
                     account_automation_ran="",
                     waiver_accepted=(None, None),
                     member_agreement_accepted=(None, None),
@@ -913,7 +1185,21 @@ def test_as_member_announcements_exception(mocker):
     )
     assert rep["status"] == "Active"
     assert rep["announcements"] == []
-    m.assert_called_with(s.submit_forms, args=mocker.ANY)
+    expected = SignInEvent(
+        email="a@b.com",
+        dependent_info="DEP_INFO",
+        waiver_ack=True,
+        member_agreement_accepted=False,
+        referrer=None,
+        purpose="I'm a member, just signing in!",
+        am_member=True,
+        full_name="First Last",
+        clearances=["Clearance A"],
+        violations=[],
+        status="Active",
+    )
+    m.assert_any_call(s.submit_google_form, args=(expected,))
+    m.assert_any_call(s.submit_airtable_signin, args=(expected,))
 
 
 def test_as_member_company_id(mocker):

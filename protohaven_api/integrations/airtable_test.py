@@ -194,6 +194,34 @@ def test_get_announcements_after(mocker, tc):
         assert not got
 
 
+def test_get_announcements_after_only_returns_display_fields(mocker):
+    """Announcement rows are reduced to the fields shown by the sign-in page"""
+    ac = a.AirtableCache()
+    ac["announcements"] = [
+        {
+            "fields": {
+                "Published": "2024-04-01",
+                "Roles": ["role1"],
+                "Title": "Notice",
+                "Message": "Hello",
+                "Extra": "not for the kiosk",
+            },
+            "id": "123",
+        }
+    ]
+    mocker.patch.object(a, "tznow", return_value=safe_parse_datetime("2024-04-02"))
+
+    got = list(
+        ac.announcements_after(
+            safe_parse_datetime("2024-03-14"),
+            ["role1"],
+            [],
+        )
+    )
+
+    assert got == [{"Title": "Notice", "Message": "Hello"}]
+
+
 def test_get_storage_violations():
     """Test checking member for storage violations"""
     account_id = "123"
@@ -214,7 +242,7 @@ def test_get_storage_violations():
 def test_create_fees_batched(mocker):
     """Ensure that create_fees does not overload insert_records' max
     batch size"""
-    m = mocker.patch.object(a, "_refid", side_effect=lambda x: x)
+    m = mocker.patch.object(a, "_refid", side_effect=lambda x, base, tbl: x)
     m = mocker.patch.object(a, "insert_records", return_value="ok")
     a.create_fees([["123", 5, 1] for i in range(20)])
     assert len(m.mock_calls) == 2
@@ -250,7 +278,7 @@ def test_get_forecast_overrides(mocker):
         },
     ]
 
-    mocker.patch.object(a, "get_all_records", return_value=mock_records)
+    mocker.patch.object(a, "_forecast_override_records", return_value=mock_records)
 
     # Test with PII
     got = list(a.get_forecast_overrides(include_pii=True))
@@ -264,6 +292,78 @@ def test_get_forecast_overrides(mocker):
     assert got == [
         ("2025-01-01 AM", ("rec1", ["One", "Two"], "2025-01-01")),
         ("2025-01-02 PM", ("rec2", ["Three"], "2025-01-02")),
+    ]
+
+
+def test_get_forecast_override(mocker):
+    """Forecast override lookup returns the current record id and Last Modified"""
+    mocker.patch.object(
+        a,
+        "get_all_records_between",
+        return_value=[
+            {
+                "id": "rec1",
+                "fields": {
+                    "Shift Start": d(0, h=10).isoformat(),
+                    "Last Modified": "2025-01-01",
+                },
+            },
+            {
+                "id": "rec2",
+                "fields": {
+                    "Shift Start": d(1, h=16).isoformat(),
+                    "Last Modified": "2025-01-02",
+                },
+            },
+        ],
+    )
+
+    assert a.get_forecast_override("2025-01-01", "AM") == ("rec1", "2025-01-01")
+    assert a.get_forecast_override("2025-01-02", "PM") == ("rec2", "2025-01-02")
+    assert a.get_forecast_override("2025-01-01", "PM") is None
+
+
+def test_forecast_override_records_unbounded_projects_fields(mocker):
+    """Unbounded override reads still request only the fields they need."""
+    get_all = mocker.patch.object(a, "get_all_records", return_value=[])
+    apply_fields = mocker.patch.object(a, "_apply_fields_param")
+
+    assert a._forecast_override_records(include_pii=True) == []
+
+    assert apply_fields.call_args.args[:2] == (
+        "people",
+        "shop_tech_forecast_overrides",
+    )
+    assert apply_fields.call_args.args[3] == [
+        "Shift Start",
+        "Override",
+        "Last Modified",
+        "Last Modified By",
+    ]
+    assert get_all.call_args.args[:2] == (
+        "people",
+        "shop_tech_forecast_overrides",
+    )
+    assert get_all.call_args.args[2] == {}
+
+
+def test_forecast_override_records_bounded_uses_range(mocker):
+    """Bounded override reads go through the date-range query path."""
+    get_between = mocker.patch.object(a, "get_all_records_between", return_value=[])
+
+    assert a._forecast_override_records(d(0), d(1), include_pii=False) == []
+
+    assert get_between.call_args.args[:4] == (
+        "people",
+        "shop_tech_forecast_overrides",
+        d(0),
+        d(1),
+    )
+    assert get_between.call_args.kwargs["field"] == "Shift Start"
+    assert get_between.call_args.kwargs["fields"] == [
+        "Shift Start",
+        "Override",
+        "Last Modified",
     ]
 
 
@@ -335,35 +435,35 @@ def test_from_schedule(mocker):
     mock_row = {
         "id": "rec123",
         "fields": {
-            "Class": ["cls789"],
-            "Hours (from Class)": [3],
+            "Hours": [3],
             "Sessions": f"{d(6, 10).isoformat()},{d(7, 10).isoformat()}",
-            "Neon ID": "neon456",
-            "Name (from Class)": ["Test Class"],
-            "Period (from Class)": [7],
-            "Capacity (from Class)": [20],
+            "Event ID": "neon456",
+            "Name": ["Test Class"],
+            "Period": [7],
+            "Capacity": [20],
             "Supply State": "In stock",
-            "Name (from Area) (from Class)": ["Woodshop", "Metalshop"],
+            "Name (from Area)": "Woodshop, Metalshop",
             "Confirmed": d(0).isoformat(),
             "Rejected": None,
-            "Image Link (from Class)": ["https://example.com/image.jpg"],
-            "Form Name (from Clearance) (from Class)": ["Safety Training"],
-            "Price (from Class)": [100],
+            "Image Link": ["https://example.com/image.jpg"],
+            "Form Name (from Clearance)": "Safety Training, TLY",
+            "Price": [100],
             "Email": "instructor@example.com",
             "Instructor": "John Doe",
             "Volunteer": False,
-            "Summary (max 140 chars) (from Class)": ["Summary"],
-            "Short Description (from Class)": ["A short description"],
-            "What you Will Create (from Class)": ["A wooden box"],
-            "What to Bring/Wear (from Class)": ["Safety glasses"],
-            "Clearances Earned (from Class)": ["Woodshop clearance"],
-            "Age Requirement (from Class)": ["18+"],
+            "Summary (max 140 chars)": ["Summary"],
+            "Short Description": ["A short description"],
+            "What you Will Create": ["A wooden box"],
+            "What to Bring/Wear": ["Safety glasses"],
+            "Clearances Earned": ["Woodshop clearance"],
+            "Age Requirement": ["18+"],
+            "Published": [False],
         },
     }
 
     result = a.ScheduledClass.from_schedule(mock_row)
     assert result.schedule_id == "rec123"
-    assert result.class_id == "cls789"
+    assert result.class_id == "Test Class"
     assert result.event_id == "neon456"
     assert result.name == "Test Class"
     assert result.hours == [3, 3]
@@ -375,11 +475,12 @@ def test_from_schedule(mocker):
     assert result.confirmed == d(0)
     assert result.rejected is None
     assert result.image_link == "https://example.com/image.jpg"
-    assert result.clearances == ["Safety Training"]
+    assert result.clearances == ["Safety Training", "TLY"]
     assert result.price == 100
     assert result.instructor_email == "instructor@example.com"
     assert result.instructor_name == "John Doe"
     assert result.volunteer is False
+    assert result.published is False
     expected_sessions = [(d(6, 10), d(6, 13)), (d(7, 10), d(7, 13))]
     assert result.sessions == expected_sessions
     assert result.description == {
@@ -439,20 +540,19 @@ def _scheduled_class():
         {
             "id": "rec123",
             "fields": {
-                "Class": ["cls1"],
-                "Hours (from Class)": [3],
+                "Hours": [3],
                 "Sessions": d(6, 10).isoformat(),
-                "Neon ID": "neon1",
-                "Name (from Class)": ["Woodworking Basics"],
-                "Period (from Class)": [7],
-                "Capacity (from Class)": [6],
+                "Event ID": "neon1",
+                "Name": ["Woodworking Basics"],
+                "Period": [7],
+                "Capacity": [6],
                 "Supply State": "In stock",
-                "Name (from Area) (from Class)": ["Woodshop"],
+                "Name (from Area)": "Woodshop",
                 "Confirmed": None,
                 "Rejected": None,
-                "Image Link (from Class)": ["https://img.example/x.jpg"],
-                "Form Name (from Clearance) (from Class)": ["SBL", "NonToolClearance"],
-                "Price (from Class)": [100],
+                "Image Link": ["https://img.example/x.jpg"],
+                "Form Name (from Clearance)": "SBL, NonToolClearance",
+                "Price": [100],
                 "Email": "INSTRUCTOR@example.com",
                 "Instructor": "Jane Doe",
                 "Volunteer": True,
@@ -514,11 +614,11 @@ def test_prefill_form(mocker):
 
 
 def test_get_class_automation_schedule_raw(mocker):
-    """Raw schedule skips unlinked rows and optionally includes rejected rows"""
+    """Raw schedule skips rows without Sessions and optionally includes rejected rows"""
     rows = [
+        {"fields": {"Sessions": d(6, 10).isoformat()}},
+        {"fields": {"Sessions": d(7, 10).isoformat(), "Rejected": "2025-01-01"}},
         {"fields": {}},
-        {"fields": {"Class": ["c1"], "Rejected": "2025-01-01"}},
-        {"fields": {"Class": ["c2"]}},
     ]
     mocker.patch.object(a, "get_all_records", return_value=rows)
     assert len(list(a.get_class_automation_schedule_raw())) == 2
@@ -590,6 +690,7 @@ def test_fetch_instructor_capabilities(mocker):
                 "Bio": "bio",
                 "Class": ["c1", "c2"],
                 "Name (from Class)": ["Wood", "Metal"],
+                "Private Instruction": ["cc1", "cc2"],
                 "Profile Pic": [{"url": "https://img.example/p.jpg"}],
             },
         },
@@ -598,6 +699,7 @@ def test_fetch_instructor_capabilities(mocker):
     got = a.fetch_instructor_capabilities("123")
     assert got["id"] == "cap1"
     assert got["classes"] == {"c1": "Wood", "c2": "Metal"}
+    assert got["private_instruction"] == ["cc1", "cc2"]
     assert got["profile_pic"] == "https://img.example/p.jpg"
     assert a.fetch_instructor_capabilities("nope") is None
 
@@ -616,21 +718,116 @@ def test_get_all_class_templates_and_get_class_template(mocker):
     assert a.get_class_template("nope") is None
 
 
+def test_get_class_template_raw_falls_back_to_name(mocker):
+    """Unlinked rows may reference a class template by name instead of ID."""
+    rows = [
+        {"id": "cls1", "fields": {"Name": "Woodworking Basics"}},
+        {"id": "cls2", "fields": {"Name": "Metalworking"}},
+    ]
+    mocker.patch.object(a, "get_all_records", return_value=rows)
+
+    assert a.get_class_template_raw("cls2") == rows[1]
+    assert a.get_class_template_raw("Woodworking Basics") == rows[0]
+    assert a.get_class_template_raw("missing") is None
+
+
 def test_append_classes_to_schedule(mocker):
-    """Class links are converted to the correct reference format before insert"""
-    mocker.patch.object(a, "_refid", side_effect=["ref1", "ref2"])
+    """Inserting a Schedule row copies template fields onto the row."""
+    mocker.patch.object(
+        a,
+        "get_class_template_raw",
+        return_value={
+            "id": "c1",
+            "fields": {
+                "Name": "Woodworking Basics",
+                "Hours": 3,
+                "Days": 1,
+                "Period": 7,
+                "Capacity": 6,
+                "Name (from Area)": ["Woodshop"],
+                "Image Link": "https://img.example/x.jpg",
+                "Form Name (from Clearance)": ["SBL"],
+                "Price": 100,
+                "Short Description": "Learn woodworking",
+                "Summary (max 140 chars)": "A summary",
+                "What you Will Create": "A box",
+                "What to Bring/Wear": "Glasses",
+                "Clearances Earned": "SBL",
+                "Age Requirement": "18+",
+                "Supply Cost": 10,
+                "Category": "Wood",
+                "Level": "Beginner",
+            },
+        },
+    )
     insert = mocker.patch.object(a, "insert_records")
     payload = [
-        {"Instructor": "Jane", "Email": "j@x", "Sessions": "s", "Class": ["c1", "c2"]}
+        {
+            "Instructor": "Jane",
+            "Email": "j@x",
+            "Sessions": "s",
+            a.CLASS_TEMPLATE_REF_KEY: ["c1"],
+        }
     ]
+
     a.append_classes_to_schedule(payload)
+
     insert.assert_called_once_with(
         [
             {
                 "Instructor": "Jane",
                 "Email": "j@x",
                 "Sessions": "s",
-                "Class": ["ref1", "ref2"],
+                "Name": "Woodworking Basics",
+                "Hours": 3,
+                "Days": 1,
+                "Period": 7,
+                "Capacity": 6,
+                "Name (from Area)": "Woodshop",
+                "Image Link": "https://img.example/x.jpg",
+                "Form Name (from Clearance)": "SBL",
+                "Price": 100,
+                "Short Description": "Learn woodworking",
+                "Summary (max 140 chars)": "A summary",
+                "What you Will Create": "A box",
+                "What to Bring/Wear": "Glasses",
+                "Clearances Earned": "SBL",
+                "Age Requirement": "18+",
+                "Supply Cost": 10,
+                "Category": "Wood",
+                "Level": "Beginner",
+            }
+        ],
+        "class_automation",
+        "schedule",
+    )
+
+
+def test_append_custom_event_to_schedule(mocker):
+    """Custom events insert Schedule fields directly and track visibility."""
+    insert = mocker.patch.object(a, "insert_records")
+    payload = {
+        "Name": "Custom Lathe Demo",
+        "Hours": 3,
+        "Capacity": 6,
+        "Price": 50,
+        "Sessions": "2026-02-01T18:00:00-05:00",
+        "published": False,
+    }
+
+    a.append_custom_event_to_schedule(payload)
+
+    insert.assert_called_once_with(
+        [
+            {
+                "Name": "Custom Lathe Demo",
+                "Hours": 3,
+                "Capacity": 6,
+                "Price": 50,
+                "Sessions": "2026-02-01T18:00:00-05:00",
+                "Published": False,
+                "Days": 1,
+                "Period": 0,
             }
         ],
         "class_automation",
@@ -669,6 +866,80 @@ def test_get_instructor_log_tool_codes(mocker):
     )
     assert a.get_instructor_log_tool_codes() == ("SBL",)
     a.get_instructor_log_tool_codes.cache_clear()
+
+
+def test_get_clearance_codes(mocker):
+    """Clearance code options are sorted and include their record IDs"""
+    mocker.patch.object(
+        a,
+        "get_all_records",
+        return_value=[
+            {"id": "cc2", "fields": {"Code": "WOD", "Form Name": "Woodshop"}},
+            {"id": "cc1", "fields": {"Code": "MET", "Form Name": "Metal Shop"}},
+            {"id": "cc3", "fields": {"Code": None, "Form Name": "Lathe"}},
+        ],
+    )
+    assert a.get_clearance_codes() == [
+        {"id": "cc3", "code": None, "name": "Lathe"},
+        {"id": "cc1", "code": "MET", "name": "Metal Shop"},
+        {"id": "cc2", "code": "WOD", "name": "Woodshop"},
+    ]
+
+
+def test_get_class_areas(mocker):
+    """Class scheduling area options are sorted and include their record IDs"""
+    mocker.patch.object(
+        a,
+        "get_all_records",
+        return_value=[
+            {"id": "area2", "fields": {"Name": "Metal Shop"}},
+            {"id": "area1", "fields": {"Name": "Woodshop"}},
+        ],
+    )
+    assert a.get_class_areas() == [
+        {"id": "area2", "name": "Metal Shop"},
+        {"id": "area1", "name": "Woodshop"},
+    ]
+
+
+def test_set_instructor_private_instruction(mocker):
+    """Private instruction updates convert IDs to linked record format"""
+    update = mocker.patch.object(a, "update_record", return_value=(200, "ok"))
+    mocker.patch.object(a, "_refid", side_effect=["ref1", "ref2"])
+    a.set_instructor_private_instruction("cap1", ["cc1", "cc2"])
+    update.assert_called_once_with(
+        {"Private Instruction": ["ref1", "ref2"]},
+        "class_automation",
+        "capabilities",
+        "cap1",
+    )
+
+
+def test_set_instructor_private_instruction_raises_on_error(mocker):
+    """Private instruction update surfaces Airtable errors"""
+    mocker.patch.object(a, "update_record", return_value=(400, "boom"))
+    mocker.patch.object(a, "_refid", return_value="ref1")
+    with pytest.raises(RuntimeError, match="boom"):
+        a.set_instructor_private_instruction("cap1", ["cc1"])
+
+
+def test_set_instructor_notes(mocker):
+    """Instructor notes update the capabilities record"""
+    update = mocker.patch.object(a, "update_record", return_value=(200, "ok"))
+    a.set_instructor_notes("cap1", "new note")
+    update.assert_called_once_with(
+        {"Notes": "new note"},
+        "class_automation",
+        "capabilities",
+        "cap1",
+    )
+
+
+def test_set_instructor_notes_raises_on_error(mocker):
+    """Instructor notes update surfaces Airtable errors"""
+    mocker.patch.object(a, "update_record", return_value=(400, "boom"))
+    with pytest.raises(RuntimeError, match="boom"):
+        a.set_instructor_notes("cap1", "new note")
 
 
 def test_respond_class_automation_schedule(mocker):
@@ -713,19 +984,6 @@ def test_get_tools_and_areas(mocker):
     assert a.get_tools() == ["tool"]
     mocker.patch.object(a, "get_all_records", return_value=["area"])
     assert a.get_areas() == ["area"]
-
-
-def test_get_tool_id_and_name(mocker):
-    """Tool lookup by code is case-insensitive and returns None for misses"""
-    mocker.patch.object(
-        a,
-        "get_tools",
-        return_value=[
-            {"id": "rec1", "fields": {"Tool Code": "SBL", "Tool Name": "Sandblaster"}}
-        ],
-    )
-    assert a.get_tool_id_and_name(" sbl ") == ("rec1", "Sandblaster")
-    assert a.get_tool_id_and_name("nope") == (None, None)
 
 
 def test_recert_config_as_dict(mocker):
@@ -843,17 +1101,23 @@ def test_get_signins_between(mocker):
     )
     assert list(a.get_signins_between(d(0), None)) == ["after"]
     assert list(a.get_signins_between(d(0), d(1))) == ["between"]
-    after.assert_called_once_with("people", "sign_ins", d(0))
-    between.assert_called_once_with("people", "sign_ins", d(0), d(1))
+    after.assert_called_once_with("people", "sign_ins", d(0), fields=a.SIGNIN_FIELDS)
+    between.assert_called_once_with(
+        "people", "sign_ins", d(0), d(1), fields=a.SIGNIN_FIELDS
+    )
 
 
-def test_insert_signin_and_survey_response(mocker):
-    """Sign-in and survey inserts are passed through"""
+def test_insert_signin(mocker):
+    """Sign-in inserts are passed through"""
     insert = mocker.patch.object(a, "insert_records")
     a.insert_signin({"Email": "a@x.com"})
-    a.insert_simple_survey_response("ann", "a@x.com", "123", "Yes")
-    assert insert.call_count == 2
-    assert insert.call_args_list[1].args[0][0]["Response"] == "Yes"
+    assert insert.call_count == 1
+    assert insert.call_args.args == (
+        [{"Email": "a@x.com"}],
+        "people",
+        "sign_ins",
+    )
+    assert insert.call_args.kwargs == {"retry_timeouts": True}
 
 
 def test_get_all_announcements_and_tech_bios(mocker):
@@ -880,42 +1144,6 @@ def test_policy_sections_violations_and_fees(mocker):
         return_value=[{"fields": {"Created": "x"}}, {"fields": {}}],
     )
     assert len(a.get_policy_fees()) == 1
-
-
-def test_open_violation(mocker):
-    """Opening a violation maps section names to linked record IDs"""
-    mocker.patch.object(
-        a,
-        "get_policy_sections",
-        return_value=[{"fields": {"id": 1}, "id": "sec1"}],
-    )
-    mocker.patch.object(a, "_refid", return_value="ref1")
-    insert = mocker.patch.object(a, "insert_records")
-    a.open_violation("rep", "sus", ["1"], "evidence", d(0), 10, "notes")
-    assert insert.call_args.args[0][0]["Relevant Sections"] == ["ref1"]
-    assert insert.call_args.args[0][0]["Daily Fee"] == 10
-
-
-def test_close_violation_success_and_error(mocker):
-    """Closing a violation updates the matching record and rejects ambiguity"""
-    mocker.patch.object(
-        a,
-        "get_policy_violations",
-        return_value=[{"id": "v1", "fields": {"Instance #": "I1"}}],
-    )
-    update = mocker.patch.object(a, "update_record")
-    a.close_violation("I1", "closer", d(0), "sus", "notes")
-    assert update.call_args.args[0]["Closer"] == "closer"
-
-    mocker.patch.object(a, "get_policy_violations", return_value=[])
-    with pytest.raises(RuntimeError, match="No matching violation"):
-        a.close_violation("I1", "closer", d(0), "sus", "notes")
-
-
-def test_pay_fee_not_implemented():
-    """Fee payment is not implemented"""
-    with pytest.raises(NotImplementedError):
-        a.pay_fee("f1")
 
 
 def test_delete_forecast_override(mocker):
@@ -1020,6 +1248,24 @@ def test_get_storage_agreements(mocker):
     assert got[0]["End Date"] == d(10)
 
 
+def test_get_storage_agreements_missing_dates(mocker):
+    """Storage agreements without start/end dates do not crash the fetch"""
+    mocker.patch.object(
+        a,
+        "get_all_records",
+        return_value=[
+            {
+                "id": "s1",
+                "fields": {"Note": "n"},
+            }
+        ],
+    )
+    got = list(a.get_storage_agreements())
+    assert got[0]["id"] == "s1"
+    assert got[0]["Start Date"] is None
+    assert got[0]["End Date"] is None
+
+
 def test_airtable_cache_refresh(mocker):
     """Cache refresh loads announcements and violations"""
     mocker.patch.object(a, "get_all_announcements", return_value=["ann"])
@@ -1035,6 +1281,13 @@ def test_get_all_instructor_capabilities_formatted(mocker):
     mocker.patch.object(a, "get_config", return_value="http://nocodb")
     mocker.patch.object(
         a,
+        "get_clearance_codes",
+        return_value=[
+            {"id": "cc1", "code": "WOD", "name": "Woodshop"},
+        ],
+    )
+    mocker.patch.object(
+        a,
         "get_all_records",
         return_value=[
             {
@@ -1047,12 +1300,12 @@ def test_get_all_instructor_capabilities_formatted(mocker):
                     "W9 Form": "w9",
                     "Direct Deposit Info": "dd",
                     "Bio": "bio",
+                    "Notes": "note",
                     "Profile Pic": [{"path": "p.jpg"}],
                     "Class": ["c1"],
                     "Name (from Class)": ["Wood"],
-                    "Clearances": ["SBL"],
-                    "Discord User": "jane",
-                    "Notes": "note",
+                    "Private Instruction": ["cc1"],
+                    "Code (from Private Instruction)": ["WOD"],
                 },
             }
         ],
@@ -1061,6 +1314,10 @@ def test_get_all_instructor_capabilities_formatted(mocker):
     assert got[0]["id"] == "inst1"
     assert got[0]["profile_pic"] == "http://nocodb/p.jpg"
     assert got[0]["classes"] == {"c1": "Wood"}
+    assert got[0]["private_instruction"] == ["cc1"]
+    assert got[0]["private_instruction_codes"] == ["WOD"]
+    assert got[0]["private_instruction_names"] == ["Woodshop"]
+    assert got[0]["notes"] == "note"
 
 
 def test_fetch_airtable_backup(mocker, tmp_path):

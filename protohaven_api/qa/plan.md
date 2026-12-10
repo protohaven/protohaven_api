@@ -53,8 +53,16 @@ protohaven_api/qa/
 The QA suite is run from the CLI:
 
 ```shell
-python3 -m protohaven_api.cli cronicle_qa --api_key=... --image=...
+python3 -m protohaven_api.cli cronicle_qa --api_key=... [--image=...]
 ```
+
+`--image` defaults to the Cronicle-provided `IMAGE` environment variable
+(e.g. `protohaven_api:v0.40.1`). Override it to run QA against a different
+image.
+
+Before running jobs, `cronicle_qa` scans the Cronicle schedule for Docker
+events whose configured image does not match the active image (excluding the
+QA job itself, `emv5kcx2o4z`) and sends a reminder to `#qa-automation`.
 
 ## 3. Shared QA behavior
 
@@ -339,7 +347,6 @@ creates a temporary unpublished event and Airtable schedule row.
 #### `membership_val` (`elxbtcrmq3d`) — `validate_memberships`
 
 - **Setup:** create mock Neon accounts with deliberately invalid states:
-  - active membership with no end date
   - Shop Tech membership without the Shop Tech API server role
   - AMP membership whose income-based rate does not match the term
 - **Run:** `--member_ids=<csv of mock ids>`, overrides, send_comms on.
@@ -534,8 +541,6 @@ These require `--include-destructive`.
   `EOVR`; summary to `COVR`.
 - **Cleanup:**
   - Delete the mock Neon account/membership.
-  - If a cached Airtable coupon was assigned, clear `Assigned`/`Assignee` on
-    that coupon record.
 
 #### `cleanup_orphaned_class_reservations` (`emmtkylp1m7`)
 

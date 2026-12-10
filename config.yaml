@@ -40,6 +40,8 @@ cronicle:
   # Used as a base for links to execution log when
   # CLI commands are issued via Cronicle
   base_url: "https://cron.protohaven.org"
+  api_key: "${CRONICLE_API_KEY}"
+  post_classes_event_id: "elzk399t7ph"
 openai:
   api_key: ${OPENAI_API_KEY}
 neon:
@@ -71,15 +73,6 @@ oidc:
   access_token_ttl_sec: 3600
   id_token_ttl_sec: 3600
   auth_code_ttl_sec: 600
-  clients:
-    - client_id: ${OIDC_BOOKSTACK_CLIENT_ID}
-      client_secret: ${OIDC_BOOKSTACK_CLIENT_SECRET}
-      redirect_uris:
-        - ${OIDC_BOOKSTACK_REDIRECT_URI}
-    - client_id: ${OIDC_NOCODB_CLIENT_ID}
-      client_secret: ${OIDC_NOCODB_CLIENT_SECRET}
-      redirect_uris:
-        - ${OIDC_NOCODB_REDIRECT_URI}
 discord_bot:
   enabled: ${DISCORD_BOT}
   event_hooks:
@@ -129,6 +122,9 @@ connector:
   backup_timeout: 300.0
   num_attempts: 3
   max_retry_delay_sec: 3.0
+  # CSV of table names to force through NocoDB when using Connector.
+  # Other tables follow general/db_mode; DevConnector ignores this setting.
+  nocodb_tables: "${NOCODB_TABLES}"
 nocodb:
   requests:
     url: "${NOCODB_SCHEME}://${NOCODB_HOST}:${NOCODB_PORT}"
@@ -147,7 +143,6 @@ nocodb:
       email_log: "m4y3g9aigjo0x7m"
       schedule: "motauynqv5q473c"
       boilerplate: "m956in9b8grmer1"
-      discounts: "mstauhc7ovslglt"
       quiz_results: "mqnrh78uhi9jeq9"
     policy_enforcement:
       base_id: "pl9j7m2uj14nfwg"
@@ -158,7 +153,6 @@ nocodb:
       base_id: "p5s997hwsl4pccd"
       shop_tech_forecast_overrides: "mbnsv0gknsanym3"
       sign_in_announcements: "mpq6eu6gljxpojl"
-      sign_in_survey_responses: "m0ug87cgzm31t0b"
       sign_ins: "m5pqytb0n1ydtml"
       storage_agreements: "mmwchfayszqjy8p"
       automation_intents: "m6h05qg8s18szjl"
@@ -219,7 +213,6 @@ airtable:
       email_log: "tblEJqjHuYDhL09tY"
       schedule: "tbl5FGO2hj9t8vGo0"
       boilerplate: "tblZDWOcljKw0OnwN"
-      discounts: "tbllyGvxfAFYsocN0"
       quiz_results: "tblFqvQsozEr4rI34"
     policy_enforcement:
       token: ${AIRTABLE_TOKEN_POLICY_ENFORCEMENT}
@@ -232,7 +225,6 @@ airtable:
       base_id: "appZIwlIgaq1Ps28Y"
       shop_tech_forecast_overrides: "tblbQYTMDnMmsud7H"
       sign_in_announcements: "tblTv5DGemRkB424u"
-      sign_in_survey_responses: "tbl6hPSnVBIXk8MQO"
       sign_ins: "tblVBhzeE3k9yYRn9"
       storage_agreements: "tblFoG5HKnRfuZsD7"
       automation_intents: "tblBgXQlOFjNqvBVm"
@@ -356,6 +348,7 @@ wyze:
   email: "hello@protohaven.org"
   password: ${WYZE_PASSWORD}
   expiration: "02-05 2027 00:38:05"
+  cache_ttl_sec: 30.0
 bookstack:
   api_key: ${PH_BOOKSTACK_API_KEY}
   base_url: ${PH_BOOKSTACK_URL}

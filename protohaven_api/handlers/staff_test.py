@@ -74,8 +74,16 @@ def test_summarizer_ws_streams_messages_and_summaries(mocker):
                 "videos": [],
                 "content": "hello",
                 "author": "Ada",
+                "author_name": "Ada",
+                "author_id": 123,
+                "author_roles": ["Members"],
             }
         ],
+    )
+    mocker.patch.object(
+        staff.neon,
+        "cached_get_by_discord_user",
+        return_value={"123": mocker.Mock(account_current_membership_status="Active")},
     )
     mocker.patch.object(staff.gpt, "summary_summarizer", return_value="Final summary")
 
@@ -83,9 +91,70 @@ def test_summarizer_ws_streams_messages_and_summaries(mocker):
 
     sends = [call.args[0] for call in ws.send.call_args_list]
     assert any('"individual"' in s and "hello" in s for s in sends)
+    assert any('"Active member"' in s for s in sends)
     assert any('"channel_summary"' in s and "Too few messages" in s for s in sends)
     assert any('"final_summary"' in s and "<p>Final summary</p>" in s for s in sends)
     ws.close.assert_called_once()
+
+
+def test_summarizer_ws_passes_membership_state_to_llm(mocker):
+    """summarizer_ws labels each message author before calling the LLM."""
+    from protohaven_api.config import safe_parse_datetime
+    from protohaven_api.handlers import staff
+
+    ws = mocker.MagicMock()
+    ws.receive.return_value = (
+        '{"start_date": "2025-01-01T00:00:00-05:00", '
+        '"end_date": "2025-01-02T00:00:00-05:00", '
+        '"channels": ["#general"]}'
+    )
+    mocker.patch.object(
+        staff.comms,
+        "get_member_channels",
+        return_value=[("id1", "#general")],
+    )
+    messages = [
+        {
+            "ref": f"https://discord.example/{i}",
+            "created_at": safe_parse_datetime(f"2025-01-01T1{i}:00:00-05:00"),
+            "images": [],
+            "videos": [],
+            "content": f"message {i}",
+            "author": f"User{i}",
+            "author_name": f"User{i}",
+            "author_id": i,
+            "author_roles": ["Members"],
+        }
+        for i in range(5)
+    ]
+    mocker.patch.object(staff.comms, "get_channel_history", return_value=iter(messages))
+
+    def cached_get_by_discord_user(discord_user):
+        statuses = {"User0": "Active", "User1": "Inactive"}
+        if discord_user in statuses:
+            return {
+                discord_user: mocker.Mock(
+                    account_current_membership_status=statuses[discord_user]
+                )
+            }
+        return {}
+
+    mocker.patch.object(
+        staff.neon,
+        "cached_get_by_discord_user",
+        side_effect=cached_get_by_discord_user,
+    )
+    mocker.patch.object(
+        staff.gpt, "summarize_message_history", return_value="Channel summary"
+    )
+    mocker.patch.object(staff.gpt, "summary_summarizer", return_value="Final summary")
+
+    staff.summarizer_ws(ws)
+
+    llm_input = staff.gpt.summarize_message_history.call_args.args[0]
+    assert "[Active member] User0: message 0" in llm_input[0]
+    assert "[Inactive member] User1: message 1" in llm_input[1]
+    assert "[Member (status unknown)] User2: message 2" in llm_input[2]
 
 
 def test_ops_summary_ws_streams_ops_items(mocker):

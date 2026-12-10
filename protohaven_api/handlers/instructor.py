@@ -1,27 +1,25 @@
 """Handlers for instructor actions on classes"""
 
+# pylint: disable=too-many-lines
+
 import datetime
 import logging
 from typing import Any, Optional, Union
 
 from dateutil import parser as dateparser
+from dateutil.relativedelta import relativedelta
 from flask import Blueprint, Response, current_app, redirect, request
 
 from protohaven_api.automation.classes import events as eauto
 from protohaven_api.automation.classes import scheduler
 from protohaven_api.automation.classes import validation as val
+from protohaven_api.commands.classes import Commands as ClassesCommands
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
 from protohaven_api.handlers.auth import user_email, user_fullname, user_id
-from protohaven_api.integrations import (
-    airtable,
-    booked,
-    comms,
-    eventbrite,
-    neon,
-    neon_base,
-    sheets,
-)
+from protohaven_api.integrations import airtable, booked, comms, neon, neon_base, sheets
+from protohaven_api.integrations.cronicle import CronicleClient
 from protohaven_api.integrations.models import Role
+from protohaven_api.integrations.sheets import CLEARANCE_HDR, PASS_HDR, TOOLS_HDR
 from protohaven_api.rbac import am_lead_role, am_role, require_login_role
 
 log = logging.getLogger("handlers.instructor")
@@ -127,6 +125,31 @@ def resolve_id_and_email(request_email: str | None) -> tuple[str, str, Response]
     return email, nid, None
 
 
+def _resolve_instructor_email() -> tuple[Optional[str], Optional[Response]]:
+    """Resolve the instructor email being viewed/edited.
+
+    Admins, education leads, and staff may pass an `email` URL parameter to
+    view or edit another instructor's preferences. Everyone else is limited
+    to their own session email.
+    """
+    target_email = request.args.get("email")
+    if target_email is not None:
+        ue = user_email().strip().lower()
+        if ue != target_email.strip().lower() and not am_role(
+            Role.ADMIN, Role.EDUCATION_LEAD, Role.STAFF
+        ):
+            return None, Response(
+                "Access Denied for admin parameter `email`", status=401
+            )
+        email = target_email
+    else:
+        email = user_email()
+        if not email:
+            return None, Response("You are not logged in.", status=401)
+
+    return email.strip().lower(), None
+
+
 @page.route("/instructor/class/templates")
 @require_login_role(
     Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
@@ -143,12 +166,22 @@ def instructor_class_templates():
     return result
 
 
+def _neon_info_for_attendee(attendee: Any) -> dict[str, Any]:
+    """Return Neon membership status and roles for an Eventbrite attendee."""
+    return neon.cached_membership_and_roles(attendee.email)
+
+
+def _membership_status_for_attendee(attendee: Any) -> str:
+    """Return guest, active, or inactive for an attendee based on Neon data."""
+    return _neon_info_for_attendee(attendee)["membership_status"]
+
+
 @page.route("/instructor/class/attendees")
 @require_login_role(
     Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
 )
 def instructor_class_attendees() -> Union[Response, list[dict[str, Any]]]:
-    """Gets the attendees for a given class, by its neon ID"""
+    """Gets the attendees for a given class, by its Eventbrite ID"""
     event_id = request.args.get("id")
     if event_id is None:
         return Response("Requires URL parameter 'id'", status=400)
@@ -161,6 +194,7 @@ def instructor_class_attendees() -> Union[Response, list[dict[str, Any]]]:
     # Convert Attendee objects to dictionaries
     result = []
     for a in attendees:
+        neon_info = _neon_info_for_attendee(a)
         attendee_dict = {
             "registration_date": a.registration_date,
             "registration_status": a.registration_status,
@@ -169,16 +203,9 @@ def instructor_class_attendees() -> Union[Response, list[dict[str, Any]]]:
             "fname": a.fname,
             "name": a.name,
             "valid": a.valid,
+            "membership_status": neon_info["membership_status"],
+            "roles": neon_info["roles"],
         }
-        # Try to get member email from Neon if we have a user_id
-        # and it's not from eventbrite
-        if a.user_id and not eventbrite.is_valid_id(event_id):
-            try:
-                m = neon_base.fetch_account(a.user_id)
-                if m is not None:
-                    attendee_dict["member_email"] = m.email
-            except RuntimeError:
-                pass
         result.append(attendee_dict)
 
     return result
@@ -247,6 +274,91 @@ def instructor_about():
     return get_instructor_readiness(inst)
 
 
+def _get_private_instruction_neon_id(
+    email: str,
+) -> tuple[Optional[str], Optional[Response]]:
+    """Resolve an instructor email to a Neon ID for private instruction edits."""
+    members = list(neon.search_members_by_email(email))
+    if len(members) == 0:
+        return None, Response(
+            f"No Neon accounts with email {email.lower()}", status=404
+        )
+    return members[0].neon_id, None
+
+
+@page.route("/instructor/private_instruction", methods=["GET"])
+@require_login_role(
+    Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
+)
+def instructor_private_instruction():
+    """Fetch private instruction options and the instructor's current selections."""
+    email, err = _resolve_instructor_email()
+    if err:
+        return err
+
+    neon_id, err = _get_private_instruction_neon_id(email)
+    if err:
+        return err
+
+    caps = airtable.fetch_instructor_capabilities(neon_id) or {}
+    return {
+        "options": airtable.get_clearance_codes(),
+        "selected": caps.get("private_instruction") or [],
+        "airtable_id": caps.get("id"),
+        "neon_id": neon_id,
+    }
+
+
+@page.route("/instructor/private_instruction", methods=["POST"])
+@require_login_role(
+    Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
+)
+def set_instructor_private_instruction():
+    """Update the instructor's private instruction tool preferences."""
+    email, err = _resolve_instructor_email()
+    if err:
+        return err
+
+    data = request.json or {}
+    if "private_instruction" not in data or not isinstance(
+        data["private_instruction"], list
+    ):
+        return Response("`private_instruction` list required in JSON body", status=400)
+
+    neon_id, err = _get_private_instruction_neon_id(email)
+    if err:
+        return err
+
+    caps = airtable.fetch_instructor_capabilities(neon_id)
+    if not caps or not caps.get("id"):
+        return Response(
+            f"Instructor capabilities record not found for {email}", status=404
+        )
+
+    airtable.set_instructor_private_instruction(caps["id"], data["private_instruction"])
+    return {"success": True}
+
+
+@page.route("/instructor/notes", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def set_instructor_notes():
+    """Update roster notes on an Instructor Capabilities record."""
+    data = request.json or {}
+    record_id = data.get("id")
+    notes = data.get("notes")
+    if not record_id or not isinstance(notes, str):
+        return Response("`id` and string `notes` are required in JSON body", status=400)
+
+    airtable.set_instructor_notes(record_id, notes)
+    return {"success": True}
+
+
 @page.route("/instructor")
 @require_login_role(Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF)
 def instructor_class():
@@ -257,6 +369,24 @@ def instructor_class():
 @page.route("/instructor/_app/immutable/<typ>/<path>")
 def instructor_class_svelte_files(typ, path):
     """Return svelte compiled static page for instructor dashboard"""
+    return current_app.send_static_file(f"svelte/_app/immutable/{typ}/{path}")
+
+
+@page.route("/edu_lead")
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+)
+def edu_lead():
+    """Return svelte compiled static page for education lead console"""
+    return current_app.send_static_file("svelte/edu_lead.html")
+
+
+@page.route("/edu_lead/_app/immutable/<typ>/<path>")
+def edu_lead_svelte_files(typ, path):
+    """Return svelte compiled static assets for education lead console"""
     return current_app.send_static_file(f"svelte/_app/immutable/{typ}/{path}")
 
 
@@ -461,6 +591,478 @@ def push_class():
     return {"valid": True, "errors": [], "success": True}
 
 
+def _resolve_edu_lead_class_proposal_params():
+    """Parse and resolve a class proposal submitted from the Edu Lead console."""
+    data = request.json
+    if "cls_id" not in data:
+        return (
+            None,
+            None,
+            None,
+            Response("`cls_id` required in JSON body", status=400),
+            False,
+        )
+    cls_id = str(data["cls_id"])
+    if "sessions" not in data:
+        return (
+            None,
+            None,
+            None,
+            Response("`sessions` required in JSON body", status=400),
+            False,
+        )
+
+    sessions: list[val.Interval] = []
+    for date_str, time_str, hours_str in data["sessions"]:
+        log.info(f"Parsing session {date_str} {time_str} {hours_str}")
+        start = safe_parse_datetime(f"{date_str}T{time_str}")
+        end = start + datetime.timedelta(hours=int(hours_str))
+        sessions.append((start, end))
+
+    if data.get("instructor_id"):
+        inst_id = str(data["instructor_id"])
+    elif data.get("instructor_email"):
+        members = list(
+            neon.search_members_by_email(data["instructor_email"], fields=[])
+        )
+        if len(members) == 0:
+            return (
+                None,
+                None,
+                None,
+                Response(
+                    f"No Neon accounts with email {data['instructor_email'].lower()}",
+                    status=404,
+                ),
+                False,
+            )
+        inst_id = members[0].neon_id
+    else:
+        return (
+            None,
+            None,
+            None,
+            Response(
+                "`instructor_id` or `instructor_email` required in JSON body",
+                status=400,
+            ),
+            False,
+        )
+
+    skip_val = data.get("skip_validation") or False
+    if not isinstance(skip_val, bool):  # Strict checks on validation override
+        skip_val = False
+    return cls_id, sessions, inst_id, None, skip_val
+
+
+def _csv_list(value):
+    """Return a list of trimmed values from a list or comma-separated string."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [v.strip() for v in value.split(",") if v.strip()]
+    if isinstance(value, (list, tuple)):
+        return [str(v).strip() for v in value if str(v).strip()]
+    return [str(value).strip()] if str(value).strip() else []
+
+
+class CustomEventValidationError(Exception):
+    """Raised when a custom event submission is invalid."""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+def _custom_event_require(data, key):
+    """Return a trimmed string value or raise a 400 validation error."""
+    value = str(data.get(key) or "").strip()
+    if not value:
+        raise CustomEventValidationError(f"`{key}` required in JSON body")
+    return value
+
+
+def _custom_event_int(data, key, default=None):
+    """Parse an integer field or raise a 400 validation error."""
+    value = data.get(key)
+    if value in (None, ""):
+        if default is None:
+            raise CustomEventValidationError(f"`{key}` required in JSON body")
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise CustomEventValidationError(f"`{key}` must be an integer") from exc
+
+
+def _custom_event_float(data, key):
+    """Parse a float field or raise a 400 validation error."""
+    value = data.get(key)
+    if value in (None, ""):
+        raise CustomEventValidationError(f"`{key}` required in JSON body")
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise CustomEventValidationError(f"`{key}` must be a number") from exc
+
+
+def _custom_event_text(data, key):
+    """Return a string value from the payload, defaulting to empty string."""
+    return str(data.get(key) or "")
+
+
+def _resolve_custom_event_params():  # pylint: disable=too-many-locals
+    """Parse and validate a custom event submission from the Edu Lead console.
+
+    Returns ``(cls, sessions, inst_id, payload)``. Raises
+    ``CustomEventValidationError`` for invalid submissions.
+    """
+    data = request.json or {}
+    name = _custom_event_require(data, "name")
+
+    start_str = _custom_event_require(data, "start")
+    try:
+        start = safe_parse_datetime(start_str)
+    except (ValueError, TypeError) as exc:
+        raise CustomEventValidationError(f"Invalid `start`: {exc}") from exc
+
+    hours = _custom_event_float(data, "hours")
+    if hours <= 0:
+        raise CustomEventValidationError("`hours` must be greater than zero")
+
+    capacity = _custom_event_int(data, "capacity")
+    if capacity < 0 or capacity > 100:
+        raise CustomEventValidationError("capacity field invalid")
+
+    price = _custom_event_int(data, "price", default=0)
+    supply_cost = _custom_event_int(data, "supply_cost", default=0)
+    if price < 0 or supply_cost < 0:
+        raise CustomEventValidationError("price and supply_cost must be non-negative")
+
+    inst_id = _custom_event_text(data, "instructor_id")
+    if inst_id:
+        inst_id = str(data["instructor_id"])
+    else:
+        email = data.get("instructor_email")
+        if not email:
+            raise CustomEventValidationError(
+                "`instructor_id` or `instructor_email` required in JSON body"
+            )
+        members = list(neon.search_members_by_email(email, fields=[]))
+        if not members:
+            raise CustomEventValidationError(
+                f"No Neon accounts with email {email.lower()}", status=404
+            )
+        inst_id = members[0].neon_id
+
+    areas = _csv_list(data.get("areas"))
+    clearances = _csv_list(data.get("clearances"))
+    sessions = [(start, start + datetime.timedelta(hours=hours))]
+    cls = airtable.Class(
+        class_id=f"custom:{name}",
+        name=name,
+        hours=[hours],
+        capacity=capacity,
+        price=price,
+        supply_cost=supply_cost,
+        period=datetime.timedelta(days=0),
+        approved=True,
+        schedulable=True,
+        approved_instructors=[],
+        areas=areas,
+        image_link=_custom_event_text(data, "image_link"),
+        clearances=clearances,
+    )
+    payload = {
+        "Name": name,
+        "Hours": hours,
+        "Days": 1,
+        "Period": 0,
+        "Capacity": capacity,
+        "Price": price,
+        "Supply Cost": supply_cost,
+        "Summary (max 140 chars)": _custom_event_text(data, "summary"),
+        "Short Description": _custom_event_text(data, "short_description"),
+        "What you Will Create": _custom_event_text(data, "what_you_will_create"),
+        "What to Bring/Wear": _custom_event_text(data, "what_to_bring_wear"),
+        "Clearances Earned": _custom_event_text(data, "clearances_earned"),
+        "Age Requirement": _custom_event_text(data, "age_requirement"),
+        "Name (from Area)": ", ".join(areas),
+        "Form Name (from Clearance)": ", ".join(clearances),
+        "Image Link": _custom_event_text(data, "image_link"),
+        "Category": _custom_event_text(data, "category"),
+        "Level": _custom_event_text(data, "level"),
+        "Sessions": start.isoformat(),
+        "Confirmed": tznow().isoformat(),
+        "published": bool(data.get("published")),
+    }
+    return cls, sessions, inst_id, payload
+
+
+@page.route("/edu_lead/custom_event_options", methods=["GET"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_custom_event_options():
+    """Fetch options for the custom event Areas and Clearances chip selectors."""
+    return {
+        "areas": airtable.get_class_areas(),
+        "clearance_codes": airtable.get_clearance_codes(),
+    }
+
+
+@page.route("/edu_lead/custom_event", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_custom_event():
+    """Create a custom Schedule row without a Class Template reference."""
+    try:
+        cls, sessions, inst_id, payload = _resolve_custom_event_params()
+    except CustomEventValidationError as exc:
+        return Response(exc.message, status=exc.status)
+
+    log.info(
+        f"Validating edu lead custom event for instructor {inst_id}: "
+        f"{cls.name}: {sessions}"
+    )
+    errors = scheduler.validate_custom_event(inst_id, cls, sessions)
+    log.info(f"Result: {errors}")
+    if errors:
+        return {"valid": False, "errors": errors}
+
+    instructor_acct = neon_base.fetch_account(inst_id)
+    if not instructor_acct:
+        raise RuntimeError(f"Failed to fetch details of Neon account #{inst_id}")
+
+    payload.update(
+        {
+            "Instructor": instructor_acct.name,
+            "Instructor ID": inst_id,
+            "Email": instructor_acct.email,
+        }
+    )
+    status, content = airtable.append_custom_event_to_schedule(payload)
+    if status != 200:
+        log.error(f"Failed to insert custom event Schedule row: {content}")
+        return Response(f"Failed to insert custom event: {content}", status=500)
+
+    return {"valid": True, "errors": [], "success": True}
+
+
+def _edu_lead_schedule_response(scheduled_class):
+    """Convert a pending ScheduledClass into a JSON-friendly response."""
+    return {
+        "schedule_id": scheduled_class.schedule_id,
+        "class_id": scheduled_class.class_id,
+        "name": scheduled_class.name,
+        "instructor_name": scheduled_class.instructor_name,
+        "instructor_email": scheduled_class.instructor_email,
+        "instructor_id": scheduled_class.instructor_id,
+        "sessions": [
+            [start.isoformat(), end.isoformat()]
+            for start, end in scheduled_class.sessions
+        ],
+        "confirmed": (
+            scheduled_class.confirmed.isoformat() if scheduled_class.confirmed else None
+        ),
+        "supply_state": scheduled_class.supply_state,
+        "capacity": scheduled_class.capacity,
+        "price": scheduled_class.price,
+    }
+
+
+@page.route("/edu_lead/schedule", methods=["GET"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_schedule():
+    """Fetch proposed classes that have not yet been posted to Eventbrite."""
+    now = tznow()
+    result = [
+        _edu_lead_schedule_response(c)
+        for c in airtable.get_class_automation_schedule(include_rejected=False)
+        if not c.event_id
+        and (not c.sessions or max(end for _, end in c.sessions) > now)
+    ]
+    result.sort(key=lambda r: r["sessions"][0][0] if r["sessions"] else "")
+    return result
+
+
+@page.route("/edu_lead/validate", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_validate_class():
+    """Validate a class proposal from the Edu Lead console.
+
+    Unlike the instructor scheduler, teachability checks (Approved/Schedulable
+    and instructor assignment) are intentionally skipped so any class template
+    can be scheduled by an education lead.
+    """
+    cls_id, sessions, inst_id, rep, _ = _resolve_edu_lead_class_proposal_params()
+    if rep:
+        return rep
+    log.info(
+        f"Validating edu lead class schedule for instructor {inst_id}: "
+        f"{cls_id}: {sessions}"
+    )
+    errors = scheduler.validate(inst_id, cls_id, sessions, require_teachable=False)
+    log.info(f"Result: {errors}")
+    return {"valid": len(errors) == 0, "errors": errors}
+
+
+@page.route("/edu_lead/push_class", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_push_class():
+    """Push a class proposed from the Edu Lead console into the Airtable schedule."""
+    cls_id, sessions, inst_id, rep, skip_validation = (
+        _resolve_edu_lead_class_proposal_params()
+    )
+    if rep:
+        return rep
+
+    instructor_acct = neon_base.fetch_account(inst_id)
+    if not instructor_acct:
+        raise RuntimeError(f"Failed to fetch details of Neon account #{inst_id}")
+
+    log.info(
+        f"Validating edu lead class schedule for instructor {inst_id}: "
+        f"{cls_id}: {sessions}"
+    )
+    errors = scheduler.validate(inst_id, cls_id, sessions, require_teachable=False)
+    log.info(f"Result: {errors}")
+    if len(errors) > 0:
+        if not skip_validation:
+            return {"valid": len(errors) == 0, "errors": errors}
+
+        template = airtable.get_class_template(cls_id)
+        if not template:
+            raise RuntimeError(f"Failed to fetch class template {cls_id}")
+        errors_text = "\n* ".join(errors)
+        comms.send_discord_message(
+            f"{user_fullname()} used the **Education Lead console** to bypass "
+            "validation errors and schedule class:\n\n"
+            f"* Instructor: {instructor_acct.name} ({instructor_acct.email})\n"
+            f"* Class: {template.name} ($"
+            + f"{template.price}, {template.capacity} students)\n"
+            f"* Sessions: {', '.join([s[0].strftime('%Y-%m-%d %-I:%M %p') for s in sessions])}\n\n"
+            f"Errors bypassed:\n\n* {errors_text}",
+            "#education-leads",
+            blocking=False,
+        )
+
+    scheduler.push_class_to_schedule(inst_id, cls_id, sessions)
+    return {"valid": True, "errors": [], "success": True}
+
+
+@page.route("/edu_lead/force_schedule", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_force_schedule():
+    """Force-schedule a single pending class immediately.
+
+    This uses the same Eventbrite publishing path as ``post_classes --apply``
+    and sends the same class-scheduled notices.
+    """
+    data = request.json or {}
+    schedule_id = str(data.get("schedule_id") or "")
+    if not schedule_id:
+        return Response("`schedule_id` required in JSON body", status=400)
+
+    event = airtable.get_scheduled_class(schedule_id)
+    if not event:
+        return Response("Not found", status=404)
+    if event.event_id:
+        return Response(f"Class already posted as #{event.event_id}", status=409)
+
+    cmd = ClassesCommands()
+    try:
+        cmd.schedule_event(
+            event,
+            publish=True if event.published is None else event.published,
+            registration=True,
+            reserve=True,
+            apply=True,
+        )
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to force schedule class")
+        return Response(f"Failed to force schedule class: {exc}", status=500)
+
+    try:
+        cmd.send_class_scheduled_alerts({event.instructor_email: [event]})
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        log.exception("Class posted, but class-scheduled alerts failed")
+        return Response(
+            f"Class posted as #{event.event_id}, but sending alerts failed: {exc}",
+            status=500,
+        )
+
+    return {"success": True, "event_id": event.event_id}
+
+
+@page.route("/edu_lead/post_classes", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_run_post_classes():
+    """Kick off a full run of ``post_classes`` via Cronicle."""
+    base_url = get_config("cronicle/base_url")
+    api_key = get_config("cronicle/api_key")
+    event_id = get_config("cronicle/post_classes_event_id")
+    if not api_key:
+        return Response("Cronicle API key is not configured", status=500)
+    if not event_id:
+        return Response("Cronicle post_classes event ID is not configured", status=500)
+
+    client = CronicleClient(base_url, api_key)
+    try:
+        job_ids = client.run_event(event_id, None, {})
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to start Cronicle post_classes")
+        return Response(f"Failed to start Cronicle post_classes: {exc}", status=500)
+
+    return {
+        "success": True,
+        "job_ids": job_ids,
+        "job_links": [
+            f"{client.base_url}/#JobDetails?id={job_id}" for job_id in job_ids
+        ],
+    }
+
+
 @page.route("/instructor/class/neon_state", methods=["GET"])
 @require_login_role(
     Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
@@ -503,6 +1105,10 @@ def cancel_class():
     log.warning(f"Cancelling class {c.neon_id}")
     log.info(str(eauto.set_event_scheduled_state(c.neon_id, scheduled=False)))
 
+    # Mark the Airtable schedule row as rejected so it disappears from the
+    # instructor dashboard when the page is reloaded.
+    c = airtable.respond_class_automation_schedule(data["class_id"], pub=False)
+
     if c.areas and c.sessions:
         log.warning("Attempting to delete auto-reservations")
         for interval in c.sessions:
@@ -516,6 +1122,24 @@ def cancel_class():
     return c.as_response()
 
 
+def _resolve_submissions_email() -> tuple[Optional[str], Optional[Response]]:
+    """Resolve the instructor email whose submissions should be returned."""
+    return _resolve_instructor_email()
+
+
+def _sub_value(sub: dict, *keys: str) -> Any:
+    """Return the first present, non-empty value for the given sheet headers."""
+    for key in keys:
+        if key not in sub:
+            continue
+        value = sub[key]
+        if isinstance(value, str):
+            value = value.strip()
+        if value not in (None, ""):
+            return value
+    return ""
+
+
 @page.route("/instructor/submissions", methods=["GET"])
 @require_login_role(
     Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
@@ -524,18 +1148,9 @@ def recent_instructor_submissions():
     """Returns instructor submissions for the logged in instructor.
     Note that not all submission through time are guaranteed to be returned
     """
-    target_email = request.args.get("email")
-    if target_email is not None:
-        ue = user_email()
-        if ue != target_email and not am_role(
-            Role.ADMIN, Role.EDUCATION_LEAD, Role.STAFF
-        ):
-            return Response("Access Denied for admin parameter `email`", status=401)
-        email = target_email
-    else:
-        email = user_email()
-        if not email:
-            return Response("You are not logged in.", status=401)
+    email, err = _resolve_submissions_email()
+    if err:
+        return err
 
     email = email.strip().lower()
     log.info(f"Lookup submissions with instructor email {email}")
@@ -556,6 +1171,54 @@ def recent_instructor_submissions():
             result[event_id] = []
         result[event_id].append(sub.get("Timestamp"))
     return result
+
+
+@page.route("/instructor/logged_hours", methods=["GET"])
+@require_login_role(
+    Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
+)
+def instructor_logged_hours():
+    """Returns a read-only history of the logged-in instructor's submitted
+    hours and clearance logs.
+    """
+    email, err = _resolve_submissions_email()
+    if err:
+        return err
+
+    email = email.strip().lower()
+    log.info(f"Lookup logged hours with instructor email {email}")
+    cutoff = tznow() - relativedelta(months=6)
+    logs: list[dict[str, Any]] = []
+    for sub in sheets.get_instructor_submissions_raw(from_row=2):
+        if "Email Address" not in sub:
+            continue
+        sub_email = sub["Email Address"].strip().lower()
+        if sub_email != email:
+            continue
+        timestamp = sub.get("Timestamp")
+        if timestamp is None or timestamp < cutoff:
+            continue
+
+        logs.append(
+            {
+                "timestamp": sub.get("Timestamp"),
+                "class_name": _sub_value(
+                    sub,
+                    "Class Name (Please type out full name of class)",
+                    "Class Name",
+                ),
+                "class_date": _sub_value(sub, "Class Date"),
+                "hours": _sub_value(sub, "Scheduled Class Hours"),
+                "clearances": _sub_value(sub, CLEARANCE_HDR),
+                "tools": _sub_value(sub, TOOLS_HDR),
+                "students_passed": _sub_value(sub, PASS_HDR),
+                "volunteer": _sub_value(sub, "Do you wish to donate your time?"),
+                "event_id": _sub_value(sub, "Neon Event ID (please ignore)"),
+            }
+        )
+
+    logs.sort(key=lambda row: row["timestamp"] or datetime.datetime.min, reverse=True)
+    return {"logs": logs}
 
 
 @page.route("/instructor/clearance_quiz", methods=["POST"])

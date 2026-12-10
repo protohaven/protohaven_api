@@ -15,6 +15,7 @@ const templates = {
 
 describe('class scheduler', () => {
 	it('renders a 6pm session start as 06:00PM', () => {
+		cy.viewport(1280, 1000);
 		cy.intercept('POST', '**/instructor/validate*', {
 			body: { valid: true, errors: [] }
 		}).as('validate');

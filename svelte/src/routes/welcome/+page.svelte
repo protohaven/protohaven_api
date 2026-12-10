@@ -26,12 +26,6 @@
 	type Announcement = {
 		Title: string;
 		Message: string;
-		Survey?: string;
-		rec_id: string | number;
-		response: string;
-		submitting: boolean;
-		submit_ok: boolean;
-		promise: Promise<unknown>;
 	};
 
 	type Violation = {
@@ -53,6 +47,21 @@
 		name: string;
 	};
 
+	type Recommendation = {
+		id: string;
+		name: string;
+		description: string;
+		start: string;
+		humanized_start: string;
+		areas: string[];
+		clearances: string[];
+		url: string;
+		image_url: string | null;
+		price: number | null;
+		discount_pct: number;
+		discounted_price: number | null;
+	};
+
 	type WelcomeResponse = {
 		notfound: boolean;
 		firstname: string;
@@ -61,6 +70,7 @@
 		announcements: Announcement[];
 		violations: Violation[];
 		reservations: Reservation[];
+		recommendations: Recommendation[];
 		waiver_signed: boolean;
 		member_agreement_accepted: boolean;
 		wrong_time: boolean;
@@ -96,6 +106,7 @@
 	let announcements: Announcement[] = [];
 	let violations: Violation[] = [];
 	let reservations: Reservation[] = [];
+	let recommendations: Recommendation[] = [];
 	let waiver_signed = false;
 	let member_agreement_signed = false;
 	let wrong_time = false;
@@ -208,7 +219,7 @@
 		return await submit();
 	}
 
-	function do_post(silent = false): Promise<WelcomeResponse | null> {
+	function do_post(): Promise<WelcomeResponse> {
 		// We capture the data at the time of invocation to prevent data from getting cleared asynchronously
 		let capture = JSON.stringify({
 			email,
@@ -219,24 +230,20 @@
 			referrer,
 			testing
 		});
-		return new Promise<WelcomeResponse | null>((resolve) => {
+		return new Promise<WelcomeResponse>((resolve) => {
 			const socket = open_ws('/welcome/ws');
 			socket.addEventListener('open', () => {
 				socket.send(capture);
 			});
-			if (silent) {
-				resolve(null);
-			} else {
-				socket.addEventListener('message', (event) => {
-					let data = JSON.parse(event.data);
-					if (data.pct !== undefined) {
-						progress = data;
-					} else {
-						progress = null;
-						resolve(data as WelcomeResponse);
-					}
-				});
-			}
+			socket.addEventListener('message', (event) => {
+				let data = JSON.parse(event.data);
+				if (data.pct !== undefined) {
+					progress = data;
+				} else {
+					progress = null;
+					resolve(data as WelcomeResponse);
+				}
+			});
 		});
 	}
 
@@ -256,6 +263,7 @@
 		announcements = [];
 		violations = [];
 		reservations = [];
+		recommendations = [];
 		neon_id = '';
 		nfc_token_ids = [];
 		nfc_enroll_ref = null;
@@ -269,7 +277,7 @@
 		}
 		// We fire the guest registration off into the void and move on
 		if (person == 'guest') {
-			do_post(false); // Silently
+			do_post();
 		}
 		if (person !== 'guest' && announcements) {
 			// Acknowledge announcements
@@ -281,7 +289,7 @@
 
 	async function submit() {
 		checking = true;
-		let result = (await do_post()) as WelcomeResponse;
+		let result = await do_post();
 		checking = false;
 		if (result.notfound) {
 			feedback =
@@ -294,6 +302,7 @@
 		announcements = result.announcements;
 		violations = result.violations;
 		reservations = result.reservations;
+		recommendations = result.recommendations || [];
 		waiver_signed = result.waiver_signed;
 		member_agreement_signed = result.member_agreement_accepted;
 		wrong_time = person !== 'guest' && result.wrong_time && !wrong_time_acknowledged;
@@ -397,13 +406,15 @@
 		{:else if state == 'signin_ok'}
 			<SigninOk
 				{name}
-				{email}
 				{nfc_token_ids}
 				guest={person == 'guest'}
 				{announcements}
 				{violations}
 				{reservations}
+				{recommendations}
 				{enable_nfc_enroll}
+				{neon_id}
+				{email}
 				on_close={on_signin_return}
 				on_enroll={on_start_nfc_enroll}
 			/>

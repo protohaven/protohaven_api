@@ -566,6 +566,19 @@ TESTED_TEMPLATES = [
     ("tech_openings", {"n": 1, "events": [TEST_EVENT]}),
     ("tool_sync_summary", {"n": 1, "changes": ["change 1", "change 2"]}),
     (
+        "tool_maintenance_reminder",
+        {
+            "tools": [
+                {
+                    "name": "SawStop (SAW)",
+                    "status": "red",
+                    "status_label": "Red (needs repair)",
+                }
+            ],
+            "tools_page_url": "https://api.protohaven.org/techs#tools",
+        },
+    ),
+    (
         "verify_income",
         {"fname": "First"},
     ),
@@ -669,11 +682,12 @@ HASHES = {
     "schedule_push_notification": "fdb8409ccac4ba4b",  # pragma: allowlist secret
     "sheets_backup_summary": "163779403ffea117",  # pragma: allowlist secret
     "shift_no_techs": "579a5d5dc0fd9f16",  # pragma: allowlist secret
-    "shop_tech_applications": "a011ed984ed4a302",  # pragma: allowlist secret
+    "shop_tech_applications": "42af2c0621f7a4c8",  # pragma: allowlist secret
     "square_validation_action_needed": "cacb88b37ad99e83",  # pragma: allowlist secret
     "tech_daily_tasks": "bf8354b0292e65ed",  # pragma: allowlist secret
-    "tech_openings": "dad9368b3192d473",  # pragma: allowlist secret
+    "tech_openings": "8fb3b06eea1093e5",  # pragma: allowlist secret
     "tool_sync_summary": "dcc01eae3a3b66a3",  # pragma: allowlist secret
+    "tool_maintenance_reminder": "182ec231371a9f11",  # pragma: allowlist secret
     "verify_income": "4d24d1a819192eae",  # pragma: allowlist secret
     "violation_ongoing": "fcad4dda2bb81f53",  # pragma: allowlist secret
     "violation_started": "12527581a8fbdd2d",  # pragma: allowlist secret
@@ -686,6 +700,36 @@ def _gethash(data):
     h = hashlib.sha256()
     h.update(bytes(f"{data}", encoding="utf8"))
     return h.hexdigest()[:16]
+
+
+def test_tech_openings_includes_instructor_name_when_known():
+    """Tech backfill announcements name the instructor when available."""
+    _, body, _ = c.render("tech_openings", n=1, events=[TEST_EVENT])
+    assert "Test Event with TestInstName" in body
+
+
+def test_tech_openings_omits_instructor_name_when_unknown():
+    """Tech backfill announcements skip the instructor name when unknown."""
+    evt = dict(TEST_EVENT)
+    del evt["instructor_name"]
+    _, body, _ = c.render("tech_openings", n=1, events=[evt])
+    assert "Test Event with" not in body
+
+
+def test_wiki_backup_summary_alert_mentions_softwaredev():
+    """Wiki backup summary alert mode pings @SoftwareDev."""
+    _, body, _ = c.render(
+        "wiki_backup_summary",
+        stats=[
+            {"name": "db.ext", "drive_id": "CDE", "size_kb": 1},
+            {"name": "files.ext", "drive_id": "ABC", "size_kb": 2},
+        ],
+        parent_id="PAR",
+        alert=True,
+    )
+    assert "@SoftwareDev" in body
+    assert "db.ext" in body
+    assert "files.ext" in body
 
 
 @pytest.mark.parametrize("template_name, template_kwargs", TESTED_TEMPLATES)

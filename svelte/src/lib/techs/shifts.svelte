@@ -14,7 +14,14 @@
 	import Editor from './forecast_override.svelte';
 	import FetchError from '../fetch_error.svelte';
 	import { get, isodate } from '$lib/api.ts';
-	import { days_between, isToday } from '$lib/dates';
+	import { days_between, isToday, pad_calendar_dates, parseLocalDate } from '$lib/dates';
+	import {
+		CALENDAR_DEFAULT_DURATION_DAYS,
+		CALENDAR_MAX_DAYS,
+		calendar_range_from_url_search,
+		calendar_url_search_with_range,
+		default_calendar_range
+	} from './calendar_range';
 
 	interface UserInfo {
 		fullname?: string;
@@ -52,75 +59,130 @@
 		editor?: string;
 		fullname?: string;
 		email?: string;
+		received_at?: string;
 		[key: string]: unknown;
 	}
 
 	export let user: UserInfo | null = null;
 	export let visible: boolean;
 
-	const DEFAULT_DURATION = 14;
-	const DEFAULT_TRAIL = 3;
-
-	let start_date: string;
-	let end_date: string;
-	{
-		const start = new Date();
-		const end = new Date(start);
-		start.setDate(start.getDate() - DEFAULT_TRAIL);
-		end.setDate(end.getDate() + DEFAULT_DURATION);
-		start_date = isodate(start);
-		end_date = isodate(end);
-	}
+	const initial_range =
+		(typeof window !== 'undefined' && calendar_range_from_url_search(window.location.search)) ||
+		default_calendar_range();
+	let start_date = initial_range.start_date;
+	let end_date = initial_range.end_date;
 
 	let loaded = false;
-	let promise: Promise<CalendarDay[]> = new Promise(() => {});
-	function refresh() {
-		const diff_days = days_between(start_date, end_date) + 1; // Inclusive
-		promise = get(`/techs/forecast?date=${isodate(start_date)}&days=${diff_days}`).then((data) => {
-			loaded = true;
+	let loading = true;
+	let forecast_received_at = '';
+	let calendar: CalendarDay[] = [];
+	let fetch_error: Error | null = null;
+	let refresh_timer: ReturnType<typeof setTimeout> | undefined;
+	let abort: AbortController | null = null;
 
-			// Left pad data until we hit a Sunday
-			if (!data.calendar_view) {
-				return [];
+	function calendar_from(data: { calendar_view?: CalendarDay[] }): CalendarDay[] {
+		// Pad data out to full Sunday-Saturday weeks
+		if (!data.calendar_view) {
+			return [] as CalendarDay[];
+		}
+		const cal: CalendarDay[] = data.calendar_view;
+		const cal_by_date = new Map<string, CalendarDay>(cal.map((c) => [c.date, c]));
+		return pad_calendar_dates(cal.map((c) => c.date)).map(({ date, filler }) => {
+			const existing = cal_by_date.get(date);
+			if (existing) {
+				return existing;
 			}
-			const cal = data.calendar_view;
-			let d = new Date(cal[0].date);
-			while (d.getUTCDay() !== 0) {
-				d.setDate(d.getDate() - 1);
-				cal.unshift({ date: isodate(d), filler: true, AM: { people: [] }, PM: { people: [] } });
-			}
-			d = new Date(cal[cal.length - 1].date);
-			while (d.getUTCDay() !== 6) {
-				d.setDate(d.getDate() + 1);
-				cal.push({ date: isodate(d), filler: true, AM: { people: [] }, PM: { people: [] } });
-			}
-			return cal;
+			const filler_day: CalendarDay = {
+				date,
+				filler,
+				AM: { people: [] },
+				PM: { people: [] }
+			};
+			return filler_day;
 		});
 	}
+
+	async function refresh() {
+		const diff_days = days_between(start_date, end_date) + 1; // Inclusive
+		abort?.abort();
+		const controller = new AbortController();
+		abort = controller;
+		loading = true;
+		fetch_error = null;
+
+		try {
+			const data = await get(
+				`/techs/forecast?date=${isodate(start_date)}&days=${diff_days}`,
+				controller.signal
+			);
+			if (controller.signal.aborted) {
+				return;
+			}
+			forecast_received_at = new Date().toISOString();
+			loaded = true;
+			calendar = calendar_from(data);
+		} catch (e) {
+			if (controller.signal.aborted) {
+				return;
+			}
+			fetch_error = e as Error;
+		} finally {
+			if (abort === controller) {
+				loading = false;
+				abort = null;
+			}
+		}
+	}
+
+	function schedule_refresh() {
+		if (refresh_timer) {
+			clearTimeout(refresh_timer);
+		}
+		refresh_timer = setTimeout(() => {
+			refresh_timer = undefined;
+			refresh();
+		}, 200);
+	}
+	function persist_range() {
+		if (typeof window === 'undefined') {
+			return;
+		}
+		const search = calendar_url_search_with_range(window.location.search, start_date, end_date);
+		if (!calendar_range_from_url_search(`?${search}`)) {
+			return;
+		}
+		window.history.replaceState(
+			null,
+			'',
+			`${window.location.pathname}?${search}${window.location.hash}`
+		);
+	}
+
 	function date_changed(was_start: boolean) {
 		console.log('date_changed');
 		let fix: number | null = null;
-		let start = new Date(start_date);
-		let end = new Date(end_date);
+		let start = parseLocalDate(start_date);
+		let end = parseLocalDate(end_date);
 		if (!end || end < start) {
-			fix = DEFAULT_DURATION;
-		} else if (days_between(start_date, end_date) > 60) {
-			fix = 60;
+			fix = CALENDAR_DEFAULT_DURATION_DAYS;
+		} else if (days_between(start_date, end_date) > CALENDAR_MAX_DAYS) {
+			fix = CALENDAR_MAX_DAYS;
 		}
 
 		if (fix) {
 			console.log('fix', fix);
 			if (was_start) {
-				const d = new Date(start_date);
+				const d = parseLocalDate(start_date);
 				d.setDate(d.getDate() + fix);
 				end_date = isodate(d);
 			} else {
-				const d = new Date(end_date);
+				const d = parseLocalDate(end_date);
 				d.setDate(d.getDate() - fix);
 				start_date = isodate(d);
 			}
 		}
-		refresh();
+		persist_range();
+		schedule_refresh();
 	}
 	$: {
 		if (visible && !loaded) {
@@ -133,7 +195,13 @@
 
 	function start_edit(s: CalendarDay, ap: 'AM' | 'PM') {
 		console.log(s, ap);
-		let e: ForecastEdit = { ap: ap, date: s.date, techs: s[ap].people, ...(user ?? {}) };
+		let e: ForecastEdit = {
+			ap: ap,
+			date: s.date,
+			techs: s[ap].people,
+			...(user ?? {}),
+			received_at: forecast_received_at
+		};
 		if (s[ap].ovr) {
 			e = { ...e, id: s[ap].ovr.id, orig: s[ap].ovr.orig, editor: s[ap].ovr.editor };
 		} else {
@@ -159,9 +227,10 @@
 				<Input type="date" bind:value={end_date} on:change={() => date_changed(false)} />
 			</FormGroup>
 
-			{#await promise}
+			{#if loading && calendar.length === 0}
 				<Spinner />Loading...
-			{:then p}
+			{:else if calendar.length > 0}
+				{#if loading}<Spinner /> Refreshing...{/if}
 				<div class="calendar">
 					<div class="header">Sun</div>
 					<div class="header">Mon</div>
@@ -170,7 +239,7 @@
 					<div class="header">Thu</div>
 					<div class="header">Fri</div>
 					<div class="header">Sat</div>
-					{#each p as v}
+					{#each calendar as v}
 						{#if v.filler}
 							<div class="filler"></div>
 						{:else}
@@ -201,9 +270,11 @@
 						{/if}
 					{/each}
 				</div>
-			{:catch error}
-				<FetchError {error} />
-			{/await}
+			{:else if fetch_error}
+				<FetchError error={fetch_error} />
+			{:else}
+				<p>No shifts found.</p>
+			{/if}
 		</CardBody>
 		<CardFooter>
 			<p>

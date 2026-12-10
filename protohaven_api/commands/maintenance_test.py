@@ -12,12 +12,64 @@ def fixture_cli(capsys):
     return mkcli(capsys, m)
 
 
+def _patch_tool_status(mocker, changed=None, counts=None):
+    """Avoid live Airtable calls in gen_maintenance_tasks tests."""
+    return mocker.patch.object(
+        m.manager,
+        "get_recent_tool_status_changes",
+        return_value={
+            "changed": changed or [],
+            "counts": counts or {"red": 0, "yellow": 0, "green": 0},
+        },
+    )
+
+
+def test_tool_maintenance_reminder(mocker, cli):
+    """The reminder lists red/yellow tools and links to the techs tools page."""
+    mocker.patch.object(
+        m.manager,
+        "get_tools_needing_maintenance",
+        return_value=[
+            {
+                "name": "Jointer (JNT)",
+                "status": "red",
+                "status_label": "Red (awaiting parts)",
+            },
+            {
+                "name": "CNC Router (CNC)",
+                "status": "yellow",
+                "status_label": "Yellow (maintenance scheduled)",
+            },
+        ],
+    )
+    mocker.patch.object(m, "get_config", return_value="https://api.protohaven.org")
+
+    got = cli("tool_maintenance_reminder", [])
+
+    assert len(got) == 1
+    assert got[0]["target"] == "#maintenance"
+    assert "Jointer (JNT): Red (awaiting parts)" in got[0]["body"]
+    assert "CNC Router (CNC): Yellow (maintenance scheduled)" in got[0]["body"]
+    assert (
+        "See [the /techs#tools page](https://api.protohaven.org/techs#tools)"
+        in got[0]["body"]
+    )
+
+
+def test_tool_maintenance_reminder_no_tools(mocker, cli):
+    """No reminder is generated when every tool is green or otherwise healthy."""
+    mocker.patch.object(m.manager, "get_tools_needing_maintenance", return_value=[])
+
+    assert cli("tool_maintenance_reminder", []) == []
+
+
 def test_gen_maintenance_tasks(mocker, cli):
     """Confirm generation of maintenance tasks summary"""
     mocker.patch.object(m.forecast, "generate", return_value={})
     mocker.patch.object(
         m.neon, "search_members_with_discord_association", return_value={}
     )
+    _patch_tool_status(mocker)
     mocker.patch.object(
         m.manager,
         "get_maintenance_needed_tasks",
@@ -48,6 +100,7 @@ def test_gen_maintenance_tasks_corrupted(mocker, cli):
     mocker.patch.object(
         m.neon, "search_members_with_discord_association", return_value={}
     )
+    _patch_tool_status(mocker)
     mocker.patch.object(
         m.manager,
         "get_maintenance_needed_tasks",
@@ -78,6 +131,7 @@ def test_gen_maintenance_tasks_filter(mocker, cli):
     mocker.patch.object(
         m.neon, "search_members_with_discord_association", return_value={}
     )
+    _patch_tool_status(mocker)
     mocker.patch.object(
         m.manager,
         "get_maintenance_needed_tasks",
@@ -113,6 +167,7 @@ def test_gen_maintenance_tasks_filter(mocker, cli):
 
 def test_tech_discord_mapping(mocker, cli):
     """Test that tech discord handles are correctly mapped from forecast data"""
+    _patch_tool_status(mocker)
     t1 = mocker.MagicMock(discord_user="tech1")
     t1.name = "Tech One"
     t2 = mocker.MagicMock(discord_user="tech2")
@@ -165,6 +220,7 @@ def test_tech_discord_mapping(mocker, cli):
 
 def test_tech_discord_exception(mocker, cli):
     """Test that tech discord handles are correctly mapped from forecast data"""
+    _patch_tool_status(mocker)
     mocker.patch.object(
         m.forecast,
         "generate",
@@ -197,6 +253,83 @@ def test_tech_discord_exception(mocker, cli):
     # Run command
     got = cli("gen_maintenance_tasks", ["--apply"])
     assert got
+
+
+def test_gen_maintenance_tasks_lists_few_status_changes(mocker, cli):
+    """One or two tool status changes are listed by name in the daily message."""
+    mocker.patch.object(m.forecast, "generate", return_value={})
+    mocker.patch.object(
+        m.neon, "search_members_with_discord_association", return_value={}
+    )
+    mocker.patch.object(
+        m.manager,
+        "get_maintenance_needed_tasks",
+        return_value=[
+            {
+                "id": "rec345",
+                "section": "foo",
+                "name": "test task",
+                "detail": "details",
+                "level": "tech_ready",
+                "next_schedule": d(1),
+            }
+        ],
+    )
+    mocker.patch.object(
+        m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
+    )
+    mocker.patch.object(m.comms, "send_discord_message")
+    _patch_tool_status(
+        mocker,
+        changed=[
+            {"name": "SawStop (SAW)", "status": "red", "previous": "green"},
+            {"name": "Laser Cutter (LAS)", "status": "yellow", "previous": "red"},
+        ],
+    )
+
+    got = cli("gen_maintenance_tasks", ["--apply"])
+    assert "SawStop (SAW): green -> red" in got[0]["body"]
+    assert "Laser Cutter (LAS): red -> yellow" in got[0]["body"]
+    assert "See #maintenance for details." in got[0]["body"]
+
+
+def test_gen_maintenance_tasks_aggregates_many_status_changes(mocker, cli):
+    """More than two tool status changes are summarized with aggregate counts."""
+    mocker.patch.object(m.forecast, "generate", return_value={})
+    mocker.patch.object(
+        m.neon, "search_members_with_discord_association", return_value={}
+    )
+    mocker.patch.object(
+        m.manager,
+        "get_maintenance_needed_tasks",
+        return_value=[
+            {
+                "id": "rec345",
+                "section": "foo",
+                "name": "test task",
+                "detail": "details",
+                "level": "tech_ready",
+                "next_schedule": d(1),
+            }
+        ],
+    )
+    mocker.patch.object(
+        m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
+    )
+    mocker.patch.object(m.comms, "send_discord_message")
+    _patch_tool_status(
+        mocker,
+        changed=[
+            {"name": "SawStop (SAW)", "status": "red", "previous": "green"},
+            {"name": "Laser Cutter (LAS)", "status": "yellow", "previous": "red"},
+            {"name": "Planer (PLN)", "status": "green", "previous": "yellow"},
+        ],
+        counts={"red": 1, "yellow": 1, "green": 1},
+    )
+
+    got = cli("gen_maintenance_tasks", ["--apply"])
+    assert "3 tools (Red: 1, Yellow: 1, Green: 1)" in got[0]["body"]
+    assert "See #maintenance for details." in got[0]["body"]
 
 
 def test_check_door_sensors(mocker, cli):
@@ -232,7 +365,8 @@ def test_check_door_sensors_with_warnings(mocker, cli):
         in got[0]["body"]
     )
     assert (
-        "Door Front Door offline; check battery and/or [Wyze Sense Hub]"
+        "Door Front Door offline; check battery and/or "
+        "[Wyze Sense Hub](<https://www.wyze.com/products/wyze-hms-bundle>)"
         in got[0]["body"]
     )
     assert "**IMPORTANT**: Door Back Door is open" in got[0]["body"]
@@ -272,17 +406,47 @@ def test_backup_eventbrite(mocker, cli):
 def test_backup_wiki(mocker, cli):
     """Test backing up with mocked actions"""
     mocker.patch.object(m, "tznow", return_value=d(0))
-    mocker.patch.object(m.wiki, "fetch_db_backup", return_value=1024)
-    mocker.patch.object(m.wiki, "fetch_files_backup", return_value=2048)
+    mocker.patch.object(m.wiki, "fetch_db_backup", return_value=8 * 1024)
+    mocker.patch.object(
+        m.wiki, "fetch_files_backup", return_value=1 * 1024 * 1024 * 1024
+    )
     mock_do_backup = mocker.patch.object(m.drive, "upload_file", return_value="fileid")
-
-    args = mocker.Mock()
-    args.parent_id = "test_parent_id"
 
     got = cli("backup_wiki", ["--parent_id=test_parent_id", "--apply"])
 
     assert mock_do_backup.call_count == 2
     assert "test_parent_id" in got[0]["body"]
+    assert len(got) == 1
+    assert got[0]["target"] == "#docs-automation"
+    assert "@SoftwareDev" not in got[0]["body"]
+
+
+def test_backup_wiki_small_backups_alert_softwaredev(mocker, cli):
+    """Small wiki backups alert @SoftwareDev in the normal #docs-automation message"""
+    mocker.patch.object(m, "tznow", return_value=d(0))
+    mocker.patch.object(m.wiki, "fetch_db_backup", return_value=1024)
+    mocker.patch.object(m.wiki, "fetch_files_backup", return_value=2048)
+    mocker.patch.object(m.drive, "upload_file", return_value="fileid")
+
+    got = cli("backup_wiki", ["--parent_id=test_parent_id", "--apply"])
+
+    assert len(got) == 1
+    assert got[0]["target"] == "#docs-automation"
+    assert "@SoftwareDev" in got[0]["body"]
+    assert "db_backup" in got[0]["body"]
+    assert "files_backup" in got[0]["body"]
+
+
+def test_backup_wiki_dry_run_small_backups_do_not_alert(mocker, cli):
+    """Dry-run backup_wiki should not emit a small-backup alert"""
+    mocker.patch.object(m, "tznow", return_value=d(0))
+    mocker.patch.object(m.wiki, "fetch_db_backup", return_value=1024)
+    mocker.patch.object(m.wiki, "fetch_files_backup", return_value=2048)
+
+    got = cli("backup_wiki", ["--parent_id=test_parent_id", "--no-apply"])
+
+    assert len(got) == 1
+    assert "@SoftwareDev" not in got[0]["body"]
 
 
 def test_backup_neon(mocker, cli):
@@ -295,8 +459,28 @@ def test_backup_neon(mocker, cli):
         "backup_neon", ["--parent_id=test_parent_id", "--category=accounts", "--apply"]
     )
     acc_backup.assert_called_once()
+    assert acc_backup.call_args.kwargs == {"limit": None}
     assert mock_do_backup.call_count == 1
     assert "test_parent_id" in got[0]["body"]
+
+
+def test_backup_neon_limit(mocker, cli):
+    """The accounts backup honors an optional account limit"""
+    mocker.patch.object(m, "tznow", return_value=d(0))
+    acc_backup = mocker.patch.object(m.neon, "accounts_backup", return_value=1024)
+    mocker.patch.object(m.drive, "upload_file", return_value="fileid")
+
+    cli(
+        "backup_neon",
+        [
+            "--parent_id=test_parent_id",
+            "--category=accounts",
+            "--limit=10",
+            "--apply",
+        ],
+    )
+    acc_backup.assert_called_once()
+    assert acc_backup.call_args.kwargs == {"limit": 10}
 
 
 def test_backup_sheets(mocker, cli):

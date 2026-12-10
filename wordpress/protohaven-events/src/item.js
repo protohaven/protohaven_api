@@ -1,4 +1,6 @@
-import { useEffect, useState } from '@wordpress/element';
+import { useState } from 'react';
+
+import { ET_TIME_ZONE } from './lib';
 
 function genURL(url, user, base_url){
 	if (user && user.neon_id) {
@@ -13,11 +15,22 @@ function gotoURL(url, user, base_url){
 }
 
 function ap(hours) {
-	return ((hours > 12) ? hours-12 : hours).toString() + ((hours > 11) ? 'pm' : 'am');
+	const h = hours % 12 || 12;
+	return `${h}${hours >= 12 ? 'pm' : 'am'}`;
 }
 function dateStr(d1) {
-	// Fix locale to EST so timing isn't shifted for non-local browsers
-	return `${d1.toLocaleString('en-US', { timeZone: 'America/New_York', weekday: 'short' })}, ${d1.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short' })} ${d1.getDate()}, ${ap(d1.getHours())}`;
+	// Format in Eastern time so dates and times don't shift for
+	// visitors in other browser timezones.
+	const parts = new Intl.DateTimeFormat('en-US', {
+		timeZone: ET_TIME_ZONE,
+		weekday: 'short',
+		month: 'short',
+		day: 'numeric',
+		hour: '2-digit',
+		hour12: false,
+	}).formatToParts(d1);
+	const get = (type) => parts.find((p) => p.type === type)?.value;
+	return `${get('weekday')}, ${get('month')} ${get('day')}, ${ap(Number(get('hour')))}`;
 }
 
 function FmtTimes( { times, expanded, onExpand, user, base_url } ) {
@@ -34,7 +47,15 @@ function FmtTimes( { times, expanded, onExpand, user, base_url } ) {
 			}
 		}
 		expand.push(<div key={evt_id}>
-			<a href={genURL(dd.url, user, base_url)} target="_blank">{dateStr(dd.d0)}</a>
+			<a
+				href={genURL(dd.url, user, base_url)}
+				target="_blank"
+				rel="noopener noreferrer"
+				onClick={(e) => {
+					e.preventDefault();
+					gotoURL(dd.url, user, base_url);
+				}}
+			>{dd.humanized_start || dateStr(dd.d0)}</a>
 			&nbsp;{left}
 		</div>);
 		if (!expanded && expand.length >= EXPAND_THRESH) {
@@ -93,7 +114,15 @@ export function Item( {title, area, desc, levelDesc, age, features, img, times, 
 			{imgElem}
 			<h3 className="ph-title">{title}</h3>
 
-			<div className="ph-desc">{desc}... (<a href={link} target="_blank">more</a>)</div>
+			<div className="ph-desc">{desc}... (<a
+				href={genURL(link, user, base_url)}
+				target="_blank"
+				rel="noopener noreferrer"
+				onClick={(e) => {
+					e.preventDefault();
+					gotoURL(link, user, base_url);
+				}}
+			>more</a>)</div>
 		</div>
 		<div className="ph-fold">
 			<div className="ph-features">

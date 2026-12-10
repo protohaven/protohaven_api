@@ -13,6 +13,7 @@ echo "CHAN_OVERRIDE=$CHAN_OVERRIDE"
 echo "EMAIL_OVERRIDE=$EMAIL_OVERRIDE"
 echo "PH_SERVER_MODE=$PH_SERVER_MODE"
 echo "DISCORD_BOT=$DISCORD_BOT"
+echo "RELEASE=$RELEASE"
 
 cd /protohaven_api
 source ./venv/bin/activate

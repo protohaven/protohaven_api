@@ -60,7 +60,7 @@ class ProtohavenCLI(  # pylint: disable=too-many-ancestors
 ):
     """argparser-based CLI for protohaven operations"""
 
-    def __init__(self, args=sys.argv[1:2]):
+    def __init__(self):
         def fmt_usage():
             return "\n".join(
                 [

@@ -3,13 +3,12 @@
 # pylint: disable=missing-function-docstring,too-many-lines
 
 import datetime
-import functools
 import logging
 import re
 
 from protohaven_api.config import tznow
 from protohaven_api.integrations import (
-    airtable_base,
+    airtable,
     booked,
     eventbrite,
     neon,
@@ -112,14 +111,6 @@ def test_discord_role(ctx: QAContext):
     )
 
 
-def _snapshot_assigned_coupons():
-    return {
-        r["id"]: r["fields"]
-        for r in airtable_base.get_all_records("class_automation", "discounts")
-        if r["fields"].get("Assigned")
-    }
-
-
 def test_init_memberships(ctx: QAContext):
     acct = neon_fixture.create_mock_account(ctx, "init-memberships")
     now = tznow()
@@ -131,8 +122,6 @@ def test_init_memberships(ctx: QAContext):
         term={"id": 1, "name": "General - $115/mo (Join)"},
         fee=20,
     )
-    before_coupons = _snapshot_assigned_coupons()
-
     result = ctx.run(
         "init_new_memberships",
         "em1zpg3sc9r",
@@ -143,27 +132,6 @@ def test_init_memberships(ctx: QAContext):
     assert_sent_email(result)
     assert_sent_discord(result)
     assert_log_contains(result.text, ["Membership init summary"])
-
-    after_coupons = _snapshot_assigned_coupons()
-    for rec_id, fields in after_coupons.items():
-        original = before_coupons.get(rec_id)
-        if original == fields:
-            continue
-        if original is None:
-            original = {"Assigned": "", "Assignee": ""}
-        ctx.cleanup.register(
-            f"restore Airtable coupon {rec_id}",
-            functools.partial(
-                airtable_base.update_record,
-                {
-                    "Assigned": original.get("Assigned", ""),
-                    "Assignee": original.get("Assignee", ""),
-                },
-                "class_automation",
-                "discounts",
-                rec_id,
-            ),
-        )
 
 
 # pylint: disable=too-many-locals
@@ -188,21 +156,23 @@ def test_cleanup_orphaned_class_reservations(ctx: QAContext):
         lambda: eventbrite.delete_event_unsafe(event_id),
     )
 
-    areas = raw["fields"].get("Name (from Area) (from Class)") or []
+    areas = raw["fields"].get("Name (from Area)") or []
     if isinstance(areas, str):
-        areas = [areas]
+        areas = [a.strip() for a in areas.split(",") if a.strip()]
     assert areas, "No area available on copied schedule row"
     area = areas[0]
 
-    # Airtable rejects writes to computed/lookup fields (e.g. "Days (from
-    # Class)"), so insert only the writable schedule fields and let Airtable
-    # populate the lookups from the linked class template.
+    # Let append_classes_to_schedule() copy the template fields from the
+    # referenced class template; pass through only writable non-template
+    # Schedule fields here.
     fields = {
-        "Class": raw["fields"].get("Class"),
+        airtable.CLASS_TEMPLATE_REF_KEY: (
+            airtable_fixture.class_template_ref_for_schedule_row(raw["fields"])
+        ),
         "Instructor": raw["fields"].get("Instructor"),
         "Instructor ID": raw["fields"].get("Instructor ID"),
         "Email": raw["fields"].get("Email"),
-        "Neon ID": event_id,
+        "Event ID": event_id,
         "Sessions": start.isoformat(),
         "Confirmed": tznow().isoformat(),
         "Rejected": "",

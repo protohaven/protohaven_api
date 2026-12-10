@@ -256,7 +256,7 @@ class Commands:
     def _format_class_description(
         self, cls: airtable.ScheduledClass, include_summary=True
     ):
-        """Construct description of class from airtable columns; strip 'from Class' suffix"""
+        """Construct description of class from airtable columns."""
         (
             rules_and_expectations,
             cancellation_policy,
@@ -329,6 +329,128 @@ class Commands:
                             )
                         )
                     )
+
+    def schedule_event(  # pylint: disable=too-many-arguments, too-many-branches
+        self,
+        event: airtable.ScheduledClass,
+        publish: bool,
+        registration: bool,
+        reserve: bool,
+        apply: bool,
+    ) -> airtable.ScheduledClass:
+        """Publish a single proposed class to Eventbrite.
+
+        This is the per-event portion of ``post_classes``. It creates the
+        Eventbrite event, structured content, pricing, registration state,
+        writes the Eventbrite ID back to Airtable, and optionally reserves
+        equipment. On failure the partially-created event is reverted.
+        """
+        result_id = None
+        try:
+            if apply:
+                image_id = None
+                if event.image_link:
+                    log.info(f"- Pushing image URL to Eventbrite: {event.image_link}")
+                    image_id = eventbrite.upload_logo_image(event.image_link)
+                    log.info(f"- Logo image ID: {image_id}")
+
+                result_id = eventbrite.create_event(
+                    event.name,
+                    event.sessions,
+                    summary=event.description["Summary (max 140 chars)"],
+                    max_attendees=event.capacity,
+                    published=publish,
+                    logo_id=image_id,
+                )
+            else:
+                result_id = "DRYRUN"
+            log.info(f"- Event #{result_id} created")
+            assert result_id
+            event.event_id = result_id
+
+            if apply:
+                desc = self._format_class_description(event, include_summary=False)
+                content_version = eventbrite.set_structured_content(
+                    event.event_id, desc
+                )
+                log.info(
+                    f"  Structured content added for {event.event_id}: {content_version}"
+                )
+
+                log.info("- Assigning pricing")
+                log.info(
+                    str(
+                        eventbrite.assign_pricing(
+                            event.event_id,
+                            event.price,
+                            event.capacity,
+                            clear_existing=True,
+                        )
+                    )
+                )
+                log.info("  Pricing assigned; publishing event")
+                pub_rep = eventbrite.set_event_scheduled_state(
+                    event.event_id, scheduled=registration
+                )
+                log.info(f"  {pub_rep}")
+                log.info(f"  Eventbrite event published: {event.event_id}")
+            else:
+                log.info("  Skip (--no-apply)")
+
+            if apply:
+                airtable.update_record(
+                    {"Event ID": event.event_id},
+                    "class_automation",
+                    "schedule",
+                    event.schedule_id,
+                )
+                log.info("- Event ID written to Airtable")
+            else:
+                log.info(f"  Skipped Airtable update ({event.schedule_id})")
+
+            if reserve:
+                log.info("Reserving equipment for scheduled classes")
+                self.reserve_equipment_for_event(event, apply)
+
+            return event
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            log.error(f"Failed to create event #{result_id}: {str(e)[:256]}...")
+            log.error(traceback.format_exc())
+            if result_id:
+                log.error("Failed; reverting event creation")
+                log.info(eventbrite.delete_event_unsafe(result_id))
+
+                airtable.update_record(
+                    {"Event ID": ""},
+                    "class_automation",
+                    "schedule",
+                    event.schedule_id,
+                )
+            try:
+                comms.send_discord_message(
+                    f"Reverted class #{result_id}; creation failed: {str(e)[:256]}...\n"
+                    "Check Cronicle logs for details",
+                    "#class-automation",
+                    blocking=False,
+                )
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
+            raise
+
+    @staticmethod
+    def send_class_scheduled_alerts(scheduled_by_instructor):
+        """Send the same class-scheduled notifications that ``post_classes``
+        emits through its Cronicle YAML pipeline."""
+        msgs = builder.gen_class_scheduled_alerts(scheduled_by_instructor)
+        for msg in msgs:
+            target = msg.target.strip()
+            content = f"{msg.subject}\n\n{msg.body}"
+            if target.startswith(("#", "@")):
+                comms.send_discord_message(content, target, blocking=True)
+            else:
+                comms.send_email(msg.subject, msg.body, [target], msg.html)
+            airtable.log_comms(msg.id, target, msg.subject, "Sent")
+        return msgs
 
     @command(
         arg(
@@ -418,98 +540,19 @@ class Commands:
             )
 
             num += 1
-            result_id = None
             try:
-                if args.apply:
-                    image_id = None
-                    if event.image_link:
-                        log.info(
-                            f"- Pushing image URL to Eventbrite: {event.image_link}"
-                        )
-                        image_id = eventbrite.upload_logo_image(event.image_link)
-                        log.info(f"- Logo image ID: {image_id}")
-
-                    result_id = eventbrite.create_event(
-                        event.name,
-                        event.sessions,
-                        summary=event.description["Summary (max 140 chars)"],
-                        max_attendees=event.capacity,
-                        published=args.publish,
-                        logo_id=image_id,
-                    )
-                else:
-                    result_id = "DRYRUN"
-                log.info(f"- Event #{result_id} created")
-                assert result_id
-                event.event_id = result_id
-
-                if args.apply:
-                    desc = self._format_class_description(event, include_summary=False)
-                    content_version = eventbrite.set_structured_content(
-                        event.event_id, desc
-                    )
-                    log.info(
-                        f"  Structured content added for {event.event_id}: {content_version}"
-                    )
-
-                    log.info("- Assigning pricing")
-                    log.info(
-                        str(
-                            eventbrite.assign_pricing(
-                                event.event_id,
-                                event.price,
-                                event.capacity,
-                                clear_existing=True,
-                            )
-                        )
-                    )
-                    log.info("  Pricing assigned; publishing event")
-                    pub_rep = eventbrite.set_event_scheduled_state(
-                        event.event_id, scheduled=args.registration
-                    )
-                    log.info(f"  {pub_rep}")
-                    log.info(f"  Eventbrite event published: {event.event_id}")
-                else:
-                    log.info("  Skip (--no-apply)")
-
-                if args.apply:
-                    airtable.update_record(
-                        {"Neon ID": event.event_id},
-                        "class_automation",
-                        "schedule",
-                        event.schedule_id,
-                    )
-                    log.info("- Event ID written to legacy Neon ID field in Airtable")
-                else:
-                    log.info(f"  Skipped Airtable update ({event.schedule_id})")
-
-                if args.reserve:
-                    log.info("Reserving equipment for scheduled classes")
-                    self.reserve_equipment_for_event(event, args.apply)
-
+                self.schedule_event(
+                    event,
+                    publish=(
+                        args.publish if event.published is None else event.published
+                    ),
+                    registration=args.registration,
+                    reserve=args.reserve,
+                    apply=args.apply,
+                )
                 scheduled_by_instructor[event.instructor_email].append(event)
                 log.info("Added to notification list")
-            except Exception as e:  # pylint: disable=broad-exception-caught
-                log.error(f"Failed to create event #{result_id}: {str(e)[:256]}...")
-                log.error(traceback.format_exc())
-                if result_id:
-                    log.error("Failed; reverting event creation")
-                    log.info(eventbrite.delete_event_unsafe(result_id))
-
-                    airtable.update_record(
-                        {"Neon ID": ""},
-                        "class_automation",
-                        "schedule",
-                        event.schedule_id,
-                    )
-                try:
-                    comms.send_discord_message(
-                        f"Reverted class #{result_id}; creation failed: {str(e)[:256]}...\n"
-                        "Check Cronicle logs for details",
-                        "#class-automation",
-                        blocking=False,
-                    )
-                except Exception:  # pylint: disable=broad-exception-caught
-                    pass
+            except Exception:  # pylint: disable=broad-exception-caught
+                log.info("Continuing to next proposed class")
 
         print_yaml(builder.gen_class_scheduled_alerts(scheduled_by_instructor))

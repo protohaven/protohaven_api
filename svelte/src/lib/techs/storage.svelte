@@ -1,5 +1,6 @@
 <script type="typescript" lang="ts">
 	import {
+		Alert,
 		Badge,
 		Toast,
 		Popover,
@@ -24,7 +25,6 @@
 
 	import FetchError from '../fetch_error.svelte';
 	import { post, open_ws } from '$lib/api.ts';
-	import EditCell from './editable_td.svelte';
 
 	export let visible: boolean;
 	let loaded = false;
@@ -46,6 +46,8 @@
 	}
 
 	let fetching = false;
+	let fetch_error = '';
+	let fetch_complete = false;
 
 	interface ToastMessage {
 		color: string;
@@ -105,23 +107,32 @@
 	function get_subs() {
 		fetching = true;
 		sub_fetch_status = '';
+		fetch_error = '';
+		fetch_complete = false;
 		console.log('get_subs');
 		const socket = open_ws('/techs/storage_subscriptions');
 		socket.addEventListener('close', (event) => {
 			console.log(event);
 			fetching = false;
 			loaded = true;
+			if (!fetch_complete && !fetch_error) {
+				fetch_error =
+					sub_fetch_status || 'Connection closed before storage subscriptions finished loading';
+			}
 		});
 		subs = [];
 		includes_email = false;
 		socket.addEventListener('message', (event) => {
 			let d = JSON.parse(event.data);
 			if (d.error) {
-				alert(d.error);
+				fetch_error = d.error;
 				return;
 			}
 			if (d.log_info) {
 				sub_fetch_status = d.log_info;
+				if (d.log_info === 'Done') {
+					fetch_complete = true;
+				}
 				console.log(sub_fetch_status);
 				return;
 			}
@@ -146,17 +157,43 @@
 		});
 	}
 
-	function handle_storage_type_select(evt: Event, sub: Sub, typ: string) {
-		// Do async to allow the dropdown time to close
-		setTimeout(() => {
-			console.log(evt, sub);
-			sub.storage_type = typ;
-			subs_sorted = subs_sorted; // Trigger repaint
-			update_sub_note(sub);
-		}, 0);
+	let sub_note_editing = false;
+	let editing_sub_id: string | number | null = null;
+	let draft_storage_type = 'Unknown';
+	let draft_storage_id = 'Unknown';
+	let draft_storage_detail = '';
+
+	function start_edit(sub: Sub) {
+		draft_storage_type = sub.storage_type;
+		draft_storage_id = sub.storage_id;
+		draft_storage_detail = sub.storage_detail;
+		editing_sub_id = sub.id;
 	}
 
-	let sub_note_editing = false;
+	function cancel_edit() {
+		editing_sub_id = null;
+	}
+
+	function set_draft_type(typ: string) {
+		draft_storage_type = typ;
+	}
+
+	function save_edit() {
+		if (editing_sub_id === null) {
+			return;
+		}
+		const sub = subs.find((s) => s.id === editing_sub_id);
+		if (!sub) {
+			cancel_edit();
+			return;
+		}
+		sub.storage_type = draft_storage_type;
+		sub.storage_id = draft_storage_id;
+		sub.storage_detail = draft_storage_detail;
+		subs_sorted = subs_sorted; // Trigger repaint
+		editing_sub_id = null;
+		update_sub_note(sub);
+	}
 	function update_sub_note(sub: Sub) {
 		sub.note = JSON.stringify({
 			storage_type: sub.storage_type.trim(),
@@ -252,10 +289,21 @@
 				>
 			</div>
 			{#if sub_note_editing}
-				<Spinner /> {sub_fetch_status}
+				<Spinner /> Saving subscription note...
 			{/if}
 			{#if fetching}
-				<Spinner /> Loading storage subscriptions... this may take up to a minute
+				<div class="d-flex align-items-center gap-2">
+					<Spinner />
+					<span>
+						{sub_fetch_status || 'Loading storage subscriptions... this may take up to a minute'}
+					</span>
+				</div>
+			{/if}
+			{#if fetch_error}
+				<Alert color="danger" class="my-2">
+					<div><strong>Error loading storage subscriptions:</strong> {fetch_error}</div>
+					<Button color="primary" size="sm" class="mt-2" on:click={get_subs}>Retry</Button>
+				</Alert>
 			{/if}
 			<Toast
 				class="me-1"
@@ -293,6 +341,7 @@
 					<th>Type</th>
 					<th>ID</th>
 					<th>Detail</th>
+					<th>Actions</th>
 				</thead>
 				<tbody>
 					{#each subs_sorted as sub, i}
@@ -330,32 +379,70 @@
 							<td>{sub.membership_status}</td>
 							<td>{sub.start_date}</td>
 							<td>
-								<Dropdown autoClose={true}>
-									<DropdownToggle color="light" caret>{sub.storage_type}</DropdownToggle>
-									<DropdownMenu>
-										{#each ['Cart', 'Table', 'Parking space', 'Board/bar', 'Sheet', 'Locker', 'Cage', 'Rack', 'Other', 'Unknown'] as typ}
-											<DropdownItem
-												disabled={!sub.editable || sub_note_editing}
-												on:click={(e) => handle_storage_type_select(e, sub, typ)}
-												>{typ}</DropdownItem
-											>
-										{/each}
-									</DropdownMenu>
-								</Dropdown>
+								{#if editing_sub_id === sub.id}
+									<Dropdown autoClose={true}>
+										<DropdownToggle color="light" caret>{draft_storage_type}</DropdownToggle>
+										<DropdownMenu>
+											{#each ['Cart', 'Table', 'Parking space', 'Board/bar', 'Sheet', 'Locker', 'Cage', 'Rack', 'Other', 'Unknown'] as typ}
+												<DropdownItem on:click={() => set_draft_type(typ)}>{typ}</DropdownItem>
+											{/each}
+										</DropdownMenu>
+									</Dropdown>
+								{:else}
+									{sub.storage_type}
+								{/if}
 							</td>
 							<td>
-								<EditCell
-									enabled={Boolean(sub.editable && !sub_note_editing)}
-									on_change={() => update_sub_note(sub)}
-									bind:value={sub.storage_id}
-								/>
+								{#if editing_sub_id === sub.id}
+									<Input type="text" bind:value={draft_storage_id} aria-label="Storage ID" />
+								{:else}
+									{sub.storage_id}
+								{/if}
 							</td>
 							<td>
-								<EditCell
-									enabled={Boolean(sub.editable && !sub_note_editing)}
-									on_change={() => update_sub_note(sub)}
-									bind:value={sub.storage_detail}
-								/>
+								{#if editing_sub_id === sub.id}
+									<Input
+										type="text"
+										bind:value={draft_storage_detail}
+										aria-label="Storage Detail"
+									/>
+								{:else}
+									{sub.storage_detail}
+								{/if}
+							</td>
+							<td>
+								{#if editing_sub_id === sub.id}
+									<Button
+										color="primary"
+										size="sm"
+										on:click={save_edit}
+										disabled={sub_note_editing}
+										aria-label={`Save ${sub.customer}`}
+									>
+										Save
+									</Button>
+									<Button
+										color="secondary"
+										size="sm"
+										on:click={cancel_edit}
+										disabled={sub_note_editing}
+										aria-label={`Cancel editing ${sub.customer}`}
+									>
+										Cancel
+									</Button>
+								{:else}
+									<Button
+										color="primary"
+										size="sm"
+										on:click={() => start_edit(sub)}
+										disabled={!sub.editable ||
+											sub_note_editing ||
+											(editing_sub_id !== null && editing_sub_id !== sub.id)}
+										aria-label={`Edit ${sub.customer}`}
+									>
+										Edit
+									</Button>
+								{/if}
 							</td>
 						</tr>
 					{/each}

@@ -17,11 +17,21 @@ function assert_equal($a, $b, $desc) {
   }
 }
 
+function isAPIKeyValid($request) {
+  $env_key = getenv('PH_BOOKSTACK_API_KEY');
+  $hdr_key = $request->header('X-Protohaven-Bookstack-API-Key');
+  if (!$env_key || $env_key != $hdr_key) {
+    return false;
+  }
+  return true;
+}
+
 require_once("oidc_roles.php");
 require_once("oidc_roles_test.php");
 require_once("approvals.php");
 require_once("approvals_test.php");
 require_once("backups.php");
-require_once("tool_maintenance_history.php");
+require_once("backups_test.php");
+require_once("tool_maintenance_data.php");
 require_once("tool_links.php");
 ?>

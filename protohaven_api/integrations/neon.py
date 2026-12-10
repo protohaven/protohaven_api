@@ -1,16 +1,18 @@
 """Neon CRM integration methods"""  # pylint: disable=too-many-lines
 
 import datetime
+import itertools
 import json
 import logging
 import re
 import tarfile
 import tempfile
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from os.path import getsize
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 import rapidfuzz
 
@@ -30,6 +32,12 @@ from protohaven_api.integrations.models import (
 )
 
 log = logging.getLogger("integrations.neon")
+
+# Characters that are valid in an email address per
+# https://ladedu.com/valid-characters-for-email-addresses-the-complete-list/
+# Neon's email search returns a 500 when forbidden characters are included,
+# so reject those lookups before making a request.
+_EMAIL_FORBIDDEN_CHAR_RE = re.compile(r"[^A-Za-z0-9.!#$%&'*+/=?^_`{|}~@-]")
 
 
 def resolve_clearance_code_full(
@@ -138,6 +146,56 @@ def set_booked_user_id(account_id, booked_id: str):
     )
 
 
+def set_sign_in_recommendations(account_id, value):
+    """Sets the Sign In Recommendations custom field for an account."""
+    return neon_base.set_custom_fields(
+        account_id, (CustomField.SIGN_IN_RECOMMENDATIONS, value)
+    )
+
+
+def _cache_server_set_sign_in_recommendations(email, neon_id, value):
+    """Best-effort cache server update for sign-in recommendation state."""
+    try:
+        get_connector().cache_server_request(
+            "/set_sign_in_recommendations",
+            {"key": email, "neon_id": str(neon_id), "value": value},
+        )
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        log.warning(
+            "Failed to update cache server sign-in recommendation state: %s", exc
+        )
+
+
+def cache_sign_in_recommendations(email, neon_id, value):
+    """Update the locally cached Sign In Recommendations field.
+
+    This keeps sign-in recommendation suppression fast even when the Neon
+    cache server is disabled (single-process dev/QA). When the cache server
+    is enabled, the update is sent there asynchronously and best-effort so
+    subsequent ``cached_get`` calls see the new value without waiting for a
+    full cache refresh or blocking the sign-in flow.
+    """
+    if not get_config("cache_server/enabled", False, as_bool=True):
+        accounts = cache.get(email, {}, fetch_if_missing=False) or {}
+        member = accounts.get(str(neon_id))
+        if member is None:
+            for key, candidate in accounts.items():
+                if str(key) == str(neon_id):
+                    member = candidate
+                    break
+        if member is None:
+            return
+        member.set_sign_in_recommendations(value)
+        cache[email] = accounts
+        return
+
+    threading.Thread(
+        target=_cache_server_set_sign_in_recommendations,
+        daemon=True,
+        args=(email, str(neon_id), value),
+    ).start()
+
+
 def set_clearances(account_id, code_ids, is_company=None):
     """Sets all clearances for a specific user - company or individual"""
     return neon_base.set_custom_fields(
@@ -199,12 +257,24 @@ def make_tarfile(output_filename: str, source_dir: str):
 
 def accounts_backup(
     output_filename: str,
+    limit: int | None = None,
 ) -> int:
-    """Iterate through all account information on Neon CRM and write it
-    into a gzipped tar file. Returns number of bytes of the archive"""
+    """Iterate through account information on Neon CRM and write it
+    into a gzipped tar file. Returns number of bytes of the archive.
+
+    Args:
+        output_filename: Destination archive path.
+        limit: Optional maximum number of accounts to include. This is
+            useful for QA runs so we do not back up the full production
+            Neon account list.
+    """
+    members = search_all_members(fields=[], also_fetch=True, fetch_memberships=True)
+    if limit is not None:
+        members = itertools.islice(members, limit)
+
     with tempfile.TemporaryDirectory() as d:
         results = []
-        for m in search_all_members(fields=[], also_fetch=True, fetch_memberships=True):
+        for m in members:
             results.append({**m.neon_raw_data, "memberships": m.neon_membership_data})
         with open(Path(d) / "accounts.json", "w", encoding="utf8") as f:
             f.write(json.dumps(results))
@@ -230,6 +300,7 @@ MEMBER_SEARCH_OUTPUT_FIELDS: list[str | int] = [
     CustomField.API_SERVER_ROLE,
     CustomField.NOTIFY_BOARD_AND_STAFF,
     CustomField.NFC_TOKEN_IDS,
+    CustomField.SIGN_IN_RECOMMENDATIONS,
 ]
 
 
@@ -303,7 +374,7 @@ def search_member_by_neon_id(neon_id, fields=None) -> Member:
     return None if not result else result[0]
 
 
-def search_members_by_name(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def search_members_by_name(  # pylint: disable=too-many-arguments
     fname,
     lname,
     operator="EQUAL",
@@ -451,7 +522,7 @@ def patch_member_role(neon_id: NeonID, role, enabled: bool):
     )
 
 
-def set_tech_custom_fields(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def set_tech_custom_fields(  # pylint: disable=too-many-arguments
     account_id: NeonID,
     shop_tech_shift: list | str = None,
     shop_tech_first_day: str = None,
@@ -530,6 +601,7 @@ class AccountCache(WarmDict):
     def __init__(self):
         super().__init__()
         self.by_booked_id = {}  # 1:1 mapping of user IDs in booked to users in Neon
+        self.by_discord_user = {}  # Discord username -> dict of Neon accounts
         self.fuzzy = {}
 
     def _value_has_active_membership(self, v):
@@ -540,6 +612,16 @@ class AccountCache(WarmDict):
 
     def _handle_inactive_or_notfound(self, k, v):
         if not v or not self._value_has_active_membership(v):
+            if _EMAIL_FORBIDDEN_CHAR_RE.search(str(k)):
+                # Neon's email search returns a 500 when the search value
+                # contains characters that are invalid in email addresses.
+                # Treat it as a cache miss instead of making a request that
+                # is guaranteed to fail.
+                log.warning(
+                    "Skipping Neon search for invalid email key: %r",
+                    k,
+                )
+                return v
             aa = list(
                 search_members_by_email(k, fields=self.FIELDS, fetch_memberships=False)
             )
@@ -585,6 +667,13 @@ class AccountCache(WarmDict):
         if a.booked_id:
             self.by_booked_id[a.booked_id] = a
 
+        discord_user = getattr(a, "discord_user", None)
+        if isinstance(discord_user, str) and discord_user.strip():
+            key = discord_user.strip().lower()
+            discord_accounts = self.by_discord_user.get(key, {})
+            discord_accounts[a.neon_id] = a
+            self.by_discord_user[key] = discord_accounts
+
     def refresh(self):
         """Refresh values; called every REFRESH_PD"""
         self.log.info("Beginning AccountCache refresh")
@@ -603,6 +692,11 @@ class AccountCache(WarmDict):
     def neon_id_from_booked_id(self, booked_id: int) -> str:
         """Fetches the Neon ID associated with a Booked user ID"""
         return self.by_booked_id[booked_id].neon_id
+
+    def get_by_discord_user(self, discord_user: str) -> dict[str, Member]:
+        """Fetches Neon accounts associated with a Discord username"""
+        with self.mu:
+            return self.by_discord_user.get(str(discord_user).strip().lower(), {})
 
     def _find_best_match_internal(self, search_string, top_n, score_cutoff):
         """Find and return the top_n best matches to the key in `self` based on a search string."""
@@ -692,6 +786,26 @@ def cached_neon_id_from_booked_id(booked_id: int) -> str:
     return str(data["neon_id"])
 
 
+def cached_get_by_discord_user(discord_user: str) -> dict[str, Member]:
+    """Query the cache server for members by Discord username.
+
+    Falls back to local neon.cache if cache_server is not enabled in config.
+
+    Args:
+        discord_user: The Discord username associated with a Neon account
+
+    Returns:
+        Dict mapping Neon IDs to Member objects, or empty dict if not found
+    """
+    if not get_config("cache_server/enabled", False, as_bool=True):
+        return cache.get_by_discord_user(discord_user)
+
+    data = get_connector().cache_server_request(
+        "/get_by_discord_user", {"discord_user": discord_user}
+    )
+    return {neon_id: Member(**m) for neon_id, m in data.items()}
+
+
 def cached_get(email: str, fetch_if_missing: bool = True) -> dict[str, Member]:
     """Query the cache server for members by email.
 
@@ -706,7 +820,9 @@ def cached_get(email: str, fetch_if_missing: bool = True) -> dict[str, Member]:
     """
     if not get_config("cache_server/enabled", False, as_bool=True):
         # Use positional args compatible with both dict.get and AccountCache.get
-        return cache.get(email, {}) if fetch_if_missing else (cache.get(email) or {})
+        if fetch_if_missing:
+            return cache.get(email, {})
+        return cache.get(email, {}, fetch_if_missing=False) or {}
 
     params: dict = {"key": email}
     if not fetch_if_missing:
@@ -714,3 +830,41 @@ def cached_get(email: str, fetch_if_missing: bool = True) -> dict[str, Member]:
 
     data = get_connector().cache_server_request("/get", params)
     return {neon_id: Member(**m) for neon_id, m in data.items()}
+
+
+def cached_membership_and_roles(email: str) -> dict[str, Any]:
+    """Best-effort Neon membership status and role names for an email.
+
+    Returns normalized status (guest, active, or inactive) and sorted,
+    deduplicated role names across all accounts matching the email.
+    """
+    status = "guest"
+    roles: list[str] = []
+    if email:
+        try:
+            accounts = cached_get(email) or {}
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Membership lookups are best-effort; don't hide the attendee list
+            # if Neon or the cache server is unavailable.
+            log.warning("Failed to fetch Neon membership for %s", email)
+            accounts = {}
+        if accounts:
+            statuses = [
+                (m.account_current_membership_status or "").lower()
+                for m in accounts.values()
+                if (m.account_current_membership_status or "").strip()
+            ]
+            if any(s in ("active", "future") for s in statuses):
+                status = "active"
+            elif statuses:
+                status = "inactive"
+            roles = sorted(
+                {
+                    r["name"]
+                    for m in accounts.values()
+                    if isinstance(m.roles, list)
+                    for r in m.roles
+                    if isinstance(r, dict) and r.get("name")
+                }
+            )
+    return {"membership_status": status, "roles": roles}

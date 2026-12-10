@@ -3,9 +3,11 @@
 import datetime
 import logging
 import multiprocessing.pool as mp_pool
+import re
 import traceback
 from typing import Any
 
+from protohaven_api.automation.classes import events as eauto
 from protohaven_api.automation.membership.membership import PLACEHOLDER_START_DATE
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
 from protohaven_api.integrations import airtable, booked, comms, forms, neon, neon_base
@@ -29,6 +31,7 @@ def initialize(num_procs=2):
     log.info("Initializing")
     global pool  # pylint: disable=global-statement
     pool = mp_pool.ThreadPool(num_procs)
+    eauto.cache.start()
 
 
 def _pool_err_cb(exc):
@@ -57,6 +60,7 @@ def result_base():
         "announcements": [],
         "firstname": "member",
         "reservations": [],
+        "recommendations": [],
         "nfc_token_ids": [],
         "wrong_time": False,
         "wrong_time_window": "",
@@ -200,16 +204,38 @@ def activate_membership(m):
         return
 
 
-def submit_forms(form_data):
-    """Submits sign in forms to log the event"""
+def submit_google_form(form_data):
+    """Submits the sign-in event to Google Forms."""
     rep = forms.submit_google_form("signin", form_data.to_google_form())
     log.info(f"Google form submitted, response {rep}")
-    rep = airtable.insert_signin(form_data.to_airtable())
-    log.info(f"Airtable log submitted, response {rep}")
+
+
+def submit_airtable_signin(form_data):
+    """Submits the sign-in event to Airtable, raising on failure."""
+    try:
+        rep = airtable.insert_signin(form_data.to_airtable())
+        if isinstance(rep, tuple):
+            status, content = rep
+            if status != 200:
+                raise RuntimeError(
+                    f"Airtable sign-in insert failed with status {status}: {content}"
+                )
+        log.info(f"Airtable log submitted, response {rep}")
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to insert sign-in record in Airtable")
+        try:
+            notify_async(
+                f"@Staff: Failed to record sign-in in Airtable for "
+                f"{form_data.email}: {e}"
+            )
+        except Exception:  # pylint: disable=broad-exception-caught
+            log.exception("Failed to notify staff of Airtable sign-in failure")
+        raise
 
 
 def log_sign_in(data, result, meta):
-    """Logs a sign-in based on form data. Sends both to Airtable and Google Forms"""
+    """Logs a sign-in based on form data. Sends to Airtable and Google Forms
+    independently so one failing does not block the other."""
     # Note: setting `purpose` this way tricks the form into not requiring other fields
     form_data = SignInEvent(
         email=data["email"],
@@ -224,7 +250,28 @@ def log_sign_in(data, result, meta):
         violations=meta.get("violations") or [],
         status=result.get("status") or "UNKNOWN",
     )
-    _apply_async(submit_forms, args=(form_data,))
+    _apply_async(submit_airtable_signin, args=(form_data,))
+    _apply_async(submit_google_form, args=(form_data,))
+
+
+def _member_sort_key(m):
+    """Rank duplicate Neon accounts so the most likely current member is used.
+
+    Active accounts beat Future accounts beat everything else. Within the same
+    status tier, prefer accounts with clearances and a Booked user link, since
+    those are stronger signals that the account is the one used for shop access.
+    """
+    status = (m.account_current_membership_status or "").upper()
+    status_rank = 2 if status == "ACTIVE" else 1 if status == "FUTURE" else 0
+    try:
+        clearance_count = len(m.clearances or [])
+    except Exception:  # pylint: disable=broad-exception-caught
+        clearance_count = 0
+    try:
+        has_booked_id = bool(m.booked_id)
+    except Exception:  # pylint: disable=broad-exception-caught
+        has_booked_id = False
+    return (status_rank, clearance_count, has_booked_id)
 
 
 def get_member_and_activation_state(email):
@@ -255,10 +302,13 @@ def get_member_and_activation_state(email):
             "page/membership-validation)"
         )
         log.info("Notified of multiple accounts")
+        mm.sort(key=_member_sort_key, reverse=True)
 
     m = None
+    fallback = None
     # Deferred memberships are returned first, followed by active membership accounts
-    # and then inactive ones.
+    # and then inactive ones. Duplicate accounts are sorted above so the most
+    # likely current member is considered first.
     for m in mm:
         unverified_amp = "AMP" in (m.membership_level or "") and not m.income_based_rate
         if is_membership_deferred(m):
@@ -271,11 +321,37 @@ def get_member_and_activation_state(email):
                     f"they can use the shop."
                 )
                 log.info("Notified of unverified AMP status")
-            else:
-                return m, True
+                continue
+            return m, True
         if (m.account_current_membership_status or "").upper() == "ACTIVE":
             return m, False
-    return m, False
+        if fallback is None:
+            fallback = m
+    return (fallback if fallback is not None else m), False
+
+
+def _guest_clearances(email):
+    """Return clearances for `email` from cached Neon accounts.
+
+    Guest sign-in intentionally reads only the account cache (no Neon API
+    fallback) so front-desk sign-ins stay fast even when the email is unknown
+    or belongs to an inactive account. Company accounts are ignored because
+    they do not represent an individual signing in.
+    """
+    try:
+        accounts = neon.cached_get(email, fetch_if_missing=False) or {}
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception("Error fetching cached clearances for guest %s", email)
+        return []
+
+    result = []
+    for m in accounts.values():
+        if m.neon_id == m.company_id:
+            continue
+        for c in m.clearances or []:
+            if c and c not in result:
+                result.append(c)
+    return result
 
 
 def handle_notify_board_and_staff(notify_str, fname, email, url):
@@ -304,19 +380,103 @@ def handle_notify_inactive(status_str, fname, email, url):
         log.info("Notified of non-active member sign in")
 
 
+def _humanize_calculation(value):
+    """Replace Airtable ISO timestamps in calculation strings with compact ET text."""
+    if not isinstance(value, str):
+        return value
+
+    def format_timestamp(match):
+        dt = safe_parse_datetime(match.group())
+        return dt.strftime("%Y-%m-%d %H:%M ET")
+
+    return re.sub(
+        r"\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z\b",
+        format_timestamp,
+        value,
+    )
+
+
+def _as_list(value):
+    """Normalize Airtable field values (scalar or list) to a list."""
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return [value]
+
+
+def _evidence_link(evidence):
+    """Return a Discord markdown link for an Airtable attachment, if possible."""
+    if not isinstance(evidence, dict):
+        return None
+    url = evidence.get("url")
+    if not url:
+        thumbnails = evidence.get("thumbnails") or {}
+        large = thumbnails.get("large") or {}
+        url = large.get("url")
+    if not url:
+        return None
+    filename = evidence.get("filename") or "evidence"
+    return f"[{filename}]({url})"
+
+
+def _format_violation_for_discord(violation):
+    """Render a single policy violation as readable Discord markdown."""
+    if not isinstance(violation, dict):
+        return str(violation)
+
+    fields = violation.get("fields") or {}
+    section = " / ".join(
+        str(s) for s in _as_list(fields.get("Section (from Relevant Sections)")) if s
+    )
+    calculation = _humanize_calculation(fields.get("Calculation"))
+    title = section or calculation or "Policy violation"
+
+    lines = [f"**{title}**"]
+    if calculation and calculation != title:
+        lines.append(f"- Details: {calculation}")
+
+    notes = fields.get("Notes")
+    if notes:
+        lines.append(f"- Notes: {notes}")
+
+    fee_parts = []
+    daily_fee = fields.get("Daily Fee")
+    if daily_fee is not None and daily_fee != "":
+        fee_parts.append(f"${daily_fee}/day")
+    accrued = fields.get("Accrued")
+    if accrued is not None and accrued != "":
+        fee_parts.append(f"${accrued} accrued")
+    if fee_parts:
+        lines.append("- Fees: " + " · ".join(fee_parts))
+
+    evidence_links = [
+        link
+        for link in (_evidence_link(e) for e in _as_list(fields.get("Evidence")))
+        if link
+    ]
+    if evidence_links:
+        lines.append("- Evidence: " + ", ".join(evidence_links))
+
+    return "\n".join(lines)
+
+
 def handle_notify_violations(violations, fname, email, url):
     """Send async alert when member signs in with active violations"""
     if len(violations) > 0:
+        count = len(violations)
+        block = "\n\n".join(_format_violation_for_discord(v) for v in violations)
         notify_async(
             f"[{fname} ({email})]({url}) just signed in "
-            f"at the front desk with violations: `{violations}` "
+            f"at the front desk with {count} active policy "
+            f"violation{'s' if count != 1 else ''}:\n{block}\n"
             "([wiki](https://wiki.protohaven.org/books/it-maintenance/"
             "page/membership-validation))\n"
         )
         log.info("Notified of sign-in with violations")
 
 
-def handle_waiver(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def handle_waiver(  # pylint: disable=too-many-arguments
     user_id,
     last_version: str,
     last_signed: datetime.datetime,
@@ -352,7 +512,7 @@ def handle_waiver(  # pylint: disable=too-many-arguments,too-many-positional-arg
     return now < expiry
 
 
-def handle_member_agreement(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def handle_member_agreement(  # pylint: disable=too-many-arguments
     user_id,
     last_version: str,
     last_signed: datetime.datetime,
@@ -391,6 +551,21 @@ def handle_member_agreement(  # pylint: disable=too-many-arguments,too-many-posi
     return now < expiry
 
 
+def handle_recommendations(
+    email, clearances, discount_pct=0, now=None, recommendation_state=None
+):
+    """Return cached Eventbrite class recommendations for a signee."""
+    return list(
+        eauto.cache.recommendations_for(
+            email,
+            clearances,
+            discount_pct=discount_pct,
+            now=now,
+            recommendation_state=recommendation_state,
+        )
+    )
+
+
 def handle_announcements(last_ack, roles: list, clearances: list, is_active, testing):
     """Handle fetching and display of announcements, plus updating
     acknowledgement date"""
@@ -403,12 +578,7 @@ def handle_announcements(last_ack, roles: list, clearances: list, is_active, tes
         roles.append("Testing")
     if is_active:
         roles.append("Member")
-    result = list(airtable.cache.announcements_after(last_ack, roles, set(clearances)))
-    # Don't send others' survey responses to the frontend
-    for a in result:
-        if "Sign-In Survey Responses" in a:
-            del a["Sign-In Survey Responses"]
-    return result
+    return list(airtable.cache.announcements_after(last_ack, roles, set(clearances)))
 
 
 def as_member(data, send):  # pylint: disable=too-many-statements,too-many-locals
@@ -455,10 +625,10 @@ def as_member(data, send):  # pylint: disable=too-many-statements,too-many-local
         )
 
     meta: dict[str, Any] = {"full_name": f"{m.fname} {m.lname}"}
+    meta["clearances"] = m.clearances
 
     try:
         send("Fetching announcements...", 55)
-        meta["clearances"] = m.clearances
         result["announcements"] = handle_announcements(
             last_ack=m.announcements_acknowledged,
             roles=[r["name"] for r in (m.roles or [])],
@@ -517,6 +687,33 @@ def as_member(data, send):  # pylint: disable=too-many-statements,too-many-local
         notify_async(f"Error checking storage (member #{data['email']}) - see log")
 
     try:
+        send("Checking upcoming events...", 75)
+        now = tznow()
+        recommendations = handle_recommendations(
+            data["email"],
+            meta["clearances"],
+            discount_pct=int(m.event_discount_pct() or 0),
+            now=now,
+            recommendation_state=getattr(m, "sign_in_recommendations", None),
+        )
+        if recommendations:
+            recommendation_state = eauto.build_recommendation_state(
+                recommendations, now=now
+            )
+            _apply_async(
+                neon.set_sign_in_recommendations, (m.neon_id, recommendation_state)
+            )
+            neon.cache_sign_in_recommendations(
+                data["email"], m.neon_id, recommendation_state
+            )
+        result["recommendations"] = recommendations
+    except Exception:  # pylint: disable=broad-exception-caught
+        traceback.print_exc()
+        notify_async(
+            f"Error finding recommended classes (member #{data['email']}) - see log"
+        )
+
+    try:
         # These are sent out of band, no need to alert the sign-in member
         handle_notify_board_and_staff(
             m.notify_board_and_staff,
@@ -571,6 +768,16 @@ def as_guest(data):
 
     result["waiver_signed"] = data.get("waiver_ack", False)
     result["firstname"] = "Guest"
+    meta = {"clearances": _guest_clearances(data["email"])}
+    try:
+        result["recommendations"] = handle_recommendations(
+            data["email"], meta["clearances"], now=tznow()
+        )
+    except Exception:  # pylint: disable=broad-exception-caught
+        traceback.print_exc()
+        notify_async(
+            f"Error finding recommended classes (guest #{data['email']}) - see log"
+        )
     if data.get("referrer"):  # i.e. the survey was completed or passed
-        log_sign_in(data, result, {})
+        log_sign_in(data, result, meta)
     return result

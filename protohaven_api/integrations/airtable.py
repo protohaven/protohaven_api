@@ -18,6 +18,7 @@ from dateutil import parser as dateparser
 
 from protohaven_api.config import get_config, safe_parse_datetime, tz, tznow
 from protohaven_api.integrations.airtable_base import (
+    _apply_fields_param,
     _idref,
     _refid,
     delete_record,
@@ -41,9 +42,54 @@ from protohaven_api.integrations.models import (
 
 log = logging.getLogger("integrations.airtable")
 
+# Private payload key used to pass the Class Template reference to
+# append_classes_to_schedule(). The reference is used only to copy template
+# fields onto the Schedule row and is not itself written to Airtable.
+CLASS_TEMPLATE_REF_KEY = "_class_template_id"
+
+# Class Template fields copied onto new Schedule rows. The Schedule table no
+# longer has a ``Class`` link, so these plain fields must be populated at
+# insert time.
+SCHEDULE_TEMPLATE_FIELDS = (
+    "Hours",
+    "Days",
+    "Name",
+    "Period",
+    "Capacity",
+    "Name (from Area)",
+    "Image Link",
+    "Form Name (from Clearance)",
+    "Price",
+    "Summary (max 140 chars)",
+    "Short Description",
+    "What you Will Create",
+    "What to Bring/Wear",
+    "Clearances Earned",
+    "Age Requirement",
+    "Supply Cost",
+    "Category",
+    "Level",
+)
+
 RecordID = str
 ForecastOverride = tuple[str, list[str], str]
 Interval = tuple[datetime.datetime, datetime.datetime]
+
+
+def _csv_list(value):
+    """Return a list of trimmed values from a list or comma-separated string."""
+    if isinstance(value, str):
+        return [v.strip() for v in value.split(",") if v.strip()]
+    return value or []
+
+
+def _coerce_bool(value):
+    """Return a boolean or None from Airtable/NocoDB bool-ish values."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("1", "true", "yes")
 
 
 @dataclass
@@ -113,8 +159,8 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
     """Represents a class template with scheduling information applied"""
 
     schedule_id: RecordID  # Record ID for the Schedule table
-    class_id: RecordID  # Record ID for the Class Templates table
-    event_id: EventID  # Neon or Eventbrite published ID
+    class_id: RecordID  # Class Template name (or record ID) for this Schedule row
+    event_id: EventID  # Eventbrite published ID
     name: str
     hours: list[float]
     period: datetime.timedelta
@@ -132,14 +178,15 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
     sessions: list[Interval]
     volunteer: bool
     description: dict[str, str]
+    published: bool | None = None
 
     @classmethod
     def from_schedule(cls, row):
         """Converts airtable schedule row into ScheduledClass"""
         f = row["fields"]
         hours = Class.resolve_hours(
-            _unwrap(f, "Hours (from Class)"),
-            _unwrap(f, "Days (from Class)"),
+            _unwrap(f, "Hours"),
+            _unwrap(f, "Days"),
         )
         if not hours:
             raise RuntimeError(
@@ -156,37 +203,34 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
         sessions = [
             (d, d + datetime.timedelta(hours=hours[i])) for i, d in enumerate(starts)
         ]
-        class_ids: list[str | None] = [None]
-        if "Class" in f.keys():
-            class_ids = _idref(row, "Class")
         return cls(
             schedule_id=str(row["id"]),
-            class_id=str(class_ids[0]),
-            event_id=f.get("Neon ID") or f.get("Event ID") or None,
-            name=_unwrap(f, "Name (from Class)"),
+            class_id=_unwrap(f, "Name"),
+            event_id=f.get("Event ID"),
+            name=_unwrap(f, "Name"),
             hours=hours,
             period=datetime.timedelta(
-                days=int(_unwrap(f, "Period (from Class)") or 0),
+                days=int(_unwrap(f, "Period") or 0),
             ),
-            capacity=int(_unwrap(f, "Capacity (from Class)") or 0),
+            capacity=int(_unwrap(f, "Capacity") or 0),
             supply_state=f.get("Supply State") or "Unknown supply state",
-            areas=f.get("Name (from Area) (from Class)") or [],
+            areas=_csv_list(f.get("Name (from Area)")),
             confirmed=(
                 safe_parse_datetime(f.get("Confirmed")) if f.get("Confirmed") else None
             ),
             rejected=(
                 safe_parse_datetime(f.get("Rejected")) if f.get("Rejected") else None
             ),
-            image_link=_unwrap(f, "Image Link (from Class)"),
-            clearances=f.get("Form Name (from Clearance) (from Class)") or [],
-            price=int(_unwrap(f, "Price (from Class)") or 0),
+            image_link=_unwrap(f, "Image Link"),
+            clearances=_csv_list(f.get("Form Name (from Clearance)")),
+            price=int(_unwrap(f, "Price") or 0),
             instructor_name=f.get("Instructor") or "",
             instructor_email=(f.get("Email") or "").strip().lower(),
             instructor_id=f.get("Instructor ID") or "",
             sessions=sessions,
             volunteer=f.get("Volunteer") or False,
             description={
-                k: _unwrap(f, k + " (from Class)") or ""
+                k: _unwrap(f, k) or ""
                 for k in (
                     "Summary (max 140 chars)",
                     "Short Description",
@@ -196,6 +240,7 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
                     "Age Requirement",
                 )
             },
+            published=_coerce_bool(_unwrap(f, "Published")),
         )
 
     def form_fmt_hours(self, h: float) -> str:
@@ -288,6 +333,20 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
         }
 
 
+def _class_refs_from_value(class_ref):
+    """Normalize a Class Template reference to a list of string IDs/names."""
+    if class_ref is None:
+        return []
+    if isinstance(class_ref, dict):
+        return [str(class_ref.get("id", class_ref))]
+    if not isinstance(class_ref, list):
+        return [str(class_ref)]
+    return [
+        str(ref.get("id", ref)) if isinstance(ref, dict) else str(ref)
+        for ref in class_ref
+    ]
+
+
 def _unwrap(row, field):
     """Lookup fields in Airtable vs Nocodb may be differently configured
     (e.g. many-to-many vs one-to-many). This causes a difference in
@@ -302,9 +361,10 @@ def _unwrap(row, field):
 def get_class_automation_schedule_raw(include_rejected=True) -> Iterable[dict]:
     """Grab the current automated class schedule, raw data"""
     for row in get_all_records("class_automation", "schedule"):
-        if not row["fields"].get("Class"):
-            continue  # Empty/unlinked row; probably garbage
-        if not row["fields"].get("Rejected") or include_rejected:
+        fields = row["fields"]
+        if not fields.get("Sessions"):
+            continue
+        if not fields.get("Rejected") or include_rejected:
             yield row
 
 
@@ -369,6 +429,7 @@ def fetch_instructor_capabilities(neon_id):
             "direct_deposit": f.get("Direct Deposit Info"),
             "bio": f.get("Bio"),
             "classes": [],
+            "private_instruction": [],
             "profile_pic": None,
         }
         log.info(str(row))
@@ -377,6 +438,8 @@ def fetch_instructor_capabilities(neon_id):
             result["classes"] = {
                 str(c[0]): c[1] for c in zip(class_ids, f["Name (from Class)"])
             }
+        if "Private Instruction" in f.keys():
+            result["private_instruction"] = _idref(row, "Private Instruction")
 
         img = (f.get("Profile Pic") or [{"url": None}])[0]
         if img:
@@ -418,12 +481,83 @@ def get_class_template(cls_id: RecordID) -> Class:
     return None
 
 
+def get_class_template_raw(cls_id: RecordID) -> dict | None:
+    """Fetches the raw Airtable fields for a class template.
+
+    Accepts either a Class Template record ID or class name.
+    """
+    name_match = None
+    for row in get_all_records("class_automation", "classes"):
+        if str(row["id"]) == str(cls_id):
+            return row
+        if name_match is None and str(row["fields"].get("Name")) == str(cls_id):
+            name_match = row
+    return name_match
+
+
+def _schedule_payload(payload: dict) -> dict:
+    """Build a Schedule payload from a Class Template reference.
+
+    The class template reference is carried in the private
+    ``CLASS_TEMPLATE_REF_KEY`` payload entry and is not inserted into the
+    Schedule table. The template values are copied onto the row at insert
+    time instead.
+
+    ``Name (from Area)`` and ``Form Name (from Clearance)`` are short text
+    fields on the Schedule table, so list-valued lookups from the Class
+    Template are flattened to comma-separated strings before insert.
+    """
+
+    def _stringify_list_value(field, value):
+        if field in ("Name (from Area)", "Form Name (from Clearance)") and isinstance(
+            value, (list, tuple)
+        ):
+            return ", ".join(str(v) for v in value)
+        return value
+
+    cls_refs = _class_refs_from_value(payload.get(CLASS_TEMPLATE_REF_KEY))
+    if not cls_refs:
+        raise RuntimeError("Cannot add Schedule row without a class template reference")
+
+    template = get_class_template_raw(cls_refs[0])
+    if not template:
+        raise RuntimeError(f"Class template {cls_refs[0]} not found")
+
+    result = {
+        key: value for key, value in payload.items() if key != CLASS_TEMPLATE_REF_KEY
+    }
+    fields = template["fields"]
+    result["Name"] = _unwrap(fields, "Name")
+    for field in SCHEDULE_TEMPLATE_FIELDS:
+        if field in fields:
+            result[field] = _stringify_list_value(field, fields[field])
+    return result
+
+
 def append_classes_to_schedule(payload):
-    """Takes {Instructor, Email, Sessions, [Class]} and adds to schedule"""
+    """Takes {Instructor, Email, Sessions, ...} and adds to schedule.
+
+    The Class Template reference must be provided under
+    ``CLASS_TEMPLATE_REF_KEY``; it is used to copy the template fields onto
+    each Schedule row and is not written to Airtable.
+    """
     assert isinstance(payload, list)
-    for c in payload:  # Ensure correct format for linking
-        c["Class"] = [_refid(i) for i in c["Class"]]
+    payload = [_schedule_payload(row_payload) for row_payload in payload]
     return insert_records(payload, "class_automation", "schedule")
+
+
+def append_custom_event_to_schedule(payload):
+    """Insert a custom event Schedule row without a Class Template reference.
+
+    The payload contains the plain Schedule fields directly. The frontend
+    ``published`` boolean is converted to the Schedule ``Published`` field.
+    """
+    assert isinstance(payload, dict)
+    published = bool(payload.pop("published", False))
+    payload["Published"] = published
+    payload.setdefault("Days", 1)
+    payload.setdefault("Period", 0)
+    return insert_records([payload], "class_automation", "schedule")
 
 
 def get_role_intents():
@@ -458,6 +592,76 @@ def get_instructor_log_tool_codes():
     """Fetch tool codes used in the instructor log form"""
     codes = get_all_records("class_automation", "clearance_codes")
     return tuple(c["fields"]["Form Name"] for c in codes)
+
+
+def get_clearance_codes() -> list[dict[str, Any]]:
+    """Fetch clearance codes for private instruction preferences.
+
+    These records populate the options that instructors choose from, and the
+    selected record IDs are written to the linked Private Instruction field on
+    their Instructor Capabilities record.
+    """
+    result = []
+    for row in get_all_records("class_automation", "clearance_codes"):
+        fields = row["fields"]
+        result.append(
+            {
+                "id": str(row["id"]),
+                "code": fields.get("Code"),
+                "name": fields.get("Form Name") or fields.get("Code"),
+            }
+        )
+    return sorted(result, key=lambda c: (c["code"] or c["name"] or "").lower())
+
+
+def get_class_areas() -> list[dict[str, Any]]:
+    """Fetch class scheduling areas from the Class Automation base.
+
+    These records populate the Areas chip selector on the custom event form.
+    """
+    result = []
+    for row in get_all_records("class_automation", "areas"):
+        fields = row["fields"]
+        result.append({"id": str(row["id"]), "name": fields.get("Name")})
+    return sorted(result, key=lambda a: (a["name"] or "").lower())
+
+
+def set_instructor_private_instruction(
+    record_id: str, clearance_code_ids: Iterable[str]
+) -> None:
+    """Set the Private Instruction field on an Instructor Capabilities record.
+
+    `clearance_code_ids` are record IDs from the Clearance Codes table.
+    """
+    status, content = update_record(
+        {
+            "Private Instruction": [
+                _refid(str(c), "class_automation", "capabilities")
+                for c in clearance_code_ids
+            ],
+        },
+        "class_automation",
+        "capabilities",
+        record_id,
+    )
+    if status != 200:
+        raise RuntimeError(
+            f"Error updating private instruction for {record_id}: {content}"
+        )
+
+
+def set_instructor_notes(record_id: str, notes: str) -> None:
+    """Set the Notes field on an Instructor Capabilities record."""
+    status, content = update_record(
+        {"Notes": notes},
+        "class_automation",
+        "capabilities",
+        record_id,
+    )
+    if status != 200:
+        raise RuntimeError(
+            f"Error updating instructor notes for {record_id}: {content}"
+        )
 
 
 def respond_class_automation_schedule(eid: RecordID, pub: bool) -> ScheduledClass:
@@ -694,20 +898,15 @@ def get_areas():
     return get_all_records("tools_and_equipment", "areas")
 
 
-def get_tool_id_and_name(tool_code: str):
-    """Fetches the name and ID of a tool in Airtable, based on its tool code"""
-    for t in get_tools():
-        if (
-            t["fields"].get("Tool Code", "").strip().lower()
-            == tool_code.strip().lower()
-        ):
-            return (t["id"], t["fields"].get("Tool Name"))
-    return None, None
-
-
 def insert_signin(evt):
-    """Insert sign-in event into Airtable"""
-    return insert_records([evt], "people", "sign_ins")
+    """Insert sign-in event into Airtable.
+
+    Sign-ins are append-only log records, so on read timeout we opt into a
+    retry even though the first attempt may have committed and produced a
+    duplicate. A duplicate sign-in record is easier for staff to reconcile
+    than a missing one.
+    """
+    return insert_records([evt], "people", "sign_ins", retry_timeouts=True)
 
 
 def get_all_announcements():
@@ -720,30 +919,29 @@ def get_all_tech_bios():
     return list(get_all_records("people", "volunteers_staff"))
 
 
+SIGNIN_FIELDS = (
+    "Created",
+    "Email",
+    "Full Name",
+    "Am Member",
+    "Status",
+    "Clearances",
+    "Violations",
+)
+
+
 def get_signins_between(start, end) -> Iterable[SignInEvent | None]:
     """Fetches all sign-in data between two dates; or after `start` if `end` is None"""
     if not end:
-        for rec in get_all_records_after("people", "sign_ins", start):
+        for rec in get_all_records_after(
+            "people", "sign_ins", start, fields=SIGNIN_FIELDS
+        ):
             yield SignInEvent.from_airtable(rec)
     else:
-        for rec in get_all_records_between("people", "sign_ins", start, end):
+        for rec in get_all_records_between(
+            "people", "sign_ins", start, end, fields=SIGNIN_FIELDS
+        ):
             yield SignInEvent.from_airtable(rec)
-
-
-def insert_simple_survey_response(announcement_id, email, neon_id, response):
-    """Insert a survey response from the welcome page into Airtable"""
-    return insert_records(
-        [
-            {
-                "Announcement": [announcement_id],
-                "Email": email,
-                "Neon ID": neon_id,
-                "Response": response,
-            }
-        ],
-        "people",
-        "sign_in_survey_responses",
-    )
 
 
 def get_policy_sections():
@@ -757,47 +955,6 @@ def get_policy_violations():
     return [v for v in rows if v["fields"].get("Onset")]
 
 
-def open_violation(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    reporter, suspect, sections, evidence, onset, fee, notes
-):
-    """Opens a new violation with a fee schedule"""
-    section_map = {s["fields"]["id"]: s["id"] for s in get_policy_sections()}
-    return insert_records(
-        [
-            {
-                "Reporter": reporter,
-                "Suspect": suspect,
-                "Relevant Sections": [_refid(section_map[int(s)]) for s in sections],
-                "Evidence": evidence,
-                "Onset": onset.isoformat(),
-                "Daily Fee": fee,
-                "Notes": notes,
-            }
-        ],
-        "policy_enforcement",
-        "violations",
-    )
-
-
-def close_violation(instance, closer, resolution, suspect, notes):
-    """Close out a violation, with potentially some notes"""
-    match = [
-        p for p in get_policy_violations() if p["fields"]["Instance #"] == instance
-    ]
-    if len(match) != 1:
-        raise RuntimeError(
-            "No matching violation with instance number " + str(instance)
-        )
-    data = {
-        "Closer": closer,
-        "Closing Notes": notes,
-        "Resolution": resolution.isoformat(),
-    }
-    if suspect is not None:
-        data["Suspect"] = suspect
-    return update_record(data, "policy_enforcement", "violations", match[0]["id"])
-
-
 def get_policy_fees():
     """Returns all fees in the table"""
     rows = get_all_records("policy_enforcement", "fees")
@@ -807,7 +964,11 @@ def get_policy_fees():
 def create_fees(fees, batch_size=10):
     """Create fees for each violation and fee amount in the map"""
     data = [
-        {"Created": t, "Violation": [_refid(vid)], "Amount": amt}
+        {
+            "Created": t,
+            "Violation": [_refid(vid, "policy_enforcement", "fees")],
+            "Amount": amt,
+        }
         for vid, amt, t in fees
     ]
     for i in range(0, len(data), batch_size):
@@ -816,22 +977,50 @@ def create_fees(fees, batch_size=10):
     return rep
 
 
-def pay_fee(fee_id):
-    """Mark fee as paid"""
-    raise NotImplementedError()
-
-
 def _day_trunc(d):
     return d.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-def get_forecast_overrides(include_pii) -> Iterable[tuple[str, ForecastOverride]]:
-    """Gets all overrides for the shop tech shift forecast"""
-    for r in get_all_records("people", "shop_tech_forecast_overrides"):
+def _forecast_override_key(shift_start) -> str:
+    """Return the calendar key (YYYY-MM-DD AM/PM) for a shift override record"""
+    d = safe_parse_datetime(shift_start)
+    ap = "AM" if d.hour < 12 else "PM"
+    return f"{d.strftime('%Y-%m-%d')} {ap}"
+
+
+def _forecast_override_fields(include_pii: bool) -> list[str]:
+    """Fields needed from the forecast overrides table."""
+    fields = ["Shift Start", "Override", "Last Modified"]
+    if include_pii:
+        fields.append("Last Modified By")
+    return fields
+
+
+def _forecast_override_records(start=None, end=None, include_pii=False):
+    """Fetch forecast override records, optionally bounded to a date range."""
+    fields = _forecast_override_fields(include_pii)
+    if start is not None and end is not None:
+        return get_all_records_between(
+            "people",
+            "shop_tech_forecast_overrides",
+            start,
+            end,
+            field="Shift Start",
+            fields=fields,
+        )
+
+    params: dict[str, Any] = {}
+    _apply_fields_param("people", "shop_tech_forecast_overrides", params, fields)
+    return get_all_records("people", "shop_tech_forecast_overrides", params)
+
+
+def get_forecast_overrides(
+    include_pii, start=None, end=None
+) -> Iterable[tuple[str, ForecastOverride]]:
+    """Gets forecast overrides, optionally bounded to a date range."""
+    for r in _forecast_override_records(start, end, include_pii):
         if r["fields"].get("Shift Start", None) is None:
             continue
-        d = safe_parse_datetime(r["fields"]["Shift Start"])
-        ap = "AM" if d.hour < 12 else "PM"
         techs = r["fields"].get("Override", "").split("\n")
         last_modified = (
             f"{r['fields'].get('Last Modified By', 'Unknown')} "
@@ -841,11 +1030,37 @@ def get_forecast_overrides(include_pii) -> Iterable[tuple[str, ForecastOverride]
         if not include_pii:  # "First name" only if no PII allowed
             techs = [t.split(" ")[0] for t in techs]
             last_modified = r["fields"]["Last Modified"]
-        yield f"{d.strftime('%Y-%m-%d')} {ap}", (
+        yield _forecast_override_key(r["fields"]["Shift Start"]), (
             r["id"],
             techs if techs != [""] else [],
             last_modified,
         )
+
+
+def get_forecast_override(date, ap) -> tuple[str, str] | None:
+    """Get the current record id and Last Modified timestamp for a shift override.
+
+    Returns None when no override exists for the given shift."""
+    parsed = safe_parse_datetime(date).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    end = parsed.replace(hour=23, minute=59, second=59, microsecond=999999)
+    target = f"{parsed.strftime('%Y-%m-%d')} {ap.upper()}"
+
+    records = get_all_records_between(
+        "people",
+        "shop_tech_forecast_overrides",
+        parsed,
+        end,
+        field="Shift Start",
+        fields=["Shift Start", "Last Modified"],
+    )
+    for r in records:
+        if r["fields"].get("Shift Start", None) is None:
+            continue
+        if _forecast_override_key(r["fields"]["Shift Start"]) == target:
+            return r["id"], r["fields"].get("Last Modified")
+    return None
 
 
 def delete_forecast_override(rec):
@@ -854,7 +1069,7 @@ def delete_forecast_override(rec):
     return content
 
 
-def set_forecast_override(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def set_forecast_override(  # pylint: disable=too-many-arguments
     rec, date, ap, techs, orig, editor_email, editor_name
 ):
     """Upserts a shop tech shift override.
@@ -899,7 +1114,7 @@ def insert_quiz_result(
     data: dict,
     points_scored: int,
     points_to_pass: int,
-):  # pylint: disable=too-many-arguments,too-many-positional-arguments
+):  # pylint: disable=too-many-arguments
     """Insert sign-in event into Airtable"""
     return insert_records(
         [
@@ -941,11 +1156,20 @@ def get_latest_passing_quizzes_by_email_and_tool(
 def get_storage_agreements() -> Iterable[dict[str, Any]]:
     """Gets all storage agreements from Airtable"""
     for row in get_all_records("people", "storage_agreements"):
+        fields = row["fields"]
         yield {
-            **row["fields"],
+            **fields,
             "id": row["id"],
-            "Start Date": safe_parse_datetime(row["fields"]["Start Date"]),
-            "End Date": safe_parse_datetime(row["fields"]["End Date"]),
+            "Start Date": (
+                safe_parse_datetime(fields["Start Date"])
+                if fields.get("Start Date")
+                else None
+            ),
+            "End Date": (
+                safe_parse_datetime(fields["End Date"])
+                if fields.get("End Date")
+                else None
+            ),
         }
 
 
@@ -1004,8 +1228,10 @@ class AirtableCache(WarmDict):
 
             for r in row["fields"].get("Roles", []):
                 if r in roles:
-                    row["fields"]["rec_id"] = row["id"]
-                    yield row["fields"]
+                    yield {
+                        "Title": row["fields"].get("Title"),
+                        "Message": row["fields"].get("Message"),
+                    }
                     break
 
 
@@ -1014,6 +1240,7 @@ cache = AirtableCache()
 
 def get_all_instructor_capabilities_formatted():
     """Fetches and returns all instructor bios and photos from airtable/nocodb"""
+    clearance_code_names = {c["id"]: c["name"] for c in get_clearance_codes()}
     bios = []
     for inst in get_all_records("class_automation", "capabilities"):
         fields = inst["fields"]
@@ -1026,11 +1253,13 @@ def get_all_instructor_capabilities_formatted():
             "w9": fields.get("W9 Form"),
             "direct_deposit": fields.get("Direct Deposit Info"),
             "bio": fields.get("Bio"),
+            "notes": fields.get("Notes") or "",
             "profile_pic": None,
             "classes": [],
-            "clearances": fields.get("Clearances") or [],
-            "discord_user": fields.get("Discord User"),
-            "notes": fields.get("Notes"),
+            "private_instruction": [],
+            "private_instruction_codes": fields.get("Code (from Private Instruction)")
+            or [],
+            "private_instruction_names": [],
         }
 
         # Handle profile picture
@@ -1047,6 +1276,16 @@ def get_all_instructor_capabilities_formatted():
             bio["classes"] = {
                 str(c[0]): c[1] for c in zip(class_ids, fields["Name (from Class)"])
             }
+
+        # Handle private instruction tool links
+        if "Private Instruction" in fields.keys():
+            bio["private_instruction"] = _idref(inst, "Private Instruction")
+
+        bio["private_instruction_names"] = [
+            clearance_code_names[str(cc_id)]
+            for cc_id in bio["private_instruction"]
+            if str(cc_id) in clearance_code_names
+        ]
 
         bios.append(bio)
     return bios

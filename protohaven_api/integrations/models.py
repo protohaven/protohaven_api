@@ -13,6 +13,7 @@ from dateutil import parser as dateparser
 from dateutil import tz as dtz
 
 from protohaven_api.config import safe_parse_datetime, tz, tznow
+from protohaven_api.integrations.data.neon import CustomField
 
 log = logging.getLogger("integrations.models")
 
@@ -29,7 +30,7 @@ NeonID = str
 AreaID = str
 ToolCode = str  # e.g. "FRG1". Comes from Tools & Equipment table
 ClearanceCodeShort = str  # e.g. "FRG". Prefix of ClearanceCodeFull
-ClearanceCodeFull = str  # e.g. "FRG: Forge". Comes from Clearances table
+ClearanceCodeFull = str  # e.g. "FRG: Forge". Comes from the Clearance Codes table
 
 
 @dataclass
@@ -180,9 +181,17 @@ class Member:  # pylint:disable=too-many-public-methods
         "Additional Family Membership",
         "Company Membership",
         "Corporate Membership",
+        "Weekday Membership",
         "Weekend Membership",
         "Weeknight Membership",
         "Non-profit Membership",
+        "Nonprofit Membership Seat (independent)",
+        "BikePGH Membership",
+        "PSA Membership",
+        "CWE Membership",
+        "AAP Membership",
+        "Shop Tech",
+        "Staff",
     ]
 
     @classmethod
@@ -585,6 +594,7 @@ class Member:  # pylint:disable=too-many-public-methods
             "interest": ("Interest", "value"),
             "expertise": ("Expertise", "value"),
             "account_automation_ran": ("Account Automation Ran", "value"),
+            "sign_in_recommendations": ("Sign In Recommendations", "value"),
         }
         if attr in custom_fields:
             return self._get_custom_field(*custom_fields[attr])
@@ -654,6 +664,32 @@ class Member:  # pylint:disable=too-many-public-methods
         """Return Booked user ID custom field from Neon"""
         got = self._get_custom_field("Booked User ID", "value")
         return int(got) if got else None
+
+    def set_sign_in_recommendations(self, value):
+        """Update the Sign In Recommendations custom field on this member.
+
+        This updates both the search-result representation (used by most
+        accessors) and the raw account representation so callers can serialize
+        the Member back into AccountCache without losing the update.
+        """
+        self.neon_search_data["Sign In Recommendations"] = value
+        account = self._raw_account()
+        if not account:
+            return
+        account_custom_fields = account.setdefault("accountCustomFields", [])
+        for cf in account_custom_fields:
+            if cf.get("name") == "Sign In Recommendations" or str(cf.get("id")) == str(
+                CustomField.SIGN_IN_RECOMMENDATIONS
+            ):
+                cf["value"] = value
+                return
+        account_custom_fields.append(
+            {
+                "id": str(CustomField.SIGN_IN_RECOMMENDATIONS),
+                "name": "Sign In Recommendations",
+                "value": value,
+            }
+        )
 
 
 @dataclass
@@ -892,6 +928,19 @@ class Event:  # pylint: disable=too-many-public-methods
             }
 
     @property
+    def price(self) -> float | None:
+        """Return the General Admission ticket price for this event, if known."""
+        if not self.eventbrite_data:
+            return None
+        tickets = list(self.ticket_options)
+        if not tickets:
+            return None
+        for t in tickets:
+            if t["name"] in ("General", "General Admission"):
+                return t["price"]
+        return tickets[0]["price"]
+
+    @property
     def image_url(self):
         """Extracts and returns the URL to the image for the class"""
         if self.eventbrite_data:
@@ -902,20 +951,28 @@ class Event:  # pylint: disable=too-many-public-methods
     def areas(self) -> list[str]:
         """Returns the list of areas for this event from Airtable data"""
         if self.airtable_data:
-            s = self.airtable_data.get("fields", {}).get(
-                "Name (from Area) (from Class)"
-            )
+            s = self.airtable_data.get("fields", {}).get("Name (from Area)")
             if isinstance(s, str):
-                return [s] if s else []
+                return [v.strip() for v in s.split(",") if v.strip()]
             return s or []
         return []
+
+    @property
+    def clearances(self) -> list[str]:
+        """Returns clearances this event provides, from Airtable data"""
+        if not self.airtable_data:
+            return []
+        s = self.airtable_data.get("fields", {}).get("Form Name (from Clearance)")
+        if isinstance(s, str):
+            return [v.strip() for v in s.split(",") if v.strip()]
+        return [str(v).strip() for v in (s or []) if v and str(v).strip()]
 
     @property
     def display_category(self) -> str | None:
         """Returns text for display in a black label over the class,
         when exploring the class browser"""
         if self.airtable_data:
-            return self.airtable_data.get("fields", {}).get("Category (from Class)")
+            return self.airtable_data.get("fields", {}).get("Category")
         return None
 
     @property
@@ -923,7 +980,7 @@ class Event:  # pylint: disable=too-many-public-methods
         """Returns info on what level of class is being taught, e.g. "Beginner Skills"
         when exploring the class browser"""
         if self.airtable_data:
-            return self.airtable_data.get("fields", {}).get("Level (from Class)")
+            return self.airtable_data.get("fields", {}).get("Level")
         return None
 
     @property
@@ -950,8 +1007,8 @@ class Event:  # pylint: disable=too-many-public-methods
             return []
 
         # Get hours from Airtable data
-        hours_str = fields.get("Hours (from Class)")
-        days_str = fields.get("Days (from Class)")
+        hours_str = fields.get("Hours")
+        days_str = fields.get("Days")
 
         # Use the same logic as Class.resolve_hours
         hours = []
@@ -1015,7 +1072,7 @@ class Event:  # pylint: disable=too-many-public-methods
         airtable_fields = {
             "instructor_email": "Email",
             "instructor_name": "Instructor",
-            "supply_cost": "Supply Cost (from Class)",
+            "supply_cost": "Supply Cost",
             "volunteer": "Volunteer",
             "supply_state": "Supply State",
         }

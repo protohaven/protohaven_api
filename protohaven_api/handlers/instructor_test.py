@@ -131,9 +131,14 @@ def test_instructor_class_attendees(inst_client, mocker):
         instructor.eauto, "fetch_attendees", return_value=[mock_attendee]
     )
     mocker.patch.object(
-        instructor.neon.neon_base,
-        "fetch_account",
-        return_value=mocker.MagicMock(email="member@example.com"),
+        instructor.neon,
+        "cached_get",
+        return_value={
+            "123": mocker.MagicMock(
+                account_current_membership_status="Active",
+                roles=[{"name": "Instructor"}, {"name": "Shop Tech"}],
+            )
+        },
     )
     result = inst_client.get("/instructor/class/attendees?id=12345")
     assert result.status_code == 200
@@ -142,9 +147,60 @@ def test_instructor_class_attendees(inst_client, mocker):
     assert len(rep) == 1
     assert rep[0]["user_id"] == 123
     assert rep[0]["email"] == "attendee@example.com"
-    assert rep[0]["member_email"] == "member@example.com"
+    assert rep[0]["membership_status"] == "active"
+    assert rep[0]["roles"] == ["Instructor", "Shop Tech"]
     assert rep[0]["registration_status"] == "SUCCEEDED"
     assert rep[0]["registration_date"] == "YYYY-MM-DD"
+
+
+def test_instructor_class_attendees_membership_statuses(mocker, inst_client):
+    """Membership status resolves to guest, active, or inactive."""
+
+    def attendee(email, user_id):
+        a = mocker.MagicMock()
+        a.email = email
+        a.user_id = user_id
+        a.fname = "First"
+        a.name = "First Last"
+        a.valid = True
+        a.registration_status = "SUCCEEDED"
+        a.registration_date = "YYYY-MM-DD"
+        return a
+
+    mocker.patch.object(
+        instructor.eauto,
+        "fetch_attendees",
+        return_value=[
+            attendee("active@example.com", 111),
+            attendee("inactive@example.com", 222),
+            attendee("guest@example.com", 333),
+            attendee("nomembership@example.com", 444),
+        ],
+    )
+
+    def cached_get(email, **kwargs):
+        if email == "active@example.com":
+            return {"111": mocker.MagicMock(account_current_membership_status="Active")}
+        if email == "inactive@example.com":
+            return {
+                "222": mocker.MagicMock(account_current_membership_status="Inactive")
+            }
+        if email == "nomembership@example.com":
+            return {"444": mocker.MagicMock(account_current_membership_status=None)}
+        return {}
+
+    mocker.patch.object(instructor.neon, "cached_get", side_effect=cached_get)
+
+    result = inst_client.get("/instructor/class/attendees?id=375402919237")
+    assert result.status_code == 200
+    rep = json.loads(result.data.decode("utf8"))
+    assert [a["membership_status"] for a in rep] == [
+        "active",
+        "inactive",
+        "guest",
+        "guest",
+    ]
+    assert [a["roles"] for a in rep] == [[], [], [], []]
 
 
 def test_instructor_about_from_session(inst_client, mocker):
@@ -208,6 +264,9 @@ def test_cancel_class_deletes_auto_reservations(mocker, inst_client):
     c.as_response.return_value = {"event_id": "12345", "name": "Test Class"}
 
     mocker.patch.object(instructor.airtable, "get_scheduled_class", return_value=c)
+    mocker.patch.object(
+        instructor.airtable, "respond_class_automation_schedule", return_value=c
+    )
     mocker.patch.object(instructor.eauto, "fetch_attendees", return_value=[])
     mocker.patch.object(
         instructor.eauto, "set_event_scheduled_state", return_value=True
@@ -231,6 +290,9 @@ def test_cancel_class_deletes_auto_reservations(mocker, inst_client):
 
     assert rep.status_code == 200
     assert rep.json == {"event_id": "12345", "name": "Test Class"}
+    instructor.airtable.respond_class_automation_schedule.assert_called_once_with(
+        "sched-1", pub=False
+    )
     get_reservations.assert_called_once_with(c.sessions[0], c.areas)
     delete_reservation.assert_called_once_with("res-1")
 
@@ -465,6 +527,151 @@ def test_instructor_submissions(mocker, inst_client):
     assert isinstance(data["EVENT789"][0], str)
 
 
+def test_instructor_logged_hours(mocker, inst_client):
+    """Test the instructor logged hours handler"""
+    mock_sheets = mocker.patch.object(instructor, "sheets")
+
+    now = datetime.datetime.now(tz=tz)
+    mock_submissions = [
+        {
+            "Timestamp": now - datetime.timedelta(days=300),
+            "Email Address": "foo@bar.com",
+            "Class Name (Please type out full name of class)": "Ancient Woodworking",
+            "Class Date": "2024-11-01",
+            "Scheduled Class Hours": "2",
+            instructor.PASS_HDR: "N/A",
+            "Neon Event ID (please ignore)": "EVENT_OLD",
+        },
+        {
+            "Timestamp": now,
+            "Email Address": "foo@bar.com",
+            "Class Name (Please type out full name of class)": "Woodworking 101",
+            "Class Date": "2025-01-02",
+            "Scheduled Class Hours": "3",
+            instructor.CLEARANCE_HDR: "Woodshop",
+            instructor.TOOLS_HDR: "Table Saw",
+            instructor.PASS_HDR: "student@example.com",
+            "Do you wish to donate your time?": "No",
+            "Neon Event ID (please ignore)": "EVENT123",
+        },
+        {
+            "Timestamp": now + datetime.timedelta(hours=1),
+            "Email Address": "foo@bar.com",
+            "Class Name": "Metalworking 101",
+            "Class Date": "2025-01-03",
+            "Scheduled Class Hours": "4",
+            instructor.TOOLS_HDR: "Metal Chopsaw",
+            instructor.PASS_HDR: "N/A",
+            "Do you wish to donate your time?": "Yes",
+            # No Neon Event ID should still be included in logged-hours view.
+        },
+        {
+            "Timestamp": now + datetime.timedelta(hours=2),
+            "Email Address": "other@bar.com",
+            "Class Name (Please type out full name of class)": "Ceramics 101",
+            "Scheduled Class Hours": "2",
+            instructor.TOOLS_HDR: "Kiln",
+            instructor.PASS_HDR: "student2@example.com",
+            "Neon Event ID (please ignore)": "EVENT789",
+        },
+    ]
+    mock_sheets.get_instructor_submissions_raw.return_value = mock_submissions
+
+    response = inst_client.get("/instructor/logged_hours")
+    assert response.status_code == 200
+
+    data = json.loads(response.data)
+    assert len(data["logs"]) == 2
+    assert all(row["class_name"] != "Ancient Woodworking" for row in data["logs"])
+    mock_sheets.get_instructor_submissions_raw.assert_called_once_with(from_row=2)
+
+    latest, older = data["logs"]
+    assert latest["class_name"] == "Metalworking 101"
+    assert latest["hours"] == "4"
+    assert latest["tools"] == "Metal Chopsaw"
+    assert latest["students_passed"] == "N/A"
+    assert latest["volunteer"] == "Yes"
+    assert latest["event_id"] == ""
+
+    assert older["class_name"] == "Woodworking 101"
+    assert older["class_date"] == "2025-01-02"
+    assert older["hours"] == "3"
+    assert older["clearances"] == "Woodshop"
+    assert older["tools"] == "Table Saw"
+    assert older["students_passed"] == "student@example.com"
+    assert older["volunteer"] == "No"
+    assert older["event_id"] == "EVENT123"
+
+    # Admins may request another instructor's log history.
+    mocker.patch.object(rbac, "get_roles", return_value=[rbac.Role.ADMIN["name"]])
+    response = inst_client.get("/instructor/logged_hours?email=other@bar.com")
+    assert response.status_code == 200
+    data = json.loads(response.data)
+    assert len(data["logs"]) == 1
+    assert data["logs"][0]["class_name"] == "Ceramics 101"
+
+
+def test_instructor_private_instruction_get(mocker, inst_client):
+    """Instructors can fetch their current private instruction selections."""
+    mocker.patch.object(
+        instructor.neon,
+        "search_members_by_email",
+        return_value=[mocker.MagicMock(neon_id="123")],
+    )
+    mocker.patch.object(
+        instructor.airtable,
+        "fetch_instructor_capabilities",
+        return_value={"id": "cap1", "private_instruction": ["cc1"]},
+    )
+    mocker.patch.object(
+        instructor.airtable,
+        "get_clearance_codes",
+        return_value=[{"id": "cc1", "code": "WOD", "name": "Woodshop"}],
+    )
+
+    response = inst_client.get("/instructor/private_instruction")
+    assert response.status_code == 200
+    assert response.json == {
+        "options": [{"id": "cc1", "code": "WOD", "name": "Woodshop"}],
+        "selected": ["cc1"],
+        "airtable_id": "cap1",
+        "neon_id": "123",
+    }
+
+
+def test_instructor_private_instruction_post(mocker, inst_client):
+    """Instructors can save their private instruction selections."""
+    mocker.patch.object(
+        instructor.neon,
+        "search_members_by_email",
+        return_value=[mocker.MagicMock(neon_id="123")],
+    )
+    mocker.patch.object(
+        instructor.airtable,
+        "fetch_instructor_capabilities",
+        return_value={"id": "cap1", "private_instruction": []},
+    )
+    update = mocker.patch.object(
+        instructor.airtable, "set_instructor_private_instruction"
+    )
+
+    response = inst_client.post(
+        "/instructor/private_instruction",
+        json={"private_instruction": ["cc1", "cc2"]},
+    )
+    assert response.status_code == 200
+    assert response.json == {"success": True}
+    update.assert_called_once_with("cap1", ["cc1", "cc2"])
+
+
+def test_instructor_private_instruction_post_requires_list(mocker, inst_client):
+    """Private instruction saves are rejected without a list body."""
+    response = inst_client.post(
+        "/instructor/private_instruction", json={"private_instruction": "cc1"}
+    )
+    assert response.status_code == 400
+
+
 def test_instructor_list(mocker, lead_client):
     """Test instructor list endpoint"""
     from protohaven_api.integrations.models import Member
@@ -493,6 +700,40 @@ def test_instructor_list(mocker, lead_client):
         "classes": [],
         "enrollment_map": {"456": "Test Instructor"},
     }
+
+
+def test_edu_lead_page_requires_admin_role(inst_client):
+    """Education Lead console is not available to regular instructors."""
+    response = inst_client.get("/edu_lead")
+    assert response.status_code == 401
+
+
+def test_edu_lead_page_allows_shop_tech_lead(lead_client, mocker):
+    """Shop tech leads can access the education lead console."""
+    mock_send = mocker.patch.object(
+        lead_client.application, "send_static_file", return_value="svelte html"
+    )
+
+    response = lead_client.get("/edu_lead")
+    assert response.status_code == 200
+    assert response.data == b"svelte html"
+    mock_send.assert_called_once_with("svelte/edu_lead.html")
+
+
+def test_edu_lead_page_serves_svelte(client, mocker):
+    """Education Lead console serves its compiled Svelte page."""
+    from protohaven_api.integrations.models import Role
+    from protohaven_api.testing import setup_session
+
+    setup_session(client, [Role.EDUCATION_LEAD])
+    mock_send = mocker.patch.object(
+        client.application, "send_static_file", return_value="svelte html"
+    )
+
+    response = client.get("/edu_lead")
+    assert response.status_code == 200
+    assert response.data == b"svelte html"
+    mock_send.assert_called_once_with("svelte/edu_lead.html")
 
 
 def test_instructor_enroll(inst_client, mocker):
@@ -792,3 +1033,280 @@ def test_push_class_override_alerts_education_leads(inst_client, mocker):
     push.assert_called_once()
     assert send.call_args[0][1] == "#education-leads"
     assert send.call_args[1]["blocking"] is True
+
+
+def test_edu_lead_schedule_returns_pending(lead_client, mocker):
+    """The edu lead schedule endpoint returns only proposed, unposted classes."""
+    now = datetime.datetime.now(tz=tz)
+    future_start = now + datetime.timedelta(days=5)
+    future_end = future_start + datetime.timedelta(hours=3)
+    past_start = now - datetime.timedelta(days=5)
+    past_end = past_start + datetime.timedelta(hours=3)
+
+    posted = mocker.MagicMock()
+    posted.event_id = "evt_1"
+    past_pending = mocker.MagicMock()
+    past_pending.schedule_id = "sched_past"
+    past_pending.class_id = "cls_past"
+    past_pending.name = "Past Pending Class"
+    past_pending.instructor_name = "Test Instructor"
+    past_pending.instructor_email = "a@b.com"
+    past_pending.instructor_id = "123"
+    past_pending.sessions = [(past_start, past_end)]
+    past_pending.confirmed = None
+    past_pending.supply_state = "OK"
+    past_pending.capacity = 6
+    past_pending.price = 90
+    past_pending.event_id = None
+
+    pending = mocker.MagicMock()
+    pending.schedule_id = "sched_1"
+    pending.class_id = "cls_1"
+    pending.name = "Pending Class"
+    pending.instructor_name = "Test Instructor"
+    pending.instructor_email = "a@b.com"
+    pending.instructor_id = "123"
+    pending.sessions = [(future_start, future_end)]
+    pending.confirmed = d(0)
+    pending.supply_state = "OK"
+    pending.capacity = 6
+    pending.price = 90
+    pending.event_id = None
+
+    mocker.patch.object(
+        instructor.airtable,
+        "get_class_automation_schedule",
+        return_value=[posted, past_pending, pending],
+    )
+
+    rep = lead_client.get("/edu_lead/schedule")
+
+    assert rep.status_code == 200
+    assert rep.json == [
+        {
+            "schedule_id": "sched_1",
+            "class_id": "cls_1",
+            "name": "Pending Class",
+            "instructor_name": "Test Instructor",
+            "instructor_email": "a@b.com",
+            "instructor_id": "123",
+            "sessions": [[future_start.isoformat(), future_end.isoformat()]],
+            "confirmed": d(0).isoformat(),
+            "supply_state": "OK",
+            "capacity": 6,
+            "price": 90,
+        }
+    ]
+
+
+def test_edu_lead_validate_skips_teachability(lead_client, mocker):
+    """Edu lead validation skips the instructor-only teachability checks."""
+    validate = mocker.patch.object(instructor.scheduler, "validate", return_value=[])
+
+    rep = lead_client.post(
+        "/edu_lead/validate",
+        json={
+            "cls_id": "123",
+            "instructor_id": "abc",
+            "sessions": [("2026-01-05", "18:00", 3)],
+        },
+    )
+
+    assert rep.status_code == 200
+    assert rep.json == {"valid": True, "errors": []}
+    validate.assert_called_once()
+    assert validate.call_args[0][:3] == (
+        "abc",
+        "123",
+        [
+            (
+                safe_parse_datetime("2026-01-05T18:00"),
+                safe_parse_datetime("2026-01-05T21:00"),
+            )
+        ],
+    )
+    assert validate.call_args[1] == {"require_teachable": False}
+
+
+def test_edu_lead_push_class(lead_client, mocker):
+    """Edu lead push creates a proposed schedule row for the selected instructor."""
+    mocker.patch.object(instructor.scheduler, "validate", return_value=[])
+    mocker.patch.object(
+        instructor.neon_base,
+        "fetch_account",
+        return_value=mocker.MagicMock(name="Test Instructor", email="a@b.com"),
+    )
+    push = mocker.patch.object(instructor.scheduler, "push_class_to_schedule")
+
+    rep = lead_client.post(
+        "/edu_lead/push_class",
+        json={
+            "cls_id": "123",
+            "instructor_id": "abc",
+            "sessions": [("2026-01-05", "18:00", 3)],
+        },
+    )
+
+    assert rep.status_code == 200
+    assert rep.json == {"valid": True, "errors": [], "success": True}
+    push.assert_called_once_with(
+        "abc",
+        "123",
+        [
+            (
+                safe_parse_datetime("2026-01-05T18:00"),
+                safe_parse_datetime("2026-01-05T21:00"),
+            )
+        ],
+    )
+
+
+def test_edu_lead_custom_event_options(lead_client, mocker):
+    """Custom event options are fetched from class automation tables."""
+    mocker.patch.object(
+        instructor.airtable,
+        "get_class_areas",
+        return_value=[{"id": "area1", "name": "Woodshop"}],
+    )
+    mocker.patch.object(
+        instructor.airtable,
+        "get_clearance_codes",
+        return_value=[{"id": "cc1", "code": "WOD", "name": "Woodshop"}],
+    )
+
+    rep = lead_client.get("/edu_lead/custom_event_options")
+    assert rep.status_code == 200
+    assert rep.json == {
+        "areas": [{"id": "area1", "name": "Woodshop"}],
+        "clearance_codes": [{"id": "cc1", "code": "WOD", "name": "Woodshop"}],
+    }
+
+
+def test_edu_lead_custom_event_rejects_missing_fields(lead_client, mocker):
+    """Custom event parsing errors are returned before validation runs."""
+    insert = mocker.patch.object(instructor.airtable, "append_custom_event_to_schedule")
+
+    rep = lead_client.post(
+        "/edu_lead/custom_event",
+        json={
+            "start": "2099-01-01T18:00",
+            "hours": 3,
+            "capacity": 6,
+            "instructor_id": "abc",
+        },
+    )
+
+    assert rep.status_code == 400
+    assert rep.data == b"`name` required in JSON body"
+    insert.assert_not_called()
+
+
+def test_edu_lead_custom_event_validation_error(lead_client, mocker):
+    """Custom events return validation errors without inserting a Schedule row."""
+    mocker.patch.object(
+        instructor.scheduler,
+        "validate_custom_event",
+        return_value=["Start time is in the past"],
+    )
+    insert = mocker.patch.object(instructor.airtable, "append_custom_event_to_schedule")
+
+    rep = lead_client.post(
+        "/edu_lead/custom_event",
+        json={
+            "name": "Custom Event",
+            "start": "2099-01-01T18:00",
+            "hours": 3,
+            "capacity": 6,
+            "instructor_id": "abc",
+        },
+    )
+
+    assert rep.status_code == 200
+    assert rep.json == {"valid": False, "errors": ["Start time is in the past"]}
+    insert.assert_not_called()
+
+
+def test_edu_lead_custom_event_creates_schedule_row(lead_client, mocker):
+    """A valid custom event is inserted directly into the Schedule table."""
+    mocker.patch.object(instructor.scheduler, "validate_custom_event", return_value=[])
+    acct = mocker.MagicMock()
+    acct.name = "Test Instructor"
+    acct.email = "a@b.com"
+    mocker.patch.object(instructor.neon_base, "fetch_account", return_value=acct)
+    insert = mocker.patch.object(
+        instructor.airtable, "append_custom_event_to_schedule", return_value=(200, None)
+    )
+
+    rep = lead_client.post(
+        "/edu_lead/custom_event",
+        json={
+            "name": "Custom Event",
+            "start": "2099-01-01T18:00",
+            "hours": 3,
+            "capacity": 6,
+            "price": 25,
+            "supply_cost": 5,
+            "published": False,
+            "instructor_id": "abc",
+            "areas": "Woodshop",
+            "clearances": "SBL",
+        },
+    )
+
+    assert rep.status_code == 200
+    assert rep.json == {"valid": True, "errors": [], "success": True}
+    assert insert.call_args[0][0]["Name"] == "Custom Event"
+    assert insert.call_args[0][0]["Instructor"] == "Test Instructor"
+    assert insert.call_args[0][0]["Email"] == "a@b.com"
+    assert insert.call_args[0][0]["published"] is False
+
+
+def test_edu_lead_force_schedule(lead_client, mocker):
+    """Force scheduling a pending class posts it immediately and sends alerts."""
+    event = mocker.MagicMock()
+    event.event_id = None
+    event.instructor_email = "a@b.com"
+    event.published = None
+    mocker.patch.object(instructor.airtable, "get_scheduled_class", return_value=event)
+    cmd = mocker.MagicMock()
+    mocker.patch.object(instructor, "ClassesCommands", return_value=cmd)
+
+    rep = lead_client.post("/edu_lead/force_schedule", json={"schedule_id": "sched_1"})
+
+    assert rep.status_code == 200
+    assert rep.json == {"success": True, "event_id": event.event_id}
+    cmd.schedule_event.assert_called_once_with(
+        event,
+        publish=True,
+        registration=True,
+        reserve=True,
+        apply=True,
+    )
+    cmd.send_class_scheduled_alerts.assert_called_once_with({"a@b.com": [event]})
+
+
+def test_edu_lead_run_post_classes(lead_client, mocker):
+    """The Cronicle kickoff endpoint starts the configured post_classes event."""
+    mocker.patch.object(
+        instructor,
+        "get_config",
+        side_effect=lambda key: {
+            "cronicle/base_url": "https://cron.example",
+            "cronicle/api_key": "key",  # pragma: allowlist secret
+            "cronicle/post_classes_event_id": "evt_post_classes",
+        }[key],
+    )
+    client_cls = mocker.patch.object(instructor, "CronicleClient")
+    client = client_cls.return_value
+    client.base_url = "https://cron.example"
+    client.run_event.return_value = ["j1"]
+
+    rep = lead_client.post("/edu_lead/post_classes", json={})
+
+    assert rep.status_code == 200
+    assert rep.json == {
+        "success": True,
+        "job_ids": ["j1"],
+        "job_links": ["https://cron.example/#JobDetails?id=j1"],
+    }
+    client.run_event.assert_called_once_with("evt_post_classes", None, {})

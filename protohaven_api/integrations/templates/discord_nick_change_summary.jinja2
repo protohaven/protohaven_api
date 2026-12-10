@@ -4,6 +4,9 @@ Discord Nickname Automation Summary
 {% if n > 0 %}
 * Made {{n}} nickname change(s) in Discord: {{changes|join(', ')}}
 {% endif %}
+{% if dedup|default([])|length > 0 %}
+* Resolved {{dedup|length}} duplicate Discord user association(s): {{dedup|join(', ')}}
+{% endif %}
 {% if m > 0 %}
 * Notified {{m}} user(s) lacking neon association: {{notified|join(', ')}}
 {% endif %}

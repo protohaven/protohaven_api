@@ -13,7 +13,7 @@ from flask_sock import Sock
 from protohaven_api.automation.classes import events as eauto
 from protohaven_api.automation.membership import sign_in
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
-from protohaven_api.integrations import airtable, booked, mqtt, neon
+from protohaven_api.integrations import booked, mqtt, neon
 from protohaven_api.integrations.data.neon import CustomField
 from protohaven_api.integrations.models import Event, Member
 from protohaven_api.integrations.neon_base import set_custom_fields
@@ -96,20 +96,39 @@ def welcome_logo():
 
 def welcome_sock(ws):
     """Websocket for handling front desk sign-in process. Status is reported back periodically"""
-    data = json.loads(ws.receive())
+
+    def _send_error_result():
+        """Send a terminal response so the kiosk doesn't wait forever."""
+        result = sign_in.result_base()
+        result["notfound"] = True
+        try:
+            ws.send(json.dumps(result))
+        except Exception:  # pylint: disable=broad-exception-caught
+            log.exception("Failed to send welcome sign-in error response")
+        return result
+
+    try:
+        data = json.loads(ws.receive())
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to parse welcome sign-in request")
+        return _send_error_result()
 
     def _send(msg, pct):
         ws.send(json.dumps({"msg": msg, "pct": pct}))
 
-    if data["person"] == "member":
-        result = sign_in.as_member(data, _send)
-    else:  # if data["person"] == "guest":
-        result = sign_in.as_guest(data)
+    try:
+        if data["person"] == "member":
+            result = sign_in.as_member(data, _send)
+        else:  # if data["person"] == "guest":
+            result = sign_in.as_guest(data)
 
-    if result.get("status") == "Active":
-        mqtt.notify_member_signed_in(result.get("neon_id"))
-    ws.send(json.dumps(result))
-    return result
+        if result.get("status") == "Active":
+            mqtt.notify_member_signed_in(result.get("neon_id"))
+        ws.send(json.dumps(result))
+        return result
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception("Error processing welcome sign-in")
+        return _send_error_result()
 
 
 def welcome_neon_ws(ws):  # pylint: disable=too-many-statements
@@ -228,22 +247,66 @@ def acknowledge_announcements():
     return {"status": "OK"}
 
 
-@page.route("/welcome/survey_response", methods=["POST"])
-def survey_response():
-    """Set the acknowledgement date to `now` so prior announcements
-    are no longer displayed"""
-    data = request.json
+@page.route("/welcome/recommendations_opt_out", methods=["POST"])
+def recommendations_opt_out():
+    """Opt the signing-in member out of future class recommendations.
 
-    neon_id = None
-    m = list(neon.search_members_by_email(data["email"]))
-    if len(m) != 0:
-        neon_id = m[0].neon_id
-    status, content = airtable.insert_simple_survey_response(
-        data["rec_id"], data["email"], neon_id, data["response"]
-    )
-    if status != 200:
-        log.error(f"Survey response error {status}: {content}")
-    return Response(json.dumps({"status": status}), status=status)
+    Writes ``opted out YYYY-MM-DD`` to the member's Sign In Recommendations
+    custom field and updates AccountCache so the kiosk does not show more
+    recommendations while the Neon cache is still warm.
+    """
+    data = request.json or {}
+    email = str(data.get("email", "") or "").strip()
+    neon_id = str(data.get("neon_id", "") or "").strip()
+    if not neon_id and not email:
+        return Response("email or neon_id is required", status=400)
+
+    value = "opted out " + tznow().strftime("%Y-%m-%d")
+    if not neon_id:
+        accounts = neon.cached_get(email) or {}
+        members = [m for m in accounts.values() if m.neon_id != m.company_id]
+        if not members:
+            raise KeyError("Member not found")
+        neon_id = members[0].neon_id
+        email = members[0].email or email
+
+    neon.set_sign_in_recommendations(neon_id, value)
+    try:
+        neon.cache_sign_in_recommendations(email, neon_id, value)
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to update cached sign-in recommendations")
+    return {"status": "OK"}
+
+
+@page.route("/welcome/recommendations_opt_in", methods=["POST"])
+def recommendations_opt_in():
+    """Clear the recommendation opt-out state for the signing-in member.
+
+    Writes a JSON state with ``opted_out=false`` so recommendation
+    suppression is removed while keeping the field non-empty for the cache
+    server update path.
+    """
+    data = request.json or {}
+    email = str(data.get("email", "") or "").strip()
+    neon_id = str(data.get("neon_id", "") or "").strip()
+    if not neon_id and not email:
+        return Response("email or neon_id is required", status=400)
+
+    value = '{"opted_out": false}'
+    if not neon_id:
+        accounts = neon.cached_get(email) or {}
+        members = [m for m in accounts.values() if m.neon_id != m.company_id]
+        if not members:
+            raise KeyError("Member not found")
+        neon_id = members[0].neon_id
+        email = members[0].email or email
+
+    neon.set_sign_in_recommendations(neon_id, value)
+    try:
+        neon.cache_sign_in_recommendations(email, neon_id, value)
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to update cached sign-in recommendations")
+    return {"status": "OK"}
 
 
 @page.route("/member/enroll_nfc", methods=["POST"])

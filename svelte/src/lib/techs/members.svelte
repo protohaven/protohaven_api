@@ -15,6 +15,10 @@
 		Alert,
 		Input,
 		Spinner,
+		Modal,
+		ModalHeader,
+		ModalBody,
+		ModalFooter,
 		Toast,
 		ToastBody,
 		ToastHeader
@@ -23,6 +27,7 @@
 	import FetchError from '../fetch_error.svelte';
 	import { get, isodate, post } from '$lib/api.ts';
 	import { calculate_day_of_week_stats, DAY_NAMES } from './signin_stats';
+	import type { DayTimeRange } from './signin_stats';
 
 	type SearchResult = {
 		name: string;
@@ -61,7 +66,7 @@
 	$: can_view =
 		user !== null &&
 		(user.roles || []).some((role: string) =>
-			['Shop Tech', 'Tech Lead', 'Education Lead', 'Admin', 'Board Member', 'Staff'].includes(role)
+			['Shop Tech', 'Shop Tech Lead', 'Education Lead', 'Admin', 'Staff'].includes(role)
 		);
 	let search_term = '';
 	let search_results: SearchResult[] = [];
@@ -70,6 +75,7 @@
 	let promise: Promise<GroupedSignin[]> = Promise.resolve([]);
 	let loaded = false;
 	let toast_msg: ToastMsg = null;
+	let clearances_for: GroupedSignin | null = null;
 
 	// Day of week statistics
 	let day_of_week_stats = {
@@ -81,7 +87,20 @@
 		Friday: 0,
 		Saturday: 0
 	};
+	let day_of_week_time_ranges: Record<string, DayTimeRange | null> = {};
 	let total_signins = 0;
+
+	function format_time(d: Date) {
+		return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+	}
+
+	function format_time_range(day: string) {
+		const range = day_of_week_time_ranges[day];
+		if (!range) {
+			return 'No sign-ins';
+		}
+		return `${format_time(range.earliest)} - ${format_time(range.latest)}`;
+	}
 
 	// Debounce function for search
 	function debounce(func: (...args: unknown[]) => void, wait: number) {
@@ -160,8 +179,9 @@
 	}
 
 	function calculateDayOfWeekStats(memberSignins: SigninRecord[]) {
-		const { stats, total_signins: total } = calculate_day_of_week_stats(memberSignins);
+		const { stats, total_signins: total, time_ranges } = calculate_day_of_week_stats(memberSignins);
 		day_of_week_stats = stats;
+		day_of_week_time_ranges = time_ranges;
 		total_signins = total;
 	}
 
@@ -175,6 +195,7 @@
 			Friday: 0,
 			Saturday: 0
 		};
+		day_of_week_time_ranges = {};
 		total_signins = 0;
 	}
 
@@ -211,7 +232,8 @@
 		<CardBody>
 			{#if !can_view}
 				<Alert color="warning"
-					>Access denied. You must be logged in as a Shop Tech or Tech Lead to view members.</Alert
+					>Access denied. You must be logged in as a Shop Tech, Shop Tech Lead, Education Lead,
+					Staff, or Admin to view members.</Alert
 				>
 			{:else}
 				<div class="row">
@@ -304,6 +326,7 @@
 									<tr>
 										<th>Day of Week</th>
 										<th>Distinct Days Signed In</th>
+										<th>Sign-in Time Range</th>
 									</tr>
 								</thead>
 								<tbody>
@@ -315,6 +338,13 @@
 													<strong>{count}</strong>
 												{:else}
 													<span class="text-muted">0</span>
+												{/if}
+											</td>
+											<td>
+												{#if day_of_week_time_ranges[day]}
+													{format_time_range(day)}
+												{:else}
+													<span class="text-muted">No sign-ins</span>
 												{/if}
 											</td>
 										</tr>
@@ -352,43 +382,69 @@
 										>)
 									{/if}
 								</p>
-								{#if r.timestamps.size > 1}
-									<p>All event timestamps: {Array.from(r.timestamps).join(', ')}</p>
+								{#if r.clearances.length || r.timestamps.size > 1}
+									<p>
+										{#if r.clearances.length}
+											<Button
+												color="link"
+												size="sm"
+												class="p-0 border-0 align-baseline"
+												on:click={() => (clearances_for = r)}
+												aria-label="View {r.clearances.length} clearance(s) for {r.name || r.email}"
+											>
+												{r.clearances.length} Clearances
+											</Button>
+										{/if}
+										{#if r.timestamps.size > 1}
+											{r.clearances.length ? '. ' : ''}All event timestamps: {Array.from(
+												r.timestamps
+											).join(', ')}
+										{/if}
+									</p>
 								{/if}
 								{#if !r.clearances.length && !r.violations.length}
 									<p>No clearances, no violations</p>
-								{:else}
+								{:else if r.violations.length}
 									<Accordion>
-										{#if r.clearances.length}
-											<AccordionItem header={r.clearances.length + ' clearance(s)'}>
-												<ListGroup>
-													{#each r.clearances as c}
-														<ListGroupItem>{c}</ListGroupItem>
-													{/each}
-												</ListGroup>
-											</AccordionItem>
-										{/if}
-										{#if r.violations.length}
-											<AccordionItem>
-												<p
-													class="m-0"
-													slot="header"
-													style={r.violations.length ? 'background-color: yellow;' : null}
-												>
-													{r.violations.length + ' violation(s)'}
-												</p>
-												<ListGroup>
-													{#each r.violations as v}
-														<ListGroupItem>{v}</ListGroupItem>
-													{/each}
-												</ListGroup>
-											</AccordionItem>
-										{/if}
+										<AccordionItem>
+											<p
+												class="m-0"
+												slot="header"
+												style={r.violations.length ? 'background-color: yellow;' : null}
+											>
+												{r.violations.length + ' violation(s)'}
+											</p>
+											<ListGroup>
+												{#each r.violations as v}
+													<ListGroupItem>{v}</ListGroupItem>
+												{/each}
+											</ListGroup>
+										</AccordionItem>
 									</Accordion>
 								{/if}
 							</ListGroupItem>
 						{/each}
 					</ListGroup>
+
+					<Modal isOpen={clearances_for !== null} toggle={() => (clearances_for = null)}>
+						<ModalHeader toggle={() => (clearances_for = null)}>
+							Clearances for {clearances_for?.name || clearances_for?.email}
+						</ModalHeader>
+						<ModalBody>
+							{#if clearances_for?.clearances.length}
+								<ListGroup flush>
+									{#each clearances_for.clearances as c}
+										<ListGroupItem>{c}</ListGroupItem>
+									{/each}
+								</ListGroup>
+							{:else}
+								<p>No clearances recorded.</p>
+							{/if}
+						</ModalBody>
+						<ModalFooter>
+							<Button color="secondary" on:click={() => (clearances_for = null)}>Close</Button>
+						</ModalFooter>
+					</Modal>
 				{:catch error}
 					<FetchError {error} />
 				{/await}

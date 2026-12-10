@@ -15,13 +15,12 @@
 		Spinner
 	} from '@sveltestrap/sveltestrap';
 	import ClassDetails from '$lib/instructor/class_details.svelte';
+	import LoggedHours from '$lib/instructor/logged_hours.svelte';
 	import Profile from '$lib/instructor/profile.svelte';
 	import Scheduler from '$lib/instructor/scheduler.svelte';
-	import InstructorList from '$lib/instructor/instructor_list.svelte';
-	import ClassTemplates from '$lib/instructor/class_templates.svelte';
+	import PrivateInstruction from '$lib/instructor/private_instruction.svelte';
 	import FetchError from '$lib/fetch_error.svelte';
 	import { is_instructor_onboarded } from '$lib/instructor/types';
-	import type { InstructorListData } from '$lib/instructor/types';
 
 	interface WhoAmI {
 		fullname?: string;
@@ -60,8 +59,8 @@
 	const tab_titles: Record<string, string> = {
 		classes: 'Classes',
 		profile: 'Profile',
-		roster: 'Roster',
-		templates: 'Class Templates'
+		private_instruction: 'Private Instruction',
+		logged_hours: 'Logged Hours'
 	};
 
 	let activeTab = 'classes';
@@ -86,7 +85,7 @@
 		promise = get('/whoami').then((d) => {
 			console.log(d);
 			admin = (d.roles || []).some((role: string) =>
-				['Tech Lead', 'Education Lead', 'Admin', 'Board Member', 'Staff'].includes(role)
+				['Shop Tech Lead', 'Education Lead', 'Admin', 'Staff', 'Board Member'].includes(role)
 			);
 			user = d;
 			try {
@@ -100,9 +99,6 @@
 			} else {
 				promise = Promise.resolve({ email: e });
 				fetch_instructor_profile(e);
-			}
-			if (admin) {
-				fetch_instructor_list();
 			}
 			return d;
 		});
@@ -120,10 +116,6 @@
 
 	let profile: Promise<InstructorProfile> = new Promise<InstructorProfile>(() => {});
 	let templates: Promise<Record<string, SchedulerClassTemplate>> = Promise.resolve({});
-	let instructorListData: Promise<InstructorListData> | null = null; // Store instructor list data for admin tabs
-	function fetch_instructor_list() {
-		instructorListData = get('/instructor/list');
-	}
 
 	function fetch_instructor_profile(email: string) {
 		const url = '/instructor/about?email=' + encodeURIComponent(email);
@@ -164,10 +156,21 @@
 			>
 		</NavItem>
 		<NavItem>
+			<NavLink
+				href="https://docs.google.com/forms/d/e/1FAIpQLScX3HbZJ1-Fm_XPufidvleu6iLWvMCASZ4rc8rPYcwu_G33gg/viewform?usp=pp_url&entry.654625226=Private+Instruction&entry.362496408=Nope,+just+a+single+session+class"
+				target="_blank">Private Instruction Log</NavLink
+			>
+		</NavItem>
+		<NavItem>
 			<NavLink href="https://wiki.protohaven.org/books/instructors-handbook" target="_blank"
 				>Wiki/Help</NavLink
 			>
 		</NavItem>
+		{#if admin}
+			<NavItem>
+				<Button color="danger" class="ms-2" href="/edu_lead">Admin Console</Button>
+			</NavItem>
+		{/if}
 		<NavItem>
 			{#await promise}
 				<Spinner />
@@ -196,10 +199,10 @@
 			{/await}
 		</NavLink></NavItem
 	>
-	{#if admin}
-		<NavItem><NavLink href="#roster" on:click={on_tab}>Roster</NavLink></NavItem>
-		<NavItem><NavLink href="#templates" on:click={on_tab}>Class Templates</NavLink></NavItem>
-	{/if}
+	<NavItem
+		><NavLink href="#private_instruction" on:click={on_tab}>Private Instruction</NavLink></NavItem
+	>
+	<NavItem><NavLink href="#logged_hours" on:click={on_tab}>Logged Hours</NavLink></NavItem>
 </Nav>
 {#await promise}
 	<Spinner />
@@ -235,33 +238,14 @@
 					<ClassDetails email={p.email} {scheduler_open} />
 				{/if}
 
-				<!-- Roster Tab (Admin only) -->
-				{#if admin && activeTab === 'roster'}
-					{#await instructorListData}
-						<Spinner />
-						<strong>Loading instructor roster...</strong>
-					{:then data}
-						<InstructorList
-							{data}
-							{admin}
-							visible={activeTab === 'roster'}
-							onEnrollmentChanged={fetch_instructor_list}
-						/>
-					{:catch error}
-						<FetchError {error} />
-					{/await}
+				<!-- Private Instruction Tab -->
+				{#if activeTab === 'private_instruction'}
+					<PrivateInstruction email={p.email ?? ''} />
 				{/if}
 
-				<!-- Class Templates Tab (Admin only) -->
-				{#if admin && activeTab === 'templates'}
-					{#await instructorListData}
-						<Spinner />
-						<strong>Loading class templates...</strong>
-					{:then data}
-						<ClassTemplates {data} visible={activeTab === 'templates'} />
-					{:catch error}
-						<FetchError {error} />
-					{/await}
+				<!-- Logged Hours Tab -->
+				{#if activeTab === 'logged_hours'}
+					<LoggedHours email={p.email ?? ''} />
 				{/if}
 			{:catch error}
 				<FetchError {error} />

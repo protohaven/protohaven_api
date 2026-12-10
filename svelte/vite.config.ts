@@ -1,6 +1,6 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import type { ProxyOptions } from 'vite';
-import { defineConfig } from 'vitest/config';
+import { defineConfig } from 'vite';
 
 // Base URL of the flask backend server
 const SERVER_BASE = 'http://flask:5000';
@@ -9,6 +9,7 @@ const WS_SERVER_BASE = 'ws://flask:5000';
 // Paths to proxy to the backend.
 // See https://vitejs.dev/config/server-options#server-proxy
 const PROXY_PATHS = [
+	'^/edu_lead/.',
 	'^/instructor/.',
 	'^/techs/.',
 	'^/member/.',
