@@ -33,7 +33,8 @@ function mountEduLeadPage(roles: string[] = ['Education Lead']) {
 			clearance_codes: [
 				{ id: 'cc1', code: 'WOD', name: 'Woodshop' },
 				{ id: 'cc2', code: 'MET', name: 'Metal Shop' }
-			]
+			],
+			levels: ['Beginner Skills', 'Beginner Project', 'Intermediate']
 		}
 	}).as('customEventOptions');
 
@@ -81,6 +82,31 @@ describe('education lead console', () => {
 		cy.contains('button', 'Use /techs event defaults').should('be.visible');
 		cy.contains('button', 'Create Custom Event').should('be.visible');
 
+		cy.get('#custom_event_age_requirement').should('have.value', '16+');
+		cy.get('#custom_event_price')
+			.closest('.input-group')
+			.find('.input-group-text')
+			.should('have.text', '$');
+		cy.get('#custom_event_supply_cost')
+			.closest('.input-group')
+			.find('.input-group-text')
+			.should('have.text', '$');
+		cy.get('#custom_event_published')
+			.closest('.form-check')
+			.find('label.form-check-label')
+			.should('have.text', 'Public / listed')
+			.and('have.attr', 'for', 'custom_event_published');
+		cy.contains('Prepopulates the instructor log form with tool clearance codes.').should(
+			'be.visible'
+		);
+		cy.contains('Text shown in the class description.').should('be.visible');
+		cy.get('#custom_event_category_info').should(
+			'have.attr',
+			'title',
+			'Text shown over the class image on protohaven.org/events'
+		);
+		cy.get('#custom_event_level').select('Intermediate').should('have.value', 'Intermediate');
+
 		cy.get('input[aria-label="Search areas"]').click().type('Wood');
 		cy.contains('button.dropdown-item', 'Woodshop').click();
 		cy.contains('.badge', 'Woodshop').should('be.visible');
@@ -100,6 +126,8 @@ describe('education lead console', () => {
 		cy.wait('@createCustomEvent').its('request.body').should((body) => {
 			expect(body.areas).to.deep.equal(['Woodshop']);
 			expect(body.clearances).to.deep.equal(['Metal Shop']);
+			expect(body.age_requirement).to.equal('16+');
+			expect(body.level).to.equal('Intermediate');
 		});
 	});
 

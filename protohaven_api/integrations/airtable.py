@@ -626,6 +626,61 @@ def get_class_areas() -> list[dict[str, Any]]:
     return sorted(result, key=lambda a: (a["name"] or "").lower())
 
 
+DEFAULT_CLASS_LEVELS = [
+    "Beginner Skills",
+    "Beginner Project",
+    "Intermediate",
+]
+
+
+def get_class_levels() -> list[str]:
+    """Fetch valid Level choices from the Class Automation Airtable schema.
+
+    Checks the Schedule table first, then Class Templates, and falls back to
+    ``DEFAULT_CLASS_LEVELS`` if schema metadata cannot be fetched or has no
+    ``Level`` single-select choices.
+    """
+    try:
+        schema = get_airtable_schema("class_automation")
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        log.warning(f"Failed to fetch class_automation Airtable schema: {exc}")
+        return list(DEFAULT_CLASS_LEVELS)
+
+    tables = (schema or {}).get("tables") or []
+    preferred_ids = [
+        get_config("airtable/data/class_automation/schedule", None),
+        get_config("airtable/data/class_automation/classes", None),
+    ]
+    preferred_names = ["Schedule", "Class Templates"]
+
+    def _choices_for_table(tbl: dict[str, Any]) -> list[str] | None:
+        for field in tbl.get("fields") or []:
+            if field.get("name") == "Level":
+                choices = (field.get("options") or {}).get("choices") or []
+                names = [str(c["name"]) for c in choices if c.get("name")]
+                if names:
+                    return names
+        return None
+
+    for tid in preferred_ids:
+        if not tid:
+            continue
+        for tbl in tables:
+            if tbl.get("id") == tid:
+                found = _choices_for_table(tbl)
+                if found:
+                    return found
+
+    for tname in preferred_names:
+        for tbl in tables:
+            if tbl.get("name") == tname:
+                found = _choices_for_table(tbl)
+                if found:
+                    return found
+
+    return list(DEFAULT_CLASS_LEVELS)
+
+
 def set_instructor_private_instruction(
     record_id: str, clearance_code_ids: Iterable[str]
 ) -> None:
