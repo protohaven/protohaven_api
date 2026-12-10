@@ -6,11 +6,11 @@ from protohaven_api.integrations import wiki
 def test_get_page_tags(mocker):
     """Page tags are extracted from the BookStack REST response"""
     connector = mocker.patch.object(wiki, "get_connector")
-    connector.return_value.bookstack_api_request.return_value = {
+    connector.return_value.bookstack_request.return_value = {
         "tags": [{"name": "tool_code", "value": "3D1"}]
     }
     assert wiki.get_page_tags(47) == [{"name": "tool_code", "value": "3D1"}]
-    connector.return_value.bookstack_api_request.assert_called_once_with(
+    connector.return_value.bookstack_request.assert_called_once_with(
         "GET", "/api/pages/47"
     )
 
@@ -18,7 +18,7 @@ def test_get_page_tags(mocker):
 def test_get_page_tags_missing(mocker):
     """A page without tags returns an empty list"""
     connector = mocker.patch.object(wiki, "get_connector")
-    connector.return_value.bookstack_api_request.return_value = {}
+    connector.return_value.bookstack_request.return_value = {}
     assert wiki.get_page_tags(47) == []
 
 
@@ -27,6 +27,6 @@ def test_update_page_tags(mocker):
     connector = mocker.patch.object(wiki, "get_connector")
     tags = [{"name": "tool_code", "value": "3D1"}]
     wiki.update_page_tags(47, tags)
-    connector.return_value.bookstack_api_request.assert_called_once_with(
+    connector.return_value.bookstack_request.assert_called_once_with(
         "PUT", "/api/pages/47", json={"tags": tags}
     )

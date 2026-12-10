@@ -360,16 +360,12 @@ class Connector:  # pylint: disable=too-many-public-methods
                 raise ValueError("Downloaded file is empty")
             return file.tell()
 
-    def _bookstack_request(
-        self,
-        mode,
-        api_suffix,
-        *args,
-        method_name,
-        success_statuses,
-        **kwargs,
-    ):
-        """Perform a BookStack request using the shared REST token auth."""
+    def bookstack_request(self, mode, api_suffix, *args, **kwargs):
+        """Make a request to BookStack theme or REST API endpoints.
+
+        Both endpoint styles use the same ``PH_BOOKSTACK_API_KEY`` token pair
+        via the ``Authorization`` header.
+        """
         url = urljoin(get_config("bookstack/base_url"), api_suffix.lstrip("/"))
         r = requests.request(
             mode,
@@ -379,42 +375,15 @@ class Connector:  # pylint: disable=too-many-public-methods
             timeout=self.timeout,
             **kwargs,
         )
-        if r.status_code not in success_statuses:
+        if r.status_code not in (200, 204):
             raise RuntimeError(
-                f"{method_name}(mode={mode}, url={url}, args={args}, "
+                f"bookstack_request(mode={mode}, url={url}, args={args}, "
                 + f"kwargs={kwargs}) returned {r.status_code}: {_fmt_content(r.content)}"
             )
         try:
             return r.json()
         except requests.exceptions.JSONDecodeError:
             return r.content
-
-    def bookstack_request(self, mode, api_suffix, *args, **kwargs):
-        """Make a request to a Protohaven Bookstack theme endpoint"""
-        return self._bookstack_request(
-            mode,
-            api_suffix,
-            *args,
-            method_name="bookstack_request",
-            success_statuses=(200,),
-            **kwargs,
-        )
-
-    def bookstack_api_request(self, mode, api_suffix, *args, **kwargs):
-        """Make a request to the standard BookStack REST API.
-
-        Uses the same ``bookstack/api_key`` token pair as the BookStack
-        theme endpoints, so a single PH_BOOKSTACK_API_KEY can authenticate
-        both API styles.
-        """
-        return self._bookstack_request(
-            mode,
-            api_suffix,
-            *args,
-            method_name="bookstack_api_request",
-            success_statuses=(200, 204),
-            **kwargs,
-        )
 
     def square_client(self):
         """Create and return Square API client"""

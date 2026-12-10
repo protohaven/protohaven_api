@@ -270,8 +270,8 @@ def test_bookstack_request_failure(mocker):
     assert "404: Not Found" in str(exc_info.value)
 
 
-def test_bookstack_api_request_success(mocker):
-    """BookStack REST requests use the standard Token authorization header"""
+def test_bookstack_request_api_success(mocker):
+    """BookStack requests pass JSON kwargs through to the REST API"""
     mocker.patch.object(
         con,
         "get_config",
@@ -288,7 +288,7 @@ def test_bookstack_api_request_success(mocker):
     )
 
     c = con.Connector()
-    response = c.bookstack_api_request("PUT", "/api/pages/47", json={"tags": []})
+    response = c.bookstack_request("PUT", "/api/pages/47", json={"tags": []})
 
     mock_request.assert_called_once_with(
         "PUT",
@@ -300,8 +300,8 @@ def test_bookstack_api_request_success(mocker):
     assert response == {"tags": []}
 
 
-def test_bookstack_api_request_rejects_missing_token_pair(mocker, c):
-    """BookStack REST requests fail clearly when no token pair is configured"""
+def test_bookstack_request_rejects_missing_token_pair(mocker, c):
+    """BookStack requests fail clearly when no token pair is configured"""
     mocker.patch.object(
         con,
         "get_config",
@@ -313,33 +313,8 @@ def test_bookstack_api_request_rejects_missing_token_pair(mocker, c):
     )
 
     with pytest.raises(RuntimeError, match="PH_BOOKSTACK_API_KEY"):
-        c.bookstack_api_request("GET", "/api/pages/47")
+        c.bookstack_request("GET", "/api/pages/47")
     con.requests.request.assert_not_called()
-
-
-def test_bookstack_api_request_failure(mocker):
-    """BookStack REST requests raise on non-success responses"""
-    mocker.patch.object(
-        con,
-        "get_config",
-        side_effect=lambda v, default=None: {  # pylint: disable=unnecessary-lambda
-            "bookstack/base_url": "http://example.com",
-            "bookstack/api_key": "id:secret",  # pragma: allowlist secret
-            "connector/timeout": 5.0,
-        }.get(v, default),
-    )
-    mocker.patch.object(
-        con.requests,
-        "request",
-        return_value=mocker.Mock(status_code=404, content="Not Found"),
-    )
-
-    c = con.Connector()
-
-    with pytest.raises(RuntimeError) as exc_info:
-        c.bookstack_api_request("PUT", "/api/pages/47", json={})
-
-    assert "404: Not Found" in str(exc_info.value)
 
 
 @pytest.mark.parametrize(
