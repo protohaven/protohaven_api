@@ -7,6 +7,7 @@
 		Card,
 		CardHeader,
 		Badge,
+		Button,
 		CardTitle,
 		CardSubtitle,
 		CardFooter,
@@ -16,6 +17,15 @@
 	} from '@sveltestrap/sveltestrap';
 	import { get } from '$lib/api.ts';
 	import ToolStateChart from './tool_state_chart.svelte';
+	import {
+		TOOL_STATUSES,
+		DOC_STATUSES,
+		tool_status_label,
+		doc_status_label,
+		type DocsByCategory,
+		type DocState,
+		type ToolStateItem
+	} from './tool_state_utils';
 
 	export let visible: boolean;
 	let loaded = false;
@@ -31,42 +41,13 @@
 
 	type SortType = 'state_age_asc' | 'state_age_desc' | 'urgency' | 'name';
 
-	interface DocPage {
-		url: string;
-		approved_revision: boolean;
-		thresh: number;
-		approvals: Record<string, unknown>;
-	}
-
-	interface DocsByCategory {
-		[category: string]: DocPage[] | string | undefined;
-	}
-
-	interface DocState {
-		status: string;
-		color: string;
-		url?: string;
-	}
-
-	interface ToolStateItem {
-		name: string;
-		code: string | null;
-		clearance_code?: string | null;
-		reservable?: boolean;
-		status: string;
-		message: string;
-		date: string;
-		modified: number;
-		area: string[];
-		docs_err?: boolean;
-		clearance_doc?: DocState | null;
-		tutorial_doc?: DocState | null;
-	}
-
 	let tool_state: ToolStateItem[] | null = null;
+	let tools_filtered: ToolStateItem[] = [];
 	let tools_sorted: ToolStateItem[] = [];
 	let areas: Set<string> = new Set();
 	let area_filter: string | null = null;
+	let status_filter: string | null = null;
+	let doc_filter: string | null = null;
 	let sort_type: SortType = 'urgency';
 	let sort_name: Record<SortType, string> = {
 		state_age_asc: 'Longest time in State',
@@ -75,31 +56,35 @@
 		name: 'By Name'
 	};
 	let sort_keys: SortType[] = Object.keys(sort_name) as SortType[];
-	function filter_by_area(a: ToolStateItem) {
-		return !area_filter || a.area.indexOf(area_filter) !== -1;
+
+	function clear_filters() {
+		area_filter = null;
+		status_filter = null;
+		doc_filter = null;
 	}
+
 	$: {
 		if (tool_state) {
-			if (area_filter) {
-				console.log('Filter changed to', area_filter);
-			}
-			if (sort_type === 'state_age_asc') {
-				tools_sorted = [...tool_state]
-					.sort((a, b) => b.modified - a.modified)
-					.filter(filter_by_area);
-			} else if (sort_type === 'state_age_desc') {
-				tools_sorted = [...tool_state]
-					.sort((a, b) => a.modified - b.modified)
-					.filter(filter_by_area);
-			} else if (sort_type === 'name') {
-				tools_sorted = [...tool_state]
-					.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
-					.filter(filter_by_area);
-			} else if (sort_type === 'urgency') {
-				tools_sorted = [...tool_state]
-					.sort((a, b) => URGENCY.indexOf(a.status) - URGENCY.indexOf(b.status))
-					.filter(filter_by_area);
-			}
+			tools_filtered = tool_state.filter(
+				(t) =>
+					(!area_filter || t.area.indexOf(area_filter) !== -1) &&
+					(!status_filter || tool_status_label(t.status) === status_filter) &&
+					(!doc_filter ||
+						doc_status_label(t.clearance_doc) === doc_filter ||
+						doc_status_label(t.tutorial_doc) === doc_filter)
+			);
+			tools_sorted = [...tools_filtered].sort((a, b) => {
+				if (sort_type === 'state_age_asc') {
+					return b.modified - a.modified;
+				}
+				if (sort_type === 'state_age_desc') {
+					return a.modified - b.modified;
+				}
+				if (sort_type === 'name') {
+					return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+				}
+				return URGENCY.indexOf(a.status) - URGENCY.indexOf(b.status);
+			});
 		}
 	}
 
@@ -205,8 +190,8 @@
 				<Spinner />
 			{:then}
 				{#if tools_sorted}
-					<ToolStateChart {tool_state} />
-					<div class="d-flex flex-wrap gap-2 my-2">
+					<ToolStateChart {tool_state} bind:status_filter bind:doc_filter />
+					<div class="d-flex flex-wrap align-items-center gap-2 my-2">
 						<Dropdown>
 							<DropdownToggle color="light" caret>
 								Sort by {sort_name[sort_type]}
@@ -228,6 +213,36 @@
 								{/each}
 							</DropdownMenu>
 						</Dropdown>
+						<Dropdown>
+							<DropdownToggle color="light" caret>
+								{#if !status_filter}Show All States{:else}State: {status_filter}{/if}
+							</DropdownToggle>
+							<DropdownMenu>
+								<DropdownItem on:click={() => (status_filter = null)}>All States</DropdownItem>
+								{#each TOOL_STATUSES as st}
+									<DropdownItem on:click={() => (status_filter = st.label)}>{st.label}</DropdownItem
+									>
+								{/each}
+							</DropdownMenu>
+						</Dropdown>
+						<Dropdown>
+							<DropdownToggle color="light" caret>
+								{#if !doc_filter}Show All Doc Categories{:else}Docs: {doc_filter}{/if}
+							</DropdownToggle>
+							<DropdownMenu>
+								<DropdownItem on:click={() => (doc_filter = null)}>All Doc Categories</DropdownItem>
+								{#each DOC_STATUSES as docCat}
+									<DropdownItem on:click={() => (doc_filter = docCat.label)}
+										>{docCat.label}</DropdownItem
+									>
+								{/each}
+							</DropdownMenu>
+						</Dropdown>
+						{#if area_filter || status_filter || doc_filter}
+							<Button color="outline-secondary" size="sm" on:click={clear_filters}
+								>Clear filters</Button
+							>
+						{/if}
 					</div>
 
 					<Table striped hover class="tool-state-table mt-2">
@@ -242,6 +257,13 @@
 							</tr>
 						</thead>
 						<tbody>
+							{#if tools_sorted.length === 0}
+								<tr>
+									<td colspan="6" class="tool-empty-cell text-muted"
+										>No tools match the selected filters.</td
+									>
+								</tr>
+							{/if}
 							{#each tools_sorted as tool}
 								<tr>
 									<td class="tool-name-cell" data-label="Tool">
@@ -399,6 +421,10 @@
 
 		:global(.tool-state-table td.tool-docs-cell) {
 			grid-area: docs;
+		}
+
+		:global(.tool-state-table td.tool-empty-cell) {
+			grid-column: 1 / -1;
 		}
 	}
 </style>

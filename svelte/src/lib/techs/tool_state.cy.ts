@@ -364,4 +364,51 @@ describe('techs tool state', () => {
 			'[aria-label="Tool documentation states stacked bar chart"] [title^="Missing: 0"]'
 		).should('exist');
 	});
+
+	it('filters tools by state and doc category via dropdowns', () => {
+		mountToolState();
+
+		cy.contains('button', 'Show All States').click();
+		cy.contains('.dropdown-item', 'Green').click();
+		cy.contains('button', 'State: Green').should('be.visible');
+		cy.contains('Band Saw').should('be.visible');
+		cy.contains('Drill Press').should('not.exist');
+
+		cy.contains('button', 'State: Green').click();
+		cy.contains('.dropdown-item', 'All States').click();
+		cy.contains('Drill Press').should('be.visible');
+
+		cy.contains('button', 'Show All Doc Categories').click();
+		cy.contains('.dropdown-item', 'Missing').click();
+		cy.contains('button', 'Docs: Missing').should('be.visible');
+		cy.contains('Drill Press').should('be.visible');
+		cy.contains('Band Saw').should('not.exist');
+
+		cy.contains('button', 'Clear filters').click();
+		cy.contains('Band Saw').should('be.visible');
+		cy.contains('Drill Press').should('be.visible');
+	});
+
+	it('applies and toggles filters when clicking bar chart segments', () => {
+		mountToolState();
+
+		// Click Green segment on Tools bar chart
+		cy.get('[aria-label="Tool states stacked bar chart"] [title^="Green: 1"]').click();
+		cy.contains('button', 'State: Green').should('be.visible');
+		cy.contains('Band Saw').should('be.visible');
+		cy.contains('Drill Press').should('not.exist');
+
+		// Clicking the active segment again clears the state filter
+		cy.get('[aria-label="Tool states stacked bar chart"] [title^="Green: 1"]').click();
+		cy.contains('button', 'Show All States').should('be.visible');
+		cy.contains('Drill Press').should('be.visible');
+
+		// Click Missing segment on Tool docs bar chart
+		cy.get(
+			'[aria-label="Tool documentation states stacked bar chart"] [title^="Missing: 2"]'
+		).click();
+		cy.contains('button', 'Docs: Missing').should('be.visible');
+		cy.contains('Drill Press').should('be.visible');
+		cy.contains('Band Saw').should('not.exist');
+	});
 });

@@ -1,5 +1,14 @@
 <script type="typescript" lang="ts">
+	import {
+		TOOL_STATUSES,
+		DOC_STATUSES,
+		tool_status_label,
+		doc_status_label
+	} from './tool_state_utils';
+
 	export let tool_state: ToolStateChartItem[] | null = null;
+	export let status_filter: string | null = null;
+	export let doc_filter: string | null = null;
 
 	interface ToolStateChartItem {
 		status: string;
@@ -16,96 +25,16 @@
 		description: string;
 	}
 
-	const TOOL_STATUSES = [
-		{
-			label: 'Red',
-			color: 'danger',
-			description: 'Tools marked Red (non-functional or unsafe); excludes Grey (N/A) tools'
-		},
-		{
-			label: 'Yellow',
-			color: 'warning',
-			description: 'Tools marked Yellow (usable with caution); excludes Grey (N/A) tools'
-		},
-		{
-			label: 'Blue',
-			color: 'info',
-			description: 'Tools marked Blue (needs set-up); excludes Grey (N/A) tools'
-		},
-		{
-			label: 'Green',
-			color: 'success',
-			description: 'Tools marked Green (fully operational); excludes Grey (N/A) tools'
-		},
-		{
-			label: 'Unknown',
-			color: 'secondary',
-			description: 'Tools with unknown maintenance status; excludes Grey (N/A) tools'
-		}
-	];
-
-	const DOC_STATUSES = [
-		{
-			label: 'Missing',
-			color: 'danger',
-			description:
-				'Clearance tools (matched in Clearance Codes) missing a clearance doc, plus reservable tools missing a tutorial doc'
-		},
-		{
-			label: 'No approval',
-			color: 'warning',
-			description:
-				'Clearance docs on clearance tools or tutorial docs on any tool lacking required approvals or matching multiple pages'
-		},
-		{
-			label: 'Approved',
-			color: 'success',
-			description:
-				'Approved clearance docs on clearance tools and approved tutorial docs on any tool (including non-reservable tools)'
-		},
-		{
-			label: 'Unexpected clearance',
-			color: 'orange',
-			description:
-				'Clearance docs linked to tools with no matching code in the Airtable Clearance Codes table'
-		}
-	];
-
-	function tool_status_label(status: string) {
-		const s = status.toLowerCase();
-		if (s.startsWith('red')) {
-			return 'Red';
-		}
-		if (s.startsWith('yellow')) {
-			return 'Yellow';
-		}
-		if (s.startsWith('blue')) {
-			return 'Blue';
-		}
-		if (s.startsWith('green')) {
-			return 'Green';
-		}
-		return 'Unknown';
+	function toggle_status_filter(label: string) {
+		status_filter = status_filter === label ? null : label;
 	}
 
-	function doc_status_label(doc?: { status: string; color?: string } | null) {
-		if (!doc) {
-			return null;
-		}
-		if (doc.color === 'orange' || doc.status.startsWith('unexpected')) {
-			return 'Unexpected clearance';
-		}
-		if (doc.status === 'approved') {
-			return 'Approved';
-		}
-		if (doc.status === 'missing') {
-			return 'Missing';
-		}
-		return 'No approval';
+	function toggle_doc_filter(label: string) {
+		doc_filter = doc_filter === label ? null : label;
 	}
 
 	function build_tool_segments(tools: ToolStateChartItem[]): Segment[] {
-		const counts = new Map(TOOL_STATUSES.map(({ label }) => [label, 0]));
+		const counts = new Map<string, number>(TOOL_STATUSES.map(({ label }) => [label, 0]));
 		for (const tool of tools) {
 			const label = tool_status_label(tool.status);
 			counts.set(label, (counts.get(label) || 0) + 1);
@@ -124,7 +53,7 @@
 	}
 
 	function build_doc_segments(tools: ToolStateChartItem[]): Segment[] {
-		const counts = new Map(DOC_STATUSES.map(({ label }) => [label, 0]));
+		const counts = new Map<string, number>(DOC_STATUSES.map(({ label }) => [label, 0]));
 		for (const tool of tools) {
 			for (const doc of [tool.clearance_doc, tool.tutorial_doc]) {
 				const label = doc_status_label(doc);
@@ -167,17 +96,30 @@
 				aria-label="Tool states stacked bar chart"
 			>
 				{#each tool_segments as seg}
-					<div
+					<button
+						type="button"
 						class="tool-state-chart-segment bg-{seg.color}"
+						class:active={status_filter === seg.label}
+						class:dimmed={status_filter !== null && status_filter !== seg.label}
 						style="width:{seg.pct}%;"
 						title="{seg.label}: {seg.count} — {seg.description}"
-					></div>
+						aria-label="Filter by tool state {seg.label} ({seg.count})"
+						aria-pressed={status_filter === seg.label}
+						on:click={() => toggle_status_filter(seg.label)}
+					></button>
 				{/each}
 			</div>
 			<div class="tool-state-chart-legend d-flex flex-wrap gap-2 mt-1">
 				{#each tool_segments as seg}
-					<span class="me-2" title="{seg.label}: {seg.count} — {seg.description}"
-						><span class="badge bg-{seg.color}">{seg.count}</span> {seg.label}</span
+					<button
+						type="button"
+						class="tool-state-legend-btn me-2"
+						class:active={status_filter === seg.label}
+						class:dimmed={status_filter !== null && status_filter !== seg.label}
+						title="{seg.label}: {seg.count} — {seg.description}"
+						aria-pressed={status_filter === seg.label}
+						on:click={() => toggle_status_filter(seg.label)}
+						><span class="badge bg-{seg.color}">{seg.count}</span> {seg.label}</button
 					>
 				{/each}
 			</div>
@@ -196,17 +138,30 @@
 					aria-label="Tool documentation states stacked bar chart"
 				>
 					{#each doc_segments as seg}
-						<div
+						<button
+							type="button"
 							class="tool-state-chart-segment bg-{seg.color}"
+							class:active={doc_filter === seg.label}
+							class:dimmed={doc_filter !== null && doc_filter !== seg.label}
 							style="width:{seg.pct}%;"
 							title="{seg.label}: {seg.count} — {seg.description}"
-						></div>
+							aria-label="Filter by tool doc category {seg.label} ({seg.count})"
+							aria-pressed={doc_filter === seg.label}
+							on:click={() => toggle_doc_filter(seg.label)}
+						></button>
 					{/each}
 				</div>
 				<div class="tool-state-chart-legend d-flex flex-wrap gap-2 mt-1">
 					{#each doc_segments as seg}
-						<span class="me-2" title="{seg.label}: {seg.count} — {seg.description}"
-							><span class="badge bg-{seg.color}">{seg.count}</span> {seg.label}</span
+						<button
+							type="button"
+							class="tool-state-legend-btn me-2"
+							class:active={doc_filter === seg.label}
+							class:dimmed={doc_filter !== null && doc_filter !== seg.label}
+							title="{seg.label}: {seg.count} — {seg.description}"
+							aria-pressed={doc_filter === seg.label}
+							on:click={() => toggle_doc_filter(seg.label)}
+							><span class="badge bg-{seg.color}">{seg.count}</span> {seg.label}</button
 						>
 					{/each}
 				</div>
@@ -225,6 +180,36 @@
 	.tool-state-chart-segment {
 		height: 100%;
 		min-width: 0;
+		border: 0;
+		padding: 0;
+		margin: 0;
+		cursor: pointer;
+		transition: opacity 0.15s ease;
+	}
+
+	.tool-state-chart-segment.active {
+		box-shadow: inset 0 0 0 2px #000;
+	}
+
+	.tool-state-chart-segment.dimmed,
+	.tool-state-legend-btn.dimmed {
+		opacity: 0.4;
+	}
+
+	.tool-state-legend-btn {
+		background: transparent;
+		border: 1px solid transparent;
+		border-radius: 0.25rem;
+		padding: 0.1rem 0.35rem;
+		font-size: inherit;
+		color: inherit;
+		cursor: pointer;
+	}
+
+	.tool-state-legend-btn.active {
+		border-color: var(--bs-border-color-translucent, rgba(0, 0, 0, 0.25));
+		background-color: var(--bs-tertiary-bg, rgba(0, 0, 0, 0.05));
+		font-weight: 600;
 	}
 
 	.bg-orange {
