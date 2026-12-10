@@ -84,7 +84,6 @@
 
 {#if tools.length > 0}
 	<section class="tool-state-charts mb-3" aria-label="Tool and documentation completion levels">
-		<h5 class="h6">Completion levels</h5>
 		<div class="tool-state-chart">
 			<div class="d-flex justify-content-between">
 				<span>Tools</span>
@@ -215,5 +214,10 @@
 	.bg-orange {
 		background-color: #fd7e14;
 		color: #000;
+	}
+
+	.bg-purple {
+		background-color: #6f42c1;
+		color: #fff;
 	}
 </style>

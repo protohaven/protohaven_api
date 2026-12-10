@@ -69,7 +69,13 @@ export const DOC_STATUSES = [
 		label: 'No approval',
 		color: 'warning',
 		description:
-			'Clearance docs on clearance tools or tutorial docs on any tool lacking required approvals or matching multiple pages'
+			'Clearance docs on clearance tools or tutorial docs on any tool lacking required approvals'
+	},
+	{
+		label: 'Duplicate',
+		color: 'purple',
+		description:
+			'Clearance or tutorial docs matching multiple BookStack pages for the same tool code (expecting exactly 1 page)'
 	},
 	{
 		label: 'Approved',
@@ -78,7 +84,7 @@ export const DOC_STATUSES = [
 			'Approved clearance docs on clearance tools and approved tutorial docs on any tool (including non-reservable tools)'
 	},
 	{
-		label: 'Unexpected clearance',
+		label: 'Unexpected',
 		color: 'orange',
 		description:
 			'Clearance docs linked to tools with no matching code in the Airtable Clearance Codes table'
@@ -107,7 +113,10 @@ export function doc_status_label(doc?: { status: string; color?: string } | null
 		return null;
 	}
 	if (doc.color === 'orange' || doc.status.startsWith('unexpected')) {
-		return 'Unexpected clearance';
+		return 'Unexpected';
+	}
+	if (doc.status.startsWith('expecting exactly 1 page')) {
+		return 'Duplicate';
 	}
 	if (doc.status === 'approved') {
 		return 'Approved';

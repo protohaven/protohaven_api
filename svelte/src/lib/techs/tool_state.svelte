@@ -110,7 +110,7 @@
 			return { status: 'unexpected (no clearance code)', color: 'orange', url };
 		}
 		if (pages.length != 1) {
-			return { status: `expecting exactly 1 page, got ${pages.length}`, color: 'warning', url };
+			return { status: `expecting exactly 1 page, got ${pages.length}`, color: 'purple', url };
 		}
 		if (!pages[0]['approved_revision']) {
 			const needed = pages[0]['thresh'] - Object.keys(pages[0]['approvals']).length;
@@ -339,6 +339,17 @@
 	:global(.text-bg-orange) {
 		background-color: #fd7e14;
 		color: #000;
+	}
+
+	:global(.text-bg-purple) {
+		background-color: #6f42c1;
+		color: #fff;
+	}
+
+	:global(.tool-state-table td.tool-name-cell) {
+		font-weight: 600;
+		font-size: 1.05rem;
+		color: var(--bs-emphasis-color);
 	}
 
 	:global(.tool-state-table .badge) {

@@ -79,6 +79,7 @@ describe('techs tool state', () => {
 		mountToolState();
 
 		cy.get('.tool-state-charts').should('be.visible');
+		cy.contains('Completion levels').should('not.exist');
 		cy.get('[aria-label="Tool states stacked bar chart"] [title^="Red: 1"]')
 			.should('exist')
 			.and('have.attr', 'title')
@@ -96,13 +97,15 @@ describe('techs tool state', () => {
 			.should('exist')
 			.and('have.attr', 'title')
 			.and('include', 'approvals');
+		cy.get('[aria-label="Tool documentation states stacked bar chart"] [title^="Duplicate: 0"]')
+			.should('exist')
+			.and('have.attr', 'title')
+			.and('include', 'expecting exactly 1 page');
 		cy.get('[aria-label="Tool documentation states stacked bar chart"] [title^="Approved: 1"]')
 			.should('exist')
 			.and('have.attr', 'title')
 			.and('include', 'non-reservable');
-		cy.get(
-			'[aria-label="Tool documentation states stacked bar chart"] [title^="Unexpected clearance: 0"]'
-		)
+		cy.get('[aria-label="Tool documentation states stacked bar chart"] [title^="Unexpected: 0"]')
 			.should('exist')
 			.and('have.attr', 'title')
 			.and('include', 'no matching code in the Airtable Clearance Codes table');
@@ -355,7 +358,7 @@ describe('techs tool state', () => {
 
 		cy.contains('.tool-state-chart', 'Tool docs').should('contain', '2 total');
 		cy.get(
-			'[aria-label="Tool documentation states stacked bar chart"] [title^="Unexpected clearance: 1"].bg-orange'
+			'[aria-label="Tool documentation states stacked bar chart"] [title^="Unexpected: 1"].bg-orange'
 		).should('exist');
 		cy.get(
 			'[aria-label="Tool documentation states stacked bar chart"] [title^="Approved: 1"]'
@@ -409,6 +412,75 @@ describe('techs tool state', () => {
 		).click();
 		cy.contains('button', 'Docs: Missing').should('be.visible');
 		cy.contains('Drill Press').should('be.visible');
+		cy.contains('Band Saw').should('not.exist');
+	});
+
+	it('tracks and filters duplicate documentation pages separately from unapproved docs', () => {
+		const tools = [
+			...toolState,
+			{
+				name: 'Laser Cutter',
+				code: 'LC',
+				clearance_code: 'LC',
+				reservable: true,
+				status: 'Yellow (usable with caution)',
+				message: 'Lens needs cleaning',
+				date: '2025-01-03',
+				modified: 5,
+				area: ['Laser Bay']
+			}
+		];
+		const docs = {
+			by_code: {
+				...docsState.by_code,
+				LC: {
+					clearance: [
+						{
+							url: 'https://wiki.example.com/lc-clearance-1',
+							approved_revision: true,
+							thresh: 1,
+							approvals: { one: {} }
+						},
+						{
+							url: 'https://wiki.example.com/lc-clearance-2',
+							approved_revision: true,
+							thresh: 1,
+							approvals: { one: {} }
+						}
+					],
+					tool_tutorial: [
+						{
+							url: 'https://wiki.example.com/lc-tutorial',
+							approved_revision: true,
+							thresh: 1,
+							approvals: { one: {} }
+						}
+					]
+				}
+			}
+		};
+
+		mountToolState(tools, docs);
+
+		cy.contains('table.tool-state-table tbody tr', 'Laser Cutter').within(() => {
+			cy.contains('Clearance doc')
+				.find('a.badge.text-bg-purple')
+				.should('contain', 'expecting exactly 1 page, got 2');
+		});
+
+		cy.get(
+			'[aria-label="Tool documentation states stacked bar chart"] [title^="Duplicate: 1"].bg-purple'
+		).click();
+		cy.contains('button', 'Docs: Duplicate').should('be.visible');
+		cy.contains('Laser Cutter').should('be.visible');
+		cy.contains('Band Saw').should('not.exist');
+		cy.contains('Drill Press').should('not.exist');
+
+		cy.contains('button', 'Clear filters').click();
+		cy.contains('button', 'Show All Doc Categories').click();
+		cy.contains('.dropdown-item', 'Duplicate').click();
+		cy.contains('button', 'Docs: Duplicate').should('be.visible');
+		cy.contains('Laser Cutter').should('be.visible');
 		cy.contains('Band Saw').should('not.exist');
 	});
 });
