@@ -45,9 +45,9 @@ services:
       # bookstack_initial_setup should be run before this service
       - ./theme:/config/www/themes/protohaven
     environment:
-      # This is a custom theme that supplies OAuth2 authentication using
-      # Neon CRM as a third party OAuth provider.
-      # See bookstack/theme/functions.php for implementation.
+      # This is a custom theme that preserves Protohaven role sync after
+      # BookStack's built-in OIDC authentication.
+      # See bookstack/theme/functions.php and bookstack/theme/oidc_roles.php.
       # When users are first created, they are not given any permissions.
       # To bootstrap, you must run bookstack_initial_setup
       # so that you can use basic auth to login - default is

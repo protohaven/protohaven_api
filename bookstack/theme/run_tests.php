@@ -16,6 +16,8 @@ namespace BookStack\Theming {
     {
         public const WEB_MIDDLEWARE_BEFORE = 'web_middleware_before';
         public const ROUTES_REGISTER_WEB = 'routes_register_web';
+        public const AUTH_LOGIN = 'auth_login';
+        public const OIDC_ID_TOKEN_PRE_VALIDATE = 'oidc_id_token_pre_validate';
     }
 }
 
@@ -59,6 +61,11 @@ namespace Illuminate\Support\Facades {
         {
         }
 
+        public static function pull($key)
+        {
+            return null;
+        }
+
         public static function forget($key): void
         {
         }
@@ -74,7 +81,7 @@ namespace Illuminate\Support\Facades {
 }
 
 namespace {
-    // oauth.php calls Log::info() without a `use` statement. In BookStack
+    // Theme files call Log::info() without a `use` statement. In BookStack
     // Laravel registers a global `Log` class alias; provide the same here.
     class Log
     {
