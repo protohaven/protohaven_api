@@ -4,6 +4,8 @@ const toolState = [
 	{
 		name: 'Band Saw',
 		code: 'BS',
+		clearance_code: 'BS',
+		reservable: true,
 		status: 'Green (fully operational)',
 		message: 'Running well',
 		date: '2025-01-01',
@@ -13,6 +15,8 @@ const toolState = [
 	{
 		name: 'Drill Press',
 		code: 'DP',
+		clearance_code: 'DP',
+		reservable: true,
 		status: 'Red (non-functional or unsafe)',
 		message: 'Down for repairs',
 		date: '2025-01-02',
@@ -48,9 +52,12 @@ const docsState = {
 	}
 };
 
-function mountToolState() {
-	cy.intercept('GET', '**/techs/tool_state', { body: toolState }).as('toolState');
-	cy.intercept('GET', '**/techs/docs_state', { body: docsState }).as('docsState');
+function mountToolState(
+	tools: Record<string, unknown>[] = toolState,
+	docs: Record<string, unknown> = docsState
+) {
+	cy.intercept('GET', '**/techs/tool_state', { body: tools }).as('toolState');
+	cy.intercept('GET', '**/techs/docs_state', { body: docs }).as('docsState');
 
 	cy.mount(ToolState, {
 		props: {
@@ -86,6 +93,9 @@ describe('techs tool state', () => {
 		).should('exist');
 		cy.get(
 			'[aria-label="Tool documentation states stacked bar chart"] [title="Approved: 1"]'
+		).should('exist');
+		cy.get(
+			'[aria-label="Tool documentation states stacked bar chart"] [title="Unexpected clearance: 0"]'
 		).should('exist');
 	});
 
@@ -158,5 +168,157 @@ describe('techs tool state', () => {
 		cy.contains('Metal Shop').click();
 		cy.contains('Drill Press').should('be.visible');
 		cy.contains('Band Saw').should('not.exist');
+	});
+
+	it('omits missing doc indicators when clearance or reservation is not required', () => {
+		const tools = [
+			{
+				name: 'Bench Grinder',
+				code: 'BG',
+				clearance_code: null,
+				reservable: false,
+				status: 'Green (fully operational)',
+				message: 'Running well',
+				date: '2025-01-01',
+				modified: 1,
+				area: ['Metal Shop']
+			},
+			{
+				name: 'Belt Sander',
+				code: 'SD',
+				clearance_code: 'SD',
+				reservable: false,
+				status: 'Green (fully operational)',
+				message: 'Running well',
+				date: '2025-01-01',
+				modified: 1,
+				area: ['Woodshop']
+			},
+			{
+				name: 'Conference Table',
+				code: 'CT',
+				clearance_code: null,
+				reservable: true,
+				status: 'Green (fully operational)',
+				message: 'Available',
+				date: '2025-01-01',
+				modified: 1,
+				area: ['Woodshop']
+			}
+		];
+		const docs = {
+			by_code: {
+				BG: {
+					clearance_not_found_url: 'https://wiki.example.com/bg-clearance',
+					tool_tutorial_not_found_url: 'https://wiki.example.com/bg-tutorial'
+				},
+				SD: {
+					clearance_not_found_url: 'https://wiki.example.com/sd-clearance',
+					tool_tutorial_not_found_url: 'https://wiki.example.com/sd-tutorial'
+				},
+				CT: {
+					clearance_not_found_url: 'https://wiki.example.com/ct-clearance',
+					tool_tutorial_not_found_url: 'https://wiki.example.com/ct-tutorial'
+				}
+			}
+		};
+
+		mountToolState(tools, docs);
+
+		// Bench Grinder: neither clearance nor tutorial should be indicated as missing
+		cy.contains('.card', 'Bench Grinder').within(() => {
+			cy.contains('Clearance doc').should('not.exist');
+			cy.contains('Tutorial doc').should('not.exist');
+			cy.contains('missing').should('not.exist');
+		});
+
+		// Belt Sander: clearance is missing, tutorial is not required so not missing
+		cy.contains('.card', 'Belt Sander').within(() => {
+			cy.contains('Clearance doc').should('be.visible');
+			cy.contains('a', 'missing').should(
+				'have.attr',
+				'href',
+				'https://wiki.example.com/sd-clearance'
+			);
+			cy.contains('Tutorial doc').should('not.exist');
+		});
+
+		// Conference Table: tutorial is missing, clearance is not required so not missing
+		cy.contains('.card', 'Conference Table').within(() => {
+			cy.contains('Clearance doc').should('not.exist');
+			cy.contains('Tutorial doc').should('be.visible');
+			cy.contains('a', 'missing').should(
+				'have.attr',
+				'href',
+				'https://wiki.example.com/ct-tutorial'
+			);
+		});
+
+		cy.contains('.tool-state-chart', 'Tool docs').should('contain', '2 total');
+		cy.get(
+			'[aria-label="Tool documentation states stacked bar chart"] [title="Missing: 2"]'
+		).should('exist');
+	});
+
+	it('calls out non-clearance tools with clearance docs in orange and allows tutorials on non-reservable tools', () => {
+		const tools = [
+			{
+				name: 'Hand Tool Station',
+				code: 'HT1',
+				clearance_code: null,
+				reservable: false,
+				status: 'Green (fully operational)',
+				message: 'Good',
+				date: '2025-01-01',
+				modified: 1,
+				area: ['Woodshop']
+			}
+		];
+		const docs = {
+			by_code: {
+				HT1: {
+					clearance: [
+						{
+							url: 'https://wiki.example.com/ht1-clearance',
+							approved_revision: true,
+							thresh: 1,
+							approvals: { one: {} }
+						}
+					],
+					tool_tutorial: [
+						{
+							url: 'https://wiki.example.com/ht1-tutorial',
+							approved_revision: true,
+							thresh: 1,
+							approvals: { one: {} }
+						}
+					]
+				}
+			}
+		};
+
+		mountToolState(tools, docs);
+
+		cy.contains('.card', 'Hand Tool Station').within(() => {
+			cy.contains('Clearance doc')
+				.find('a.badge.text-bg-orange')
+				.should('contain', 'unexpected (no clearance code)')
+				.and('have.attr', 'href', 'https://wiki.example.com/ht1-clearance');
+			cy.contains('Tutorial doc')
+				.find('a.badge.text-bg-success')
+				.should('contain', 'approved')
+				.and('have.attr', 'href', 'https://wiki.example.com/ht1-tutorial');
+		});
+
+		cy.contains('.tool-state-chart', 'Tool docs').should('contain', '2 total');
+		cy.get(
+			'[aria-label="Tool documentation states stacked bar chart"] [title="Unexpected clearance: 1"].bg-orange'
+		).should('exist');
+		cy.get(
+			'[aria-label="Tool documentation states stacked bar chart"] [title="Approved: 1"]'
+		).should('exist');
+		cy.get(
+			'[aria-label="Tool documentation states stacked bar chart"] [title="Missing: 0"]'
+		).should('exist');
 	});
 });

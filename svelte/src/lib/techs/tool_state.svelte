@@ -49,15 +49,17 @@
 
 	interface ToolStateItem {
 		name: string;
-		code: string;
+		code: string | null;
+		clearance_code?: string | null;
+		reservable?: boolean;
 		status: string;
 		message: string;
 		date: string;
 		modified: number;
 		area: string[];
 		docs_err?: boolean;
-		clearance_doc?: DocState;
-		tutorial_doc?: DocState;
+		clearance_doc?: DocState | null;
+		tutorial_doc?: DocState | null;
 	}
 
 	let tool_state: ToolStateItem[] | null = null;
@@ -100,19 +102,27 @@
 		}
 	}
 
-	function resolve_docs_category(docs: DocsByCategory, cat: string): DocState {
+	function resolve_docs_category(
+		docs: DocsByCategory,
+		cat: string,
+		required: boolean,
+		allow_unrequired = true
+	): DocState | null {
 		let url =
 			typeof docs[`${cat}_not_found_url`] === 'string'
 				? (docs[`${cat}_not_found_url`] as string)
 				: undefined;
-		if (!docs || !docs[cat]) {
-			return { status: 'missing', color: 'warning', url };
-		}
-		const pages = docs[cat];
-		if (!Array.isArray(pages)) {
+		const pages = docs && docs[cat];
+		if (!Array.isArray(pages) || pages.length === 0) {
+			if (!required) {
+				return null;
+			}
 			return { status: 'missing', color: 'warning', url };
 		}
 		url = pages[0]['url'];
+		if (!required && !allow_unrequired) {
+			return { status: 'unexpected (no clearance code)', color: 'orange', url };
+		}
 		if (pages.length != 1) {
 			return { status: `expecting exactly 1 page, got ${pages.length}`, color: 'warning', url };
 		}
@@ -139,9 +149,19 @@
 					continue;
 				}
 				if (docs_state) {
-					let docs = docs_state['by_code'][tool.code] || {};
-					tool.clearance_doc = resolve_docs_category(docs, 'clearance');
-					tool.tutorial_doc = resolve_docs_category(docs, 'tool_tutorial');
+					let docs = (tool.code && docs_state['by_code']?.[tool.code]) || {};
+					tool.clearance_doc = resolve_docs_category(
+						docs,
+						'clearance',
+						Boolean(tool.clearance_code),
+						false
+					);
+					tool.tutorial_doc = resolve_docs_category(
+						docs,
+						'tool_tutorial',
+						Boolean(tool.reservable),
+						true
+					);
 				} else {
 					tool.docs_err = true;
 				}
@@ -222,20 +242,24 @@
 								{#if tool.docs_err}
 									<em>Error fetching documentation state - see browser console</em>
 								{:else}
-									<div>
-										Clearance doc: <Badge
-											color={tool.clearance_doc?.color}
-											href={tool.clearance_doc?.url}
-											target="_blank">{tool.clearance_doc?.status}</Badge
-										>
-									</div>
-									<div>
-										Tutorial doc: <Badge
-											color={tool.tutorial_doc?.color}
-											href={tool.tutorial_doc?.url}
-											target="_blank">{tool.tutorial_doc?.status}</Badge
-										>
-									</div>
+									{#if tool.clearance_doc}
+										<div>
+											Clearance doc: <Badge
+												color={tool.clearance_doc.color}
+												href={tool.clearance_doc.url}
+												target="_blank">{tool.clearance_doc.status}</Badge
+											>
+										</div>
+									{/if}
+									{#if tool.tutorial_doc}
+										<div>
+											Tutorial doc: <Badge
+												color={tool.tutorial_doc.color}
+												href={tool.tutorial_doc.url}
+												target="_blank">{tool.tutorial_doc.status}</Badge
+											>
+										</div>
+									{/if}
 								{/if}
 								<div>
 									<a
@@ -257,3 +281,10 @@
 		>
 	</Card>
 {/if}
+
+<style>
+	:global(.text-bg-orange) {
+		background-color: #fd7e14;
+		color: #000;
+	}
+</style>

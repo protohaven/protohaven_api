@@ -4,8 +4,8 @@
 	interface ToolStateChartItem {
 		status: string;
 		docs_err?: boolean;
-		clearance_doc?: { status: string } | null;
-		tutorial_doc?: { status: string } | null;
+		clearance_doc?: { status: string; color?: string } | null;
+		tutorial_doc?: { status: string; color?: string } | null;
 	}
 
 	interface Segment {
@@ -26,7 +26,8 @@
 	const DOC_STATUSES = [
 		{ label: 'Missing', color: 'danger' },
 		{ label: 'No approval', color: 'warning' },
-		{ label: 'Approved', color: 'success' }
+		{ label: 'Approved', color: 'success' },
+		{ label: 'Unexpected clearance', color: 'orange' }
 	];
 
 	function tool_status_label(status: string) {
@@ -46,9 +47,12 @@
 		return 'Unknown';
 	}
 
-	function doc_status_label(doc?: { status: string } | null) {
+	function doc_status_label(doc?: { status: string; color?: string } | null) {
 		if (!doc) {
 			return null;
+		}
+		if (doc.color === 'orange' || doc.status.startsWith('unexpected')) {
+			return 'Unexpected clearance';
 		}
 		if (doc.status === 'approved') {
 			return 'Approved';
@@ -87,7 +91,7 @@
 				}
 			}
 		}
-		const total = tools.length * 2;
+		const total = Array.from(counts.values()).reduce((sum, count) => sum + count, 0);
 		return DOC_STATUSES.map(({ label, color }) => {
 			const count = counts.get(label) || 0;
 			return {
@@ -103,6 +107,7 @@
 	$: docs_err = tools.some((tool) => tool.docs_err);
 	$: tool_segments = build_tool_segments(tools);
 	$: doc_segments = docs_err ? [] : build_doc_segments(tools);
+	$: doc_total = doc_segments.reduce((sum, seg) => sum + seg.count, 0);
 </script>
 
 {#if tools.length > 0}
@@ -136,7 +141,7 @@
 		<div class="tool-state-chart mt-2">
 			<div class="d-flex justify-content-between">
 				<span>Tool docs</span>
-				<span>{tools.length * 2} total</span>
+				<span>{doc_total} total</span>
 			</div>
 			{#if docs_err}
 				<em>Documentation status unavailable</em>
@@ -176,5 +181,10 @@
 	.tool-state-chart-segment {
 		height: 100%;
 		min-width: 0;
+	}
+
+	.bg-orange {
+		background-color: #fd7e14;
+		color: #000;
 	}
 </style>
