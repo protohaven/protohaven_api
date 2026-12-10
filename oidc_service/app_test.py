@@ -40,6 +40,11 @@ def fixture_app(mocker):
         "get_config",
         side_effect=lambda path, default=None: cfg.get(path, default),
     )
+    mocker.patch.object(
+        oidc_app.clients,
+        "load_clients",
+        return_value=clients.parse_clients(cfg["oidc/clients"]),
+    )
     app = oidc_app.create_app()
     app.config["TESTING"] = True
     return app
@@ -89,6 +94,11 @@ def test_prod_requires_configured_signing_key(mocker):
         "get_config",
         side_effect=lambda path, default=None: cfg.get(path, default),
     )
+    mocker.patch.object(
+        oidc_app.clients,
+        "load_clients",
+        return_value=clients.parse_clients(cfg["oidc/clients"]),
+    )
 
     with pytest.raises(RuntimeError):
         oidc_app.create_app()
@@ -106,6 +116,11 @@ def test_prod_requires_configured_session_secret(mocker):
         oidc_app,
         "get_config",
         side_effect=lambda path, default=None: cfg.get(path, default),
+    )
+    mocker.patch.object(
+        oidc_app.clients,
+        "load_clients",
+        return_value=clients.parse_clients(cfg["oidc/clients"]),
     )
 
     with pytest.raises(RuntimeError):
@@ -130,6 +145,11 @@ def test_authorize_lockout_after_failed_attempts(mocker):
         "get_config",
         side_effect=lambda path, default=None: cfg.get(path, default),
     )
+    mocker.patch.object(
+        oidc_app.clients,
+        "load_clients",
+        return_value=clients.parse_clients(cfg["oidc/clients"]),
+    )
     app = oidc_app.create_app()
     client = app.test_client()
     query_string = {
@@ -151,6 +171,11 @@ def test_token_lockout_after_failed_attempts(mocker):
         oidc_app,
         "get_config",
         side_effect=lambda path, default=None: cfg.get(path, default),
+    )
+    mocker.patch.object(
+        oidc_app.clients,
+        "load_clients",
+        return_value=clients.parse_clients(cfg["oidc/clients"]),
     )
     app = oidc_app.create_app()
     client = app.test_client()
@@ -175,6 +200,44 @@ def test_openid_configuration(client):
     assert data["authorization_endpoint"] == f"{ISSUER}/authorize"
     assert data["jwks_uri"] == f"{ISSUER}/jwks.json"
     assert "RS256" in data["id_token_signing_alg_values_supported"]
+
+
+def test_load_clients_reads_separate_yaml(tmp_path):
+    """OIDC clients are loaded from oidc_config.yaml instead of config.yaml."""
+    config_path = tmp_path / "oidc_config.yaml"
+    config_path.write_text(
+        """
+clients:
+  - client_id: bookstack
+    client_secret: bookstack-secret
+    redirect_uris:
+      - http://localhost:6875/oidc/callback
+""",
+        encoding="utf8",
+    )
+
+    parsed = clients.load_clients(str(config_path))
+
+    assert [c["client_id"] for c in parsed] == ["bookstack"]
+    assert parsed[0]["redirect_uris"] == ["http://localhost:6875/oidc/callback"]
+
+
+def test_load_clients_accepts_bare_client_list(tmp_path):
+    """A bare top-level client list remains supported for compatibility."""
+    config_path = tmp_path / "oidc_config.yaml"
+    config_path.write_text(
+        """
+- client_id: nocodb
+  client_secret: nocodb-secret
+  redirect_uris:
+    - http://localhost:9090/api/v1/oauth2/callback
+""",
+        encoding="utf8",
+    )
+
+    parsed = clients.load_clients(str(config_path))
+
+    assert [c["client_id"] for c in parsed] == ["nocodb"]
 
 
 def test_parse_clients_ignores_unsubstituted_env_placeholders():
