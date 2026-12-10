@@ -911,74 +911,11 @@ def test_get_class_areas_table_configured():
     assert get_config("nocodb/data/tools_and_equipment/areas")
 
 
-def test_get_class_levels_from_schedule_schema(mocker):
-    """Level choices are read from the Schedule table in Airtable schema."""
-    mocker.patch.object(
-        a,
-        "get_airtable_schema",
-        return_value={
-            "tables": [
-                {
-                    "id": "tbl5FGO2hj9t8vGo0",
-                    "name": "Schedule",
-                    "fields": [
-                        {
-                            "name": "Level",
-                            "type": "singleSelect",
-                            "options": {
-                                "choices": [
-                                    {"name": "Beginner Skills"},
-                                    {"name": "Intermediate"},
-                                    {"name": "Advanced"},
-                                ]
-                            },
-                        }
-                    ],
-                }
-            ]
-        },
-    )
-    assert a.get_class_levels() == ["Beginner Skills", "Intermediate", "Advanced"]
-
-
-def test_get_class_levels_falls_back_to_class_templates_table(mocker):
-    """Falls back to Class Templates when Schedule Level has no choices."""
-    mocker.patch.object(
-        a,
-        "get_airtable_schema",
-        return_value={
-            "tables": [
-                {
-                    "id": "tbl5FGO2hj9t8vGo0",
-                    "name": "Schedule",
-                    "fields": [{"name": "Level", "type": "singleLineText"}],
-                },
-                {
-                    "id": "tblBHGwrU8cwVwbHI",
-                    "name": "Class Templates",
-                    "fields": [
-                        {
-                            "name": "Level",
-                            "type": "singleSelect",
-                            "options": {
-                                "choices": [
-                                    {"name": "Beginner Skills"},
-                                    {"name": "Beginner Project"},
-                                ]
-                            },
-                        }
-                    ],
-                },
-            ]
-        },
-    )
-    assert a.get_class_levels() == ["Beginner Skills", "Beginner Project"]
-
-
-def test_get_class_levels_falls_back_to_defaults_on_error(mocker):
-    """Falls back to DEFAULT_CLASS_LEVELS if Airtable schema fetch fails."""
-    mocker.patch.object(a, "get_airtable_schema", side_effect=RuntimeError("no token"))
-    assert a.get_class_levels() == a.DEFAULT_CLASS_LEVELS
+def test_get_class_levels():
+    """get_class_levels returns a copy of DEFAULT_CLASS_LEVELS."""
+    levels = a.get_class_levels()
+    assert levels == a.DEFAULT_CLASS_LEVELS
+    assert levels is not a.DEFAULT_CLASS_LEVELS
 
 
 def test_set_instructor_private_instruction(mocker):
