@@ -5,7 +5,6 @@ import base64
 import datetime
 import json
 import logging
-import os
 import random
 import time
 from email.mime.text import MIMEText
@@ -331,14 +330,24 @@ class Connector:  # pylint: disable=too-many-public-methods
         except requests.exceptions.JSONDecodeError:
             return r.content
 
+    def _bookstack_auth_headers(self):
+        """Return auth headers for BookStack theme and REST API endpoints."""
+        api_key = get_config("bookstack/api_key")
+        if not api_key or ":" not in str(api_key):
+            raise RuntimeError(
+                "PH_BOOKSTACK_API_KEY must be a BookStack REST API token pair "
+                "(token_id:token_secret)"
+            )
+        return {"Authorization": f"Token {api_key}"}
+
     def bookstack_download(self, api_suffix: str, dest: str) -> int:
         """Download a file from the Bookstack wiki"""
         url = urljoin(get_config("bookstack/base_url"), api_suffix.lstrip("/"))
-        headers = {
-            "X-Protohaven-Bookstack-API-Key": get_config("bookstack/api_key"),
-        }
         response = requests.get(
-            url, headers=headers, timeout=self.backup_timeout, stream=True
+            url,
+            headers=self._bookstack_auth_headers(),
+            timeout=self.backup_timeout,
+            stream=True,
         )
         response.raise_for_status()
 
@@ -354,11 +363,13 @@ class Connector:  # pylint: disable=too-many-public-methods
     def bookstack_request(self, mode, api_suffix, *args, **kwargs):
         """Make a request to a Protohaven Bookstack theme endpoint"""
         url = urljoin(get_config("bookstack/base_url"), api_suffix.lstrip("/"))
-        headers = {
-            "X-Protohaven-Bookstack-API-Key": get_config("bookstack/api_key"),
-        }
         r = requests.request(
-            mode, url, *args, headers=headers, timeout=self.timeout, **kwargs
+            mode,
+            url,
+            *args,
+            headers=self._bookstack_auth_headers(),
+            timeout=self.timeout,
+            **kwargs,
         )
         if r.status_code != 200:
             raise RuntimeError(
@@ -373,32 +384,18 @@ class Connector:  # pylint: disable=too-many-public-methods
     def bookstack_api_request(self, mode, api_suffix, *args, **kwargs):
         """Make a request to the standard BookStack REST API.
 
-        Authentication uses ``bookstack/api_token`` when set. Otherwise the
-        token is built from ``bookstack/api_token_id`` and
-        ``bookstack/api_token_secret``. As a fallback for environments that
-        store the full token pair in ``bookstack/api_key``, that value is used
-        when it is already in ``token_id:token_secret`` form.
+        Uses the same ``bookstack/api_key`` token pair as the BookStack
+        theme endpoints, so a single PH_BOOKSTACK_API_KEY can authenticate
+        both API styles.
         """
         url = urljoin(get_config("bookstack/base_url"), api_suffix.lstrip("/"))
-        api_token = os.getenv("PH_BOOKSTACK_API_TOKEN")
-        if not api_token:
-            token_id = os.getenv("PH_BOOKSTACK_API_TOKEN_ID")
-            token_secret = os.getenv("PH_BOOKSTACK_API_TOKEN_SECRET")
-            if token_id and token_secret:
-                api_token = f"{token_id}:{token_secret}"
-        if not api_token:
-            api_token = get_config("bookstack/api_key")
-        if not api_token or ":" not in str(api_token):
-            raise RuntimeError(
-                "BookStack REST API token is not configured correctly; "
-                "set PH_BOOKSTACK_API_TOKEN to token_id:token_secret or set "
-                "PH_BOOKSTACK_API_TOKEN_ID and PH_BOOKSTACK_API_TOKEN_SECRET"
-            )
-        headers = {
-            "Authorization": f"Token {api_token}",
-        }
         r = requests.request(
-            mode, url, *args, headers=headers, timeout=self.timeout, **kwargs
+            mode,
+            url,
+            *args,
+            headers=self._bookstack_auth_headers(),
+            timeout=self.timeout,
+            **kwargs,
         )
         if r.status_code not in (200, 204):
             raise RuntimeError(
