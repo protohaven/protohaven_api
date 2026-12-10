@@ -140,8 +140,15 @@ def singleton_role_sync(neon_member, neon_roles, discord_roles):
                 # membership. Must wait for future agreement by members.
                 # yield "REVOKE", role, "membership is inactive"
                 pass
-            elif role in neon_roles and role in ("Instructors", "PrivateInstructors"):
-                # Edge case of an instructor that has no membership
+            elif role in neon_roles and role in (
+                "Instructors",
+                "PrivateInstructors",
+                "Board",
+            ):
+                # Edge case of a role held by people who do not need an
+                # active membership. Instructors may have no membership, and
+                # Board members retain their Board role while membership is
+                # inactive.
                 pass
             elif role in neon_roles:
                 yield "REVOKE", role, "inactive membership"

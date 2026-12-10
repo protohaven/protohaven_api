@@ -80,6 +80,13 @@ Tc = namedtuple("tc", "desc,neon_member,neon_roles,discord_roles,want")
             [],  # Instructors do not have to be members
         ),
         Tc(
+            "Nonactive board member",
+            "INACTIVE",
+            ["Board"],
+            ["Board"],
+            [],  # Board members retain their Board role when membership is inactive
+        ),
+        Tc(
             "Not associated",
             "NOT_FOUND",
             [],
