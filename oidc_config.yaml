@@ -1,0 +1,9 @@
+clients:
+  - client_id: ${OIDC_BOOKSTACK_CLIENT_ID}
+    client_secret: ${OIDC_BOOKSTACK_CLIENT_SECRET}
+    redirect_uris:
+      - ${OIDC_BOOKSTACK_REDIRECT_URI}
+  - client_id: ${OIDC_NOCODB_CLIENT_ID}
+    client_secret: ${OIDC_NOCODB_CLIENT_SECRET}
+    redirect_uris:
+      - ${OIDC_NOCODB_REDIRECT_URI}

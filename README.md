@@ -21,6 +21,7 @@ This module has several config files:
 * `.env.defaults` - default values to pass into `config.yaml`
 * `.env.secret` - secret values which touch production and must not be checked in - you can request a copy from other Protohaven devs.
 * `config.yaml` - provides structure and includes non-secret config info
+* `oidc_config.yaml` - lists OIDC client configurations for `oidc_service`
 * `credentials.json` - google session credentials for accessing sheets & calendar - you can request a copy from other Protohaven devs.
 
 ### pre-commit

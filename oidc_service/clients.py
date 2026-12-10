@@ -1,5 +1,12 @@
 """OIDC client configuration helpers."""
 
+import os
+
+from protohaven_api.config import load_yaml_with_env_substitution
+
+OIDC_CONFIG_YAML_PATH = "oidc_config.yaml"
+OIDC_CONFIG_YAML_ENV = "OIDC_CONFIG"
+
 
 def unset(value):
     """Return True for empty config values and unsubstituted env placeholders."""
@@ -33,6 +40,26 @@ def parse_clients(raw_clients):
                 }
             )
     return result
+
+
+def load_clients(config_path=None):
+    """Load OIDC clients from the standalone oidc_config.yaml file.
+
+    The file is expected to contain a top-level ``clients`` list with the
+    same shape as the former ``oidc/clients`` config section. For backward
+    compatibility, a bare top-level list of clients is also accepted.
+    """
+    if config_path is None:
+        config_path = os.getenv(OIDC_CONFIG_YAML_ENV) or os.path.join(
+            os.path.dirname(__file__), "..", OIDC_CONFIG_YAML_PATH
+        )
+
+    raw_config = load_yaml_with_env_substitution(config_path)
+    if isinstance(raw_config, dict):
+        raw_clients = raw_config.get("clients")
+    else:
+        raw_clients = raw_config
+    return parse_clients(raw_clients)
 
 
 def find_client(app, client_id):
