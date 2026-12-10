@@ -151,6 +151,13 @@
 			return;
 		}
 		submitting = true;
+		const areas = form.areas.map(
+			(id) => area_options.find((opt) => opt.id === id)?.name || id
+		);
+		const clearances = form.clearances.map((id) => {
+			const opt = clearance_options.find((o) => o.id === id);
+			return opt?.name || opt?.code || id;
+		});
 		post('/edu_lead/custom_event', {
 			name: form.name.trim(),
 			summary: form.summary,
@@ -165,8 +172,8 @@
 			capacity: form.capacity,
 			hours: form.hours,
 			start: form.start,
-			areas: form.areas,
-			clearances: form.clearances,
+			areas,
+			clearances,
 			image_link: form.image_link,
 			category: form.category,
 			level: form.level,

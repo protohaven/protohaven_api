@@ -8,7 +8,16 @@ function mountEduLeadPage(roles: string[] = ['Education Lead']) {
 	cy.intercept('GET', '**/instructor/list', {
 		body: {
 			enrollment_map: {},
-			capabilities: [],
+			capabilities: [
+				{
+					id: 'cap1',
+					neon_id: '123',
+					name: 'Test Instructor',
+					email: 'inst@example.com',
+					active: true,
+					classes: {}
+				}
+			],
 			classes: []
 		}
 	}).as('instructorList');
@@ -79,6 +88,19 @@ describe('education lead console', () => {
 		cy.get('input[aria-label="Search clearances"]').click().type('MET');
 		cy.contains('button.dropdown-item', 'Metal Shop').click();
 		cy.contains('.badge', 'Metal Shop').should('be.visible');
+
+		cy.intercept('POST', '**/edu_lead/custom_event', {
+			body: { valid: true, errors: [], success: true }
+		}).as('createCustomEvent');
+		cy.get('#custom_event_name').type('Custom Lathe Demo');
+		cy.get('#custom_event_instructor').select('123');
+		cy.get('#custom_event_start').type('2099-01-01T18:00');
+		cy.contains('button', 'Create Custom Event').click();
+
+		cy.wait('@createCustomEvent').its('request.body').should((body) => {
+			expect(body.areas).to.deep.equal(['Woodshop']);
+			expect(body.clearances).to.deep.equal(['Metal Shop']);
+		});
 	});
 
 	it('denies access to users without an admin role', () => {
