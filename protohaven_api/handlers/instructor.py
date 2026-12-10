@@ -655,6 +655,210 @@ def _resolve_edu_lead_class_proposal_params():
     return cls_id, sessions, inst_id, None, skip_val
 
 
+def _csv_list(value):
+    """Return a list of trimmed values from a list or comma-separated string."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [v.strip() for v in value.split(",") if v.strip()]
+    if isinstance(value, (list, tuple)):
+        return [str(v).strip() for v in value if str(v).strip()]
+    return [str(value).strip()] if str(value).strip() else []
+
+
+class CustomEventValidationError(Exception):
+    """Raised when a custom event submission is invalid."""
+
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+def _custom_event_require(data, key):
+    """Return a trimmed string value or raise a 400 validation error."""
+    value = str(data.get(key) or "").strip()
+    if not value:
+        raise CustomEventValidationError(f"`{key}` required in JSON body")
+    return value
+
+
+def _custom_event_int(data, key, default=None):
+    """Parse an integer field or raise a 400 validation error."""
+    value = data.get(key)
+    if value in (None, ""):
+        if default is None:
+            raise CustomEventValidationError(f"`{key}` required in JSON body")
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise CustomEventValidationError(f"`{key}` must be an integer") from exc
+
+
+def _custom_event_float(data, key):
+    """Parse a float field or raise a 400 validation error."""
+    value = data.get(key)
+    if value in (None, ""):
+        raise CustomEventValidationError(f"`{key}` required in JSON body")
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise CustomEventValidationError(f"`{key}` must be a number") from exc
+
+
+def _custom_event_text(data, key):
+    """Return a string value from the payload, defaulting to empty string."""
+    return str(data.get(key) or "")
+
+
+def _resolve_custom_event_params():  # pylint: disable=too-many-locals
+    """Parse and validate a custom event submission from the Edu Lead console.
+
+    Returns ``(cls, sessions, inst_id, payload)``. Raises
+    ``CustomEventValidationError`` for invalid submissions.
+    """
+    data = request.json or {}
+    name = _custom_event_require(data, "name")
+
+    start_str = _custom_event_require(data, "start")
+    try:
+        start = safe_parse_datetime(start_str)
+    except (ValueError, TypeError) as exc:
+        raise CustomEventValidationError(f"Invalid `start`: {exc}") from exc
+
+    hours = _custom_event_float(data, "hours")
+    if hours <= 0:
+        raise CustomEventValidationError("`hours` must be greater than zero")
+
+    capacity = _custom_event_int(data, "capacity")
+    if capacity < 0 or capacity > 100:
+        raise CustomEventValidationError("capacity field invalid")
+
+    price = _custom_event_int(data, "price", default=0)
+    supply_cost = _custom_event_int(data, "supply_cost", default=0)
+    if price < 0 or supply_cost < 0:
+        raise CustomEventValidationError("price and supply_cost must be non-negative")
+
+    inst_id = _custom_event_text(data, "instructor_id")
+    if inst_id:
+        inst_id = str(data["instructor_id"])
+    else:
+        email = data.get("instructor_email")
+        if not email:
+            raise CustomEventValidationError(
+                "`instructor_id` or `instructor_email` required in JSON body"
+            )
+        members = list(neon.search_members_by_email(email, fields=[]))
+        if not members:
+            raise CustomEventValidationError(
+                f"No Neon accounts with email {email.lower()}", status=404
+            )
+        inst_id = members[0].neon_id
+
+    areas = _csv_list(data.get("areas"))
+    clearances = _csv_list(data.get("clearances"))
+    sessions = [(start, start + datetime.timedelta(hours=hours))]
+    cls = airtable.Class(
+        class_id=f"custom:{name}",
+        name=name,
+        hours=[hours],
+        capacity=capacity,
+        price=price,
+        supply_cost=supply_cost,
+        period=datetime.timedelta(days=0),
+        approved=True,
+        schedulable=True,
+        approved_instructors=[],
+        areas=areas,
+        image_link=_custom_event_text(data, "image_link"),
+        clearances=clearances,
+    )
+    payload = {
+        "Name": name,
+        "Hours": hours,
+        "Days": 1,
+        "Period": 0,
+        "Capacity": capacity,
+        "Price": price,
+        "Supply Cost": supply_cost,
+        "Summary (max 140 chars)": _custom_event_text(data, "summary"),
+        "Short Description": _custom_event_text(data, "short_description"),
+        "What you Will Create": _custom_event_text(data, "what_you_will_create"),
+        "What to Bring/Wear": _custom_event_text(data, "what_to_bring_wear"),
+        "Clearances Earned": _custom_event_text(data, "clearances_earned"),
+        "Age Requirement": _custom_event_text(data, "age_requirement"),
+        "Name (from Area)": ", ".join(areas),
+        "Form Name (from Clearance)": ", ".join(clearances),
+        "Image Link": _custom_event_text(data, "image_link"),
+        "Category": _custom_event_text(data, "category"),
+        "Level": _custom_event_text(data, "level"),
+        "Sessions": start.isoformat(),
+        "Confirmed": tznow().isoformat(),
+        "published": bool(data.get("published")),
+    }
+    return cls, sessions, inst_id, payload
+
+
+@page.route("/edu_lead/custom_event_options", methods=["GET"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_custom_event_options():
+    """Fetch options for the custom event Areas and Clearances chip selectors."""
+    return {
+        "areas": airtable.get_class_areas(),
+        "clearance_codes": airtable.get_clearance_codes(),
+    }
+
+
+@page.route("/edu_lead/custom_event", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_custom_event():
+    """Create a custom Schedule row without a Class Template reference."""
+    try:
+        cls, sessions, inst_id, payload = _resolve_custom_event_params()
+    except CustomEventValidationError as exc:
+        return Response(exc.message, status=exc.status)
+
+    log.info(
+        f"Validating edu lead custom event for instructor {inst_id}: "
+        f"{cls.name}: {sessions}"
+    )
+    errors = scheduler.validate_custom_event(inst_id, cls, sessions)
+    log.info(f"Result: {errors}")
+    if errors:
+        return {"valid": False, "errors": errors}
+
+    instructor_acct = neon_base.fetch_account(inst_id)
+    if not instructor_acct:
+        raise RuntimeError(f"Failed to fetch details of Neon account #{inst_id}")
+
+    payload.update(
+        {
+            "Instructor": instructor_acct.name,
+            "Instructor ID": inst_id,
+            "Email": instructor_acct.email,
+        }
+    )
+    status, content = airtable.append_custom_event_to_schedule(payload)
+    if status != 200:
+        log.error(f"Failed to insert custom event Schedule row: {content}")
+        return Response(f"Failed to insert custom event: {content}", status=500)
+
+    return {"valid": True, "errors": [], "success": True}
+
+
 def _edu_lead_schedule_response(scheduled_class):
     """Convert a pending ScheduledClass into a JSON-friendly response."""
     return {
@@ -804,7 +1008,7 @@ def edu_lead_force_schedule():
     try:
         cmd.schedule_event(
             event,
-            publish=True,
+            publish=True if event.published is None else event.published,
             registration=True,
             reserve=True,
             apply=True,

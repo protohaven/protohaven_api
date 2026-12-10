@@ -83,6 +83,15 @@ def _csv_list(value):
     return value or []
 
 
+def _coerce_bool(value):
+    """Return a boolean or None from Airtable/NocoDB bool-ish values."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("1", "true", "yes")
+
+
 @dataclass
 class Class:  # pylint: disable=too-many-instance-attributes
     """Represents a class template"""
@@ -169,6 +178,7 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
     sessions: list[Interval]
     volunteer: bool
     description: dict[str, str]
+    published: bool | None = None
 
     @classmethod
     def from_schedule(cls, row):
@@ -230,6 +240,7 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
                     "Age Requirement",
                 )
             },
+            published=_coerce_bool(_unwrap(f, "Published")),
         )
 
     def form_fmt_hours(self, h: float) -> str:
@@ -535,6 +546,20 @@ def append_classes_to_schedule(payload):
     return insert_records(payload, "class_automation", "schedule")
 
 
+def append_custom_event_to_schedule(payload):
+    """Insert a custom event Schedule row without a Class Template reference.
+
+    The payload contains the plain Schedule fields directly. The frontend
+    ``published`` boolean is converted to the Schedule ``Published`` field.
+    """
+    assert isinstance(payload, dict)
+    published = bool(payload.pop("published", False))
+    payload["Published"] = published
+    payload.setdefault("Days", 1)
+    payload.setdefault("Period", 0)
+    return insert_records([payload], "class_automation", "schedule")
+
+
 def get_role_intents():
     """Get all pending Discord role changes"""
     return get_all_records("people", "automation_intents")
@@ -587,6 +612,18 @@ def get_clearance_codes() -> list[dict[str, Any]]:
             }
         )
     return sorted(result, key=lambda c: (c["code"] or c["name"] or "").lower())
+
+
+def get_class_areas() -> list[dict[str, Any]]:
+    """Fetch class scheduling areas from the Class Automation base.
+
+    These records populate the Areas chip selector on the custom event form.
+    """
+    result = []
+    for row in get_all_records("class_automation", "areas"):
+        fields = row["fields"]
+        result.append({"id": str(row["id"]), "name": fields.get("Name")})
+    return sorted(result, key=lambda a: (a["name"] or "").lower())
 
 
 def set_instructor_private_instruction(

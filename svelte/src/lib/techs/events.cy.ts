@@ -111,19 +111,19 @@ describe('techs events', () => {
 			.and('have.attr', 'href', 'https://www.eventbrite.com/myevent?eid=375402919237');
 	});
 
-	it('allows creating tech events outside business hours', () => {
+	it('shows a highlighted link to the education lead custom event tab for admins', () => {
 		mountEvents();
-		cy.intercept('POST', '**/techs/new_event', { status: 'ok' }).as('newEvent');
 
-		cy.get('#class_name').type('Lathe Basics');
-		cy.get('#start').type('2099-01-01T08:00');
-		cy.contains('button', 'Submit').click();
+		cy.contains('a', 'New Event')
+			.should('be.visible')
+			.and('have.attr', 'href', '/edu_lead#custom_event');
+	});
 
-		cy.wait('@newEvent').its('request.body').should('deep.equal', {
-			name: 'Lathe Basics',
-			capacity: 6,
-			start: '2099-01-01T08:00',
-			hours: 3
-		});
+	it('does not show the legacy tech event creation form', () => {
+		mountEvents();
+
+		cy.get('#class_name').should('not.exist');
+		cy.get('#start').should('not.exist');
+		cy.contains('button', 'Submit').should('not.exist');
 	});
 });

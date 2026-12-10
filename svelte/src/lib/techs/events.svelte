@@ -1,9 +1,5 @@
 <script type="typescript" lang="ts">
 	import {
-		Row,
-		Col,
-		Form,
-		FormGroup,
 		ListGroup,
 		ListGroupItem,
 		Button,
@@ -12,7 +8,6 @@
 		CardTitle,
 		CardSubtitle,
 		CardBody,
-		Input,
 		Spinner
 	} from '@sveltestrap/sveltestrap';
 
@@ -52,13 +47,6 @@
 		can_register: boolean;
 		can_edit: boolean;
 		is_admin: boolean;
-	}
-
-	interface NewEventForm {
-		name: string;
-		capacity: number;
-		start: string;
-		hours: number;
 	}
 
 	export let visible: boolean;
@@ -142,36 +130,6 @@
 			return 'Neon account found, but membership is not active';
 		}
 		return 'No Neon membership data found';
-	}
-
-	let new_event_form: NewEventForm = {
-		name: '',
-		capacity: 6,
-		start: '',
-		hours: 3
-	};
-	function new_tech_event() {
-		if (!new_event_form.name.trim().length) {
-			alert('Please name your tech class');
-			return;
-		}
-		let d = new Date(new_event_form.start);
-		if (isNaN(d.getTime()) || d < new Date()) {
-			alert('Start date must be set, and in the future');
-			return;
-		}
-		console.log('Date parsed as', d);
-		console.log(new_event_form);
-		console.log('Create event', new_event_form);
-		submitting = true;
-		submission = post('/techs/new_event', new_event_form)
-			.then((result) => {
-				console.log(result);
-			})
-			.finally(() => {
-				reload();
-				submitting = false;
-			});
 	}
 
 	function delete_event(eid: string | number) {
@@ -308,66 +266,16 @@
 					{/each}
 				</ListGroup>
 
-				{#if p.can_edit}
-					<h4 class="my-2">Create a new event for techs</h4>
-					<p>
-						Note: this event is unlisted and will not appear on the <a
-							href="protohaven.org/classes/">Classes and Events</a
-						> page. Event creation is only visible to logged-in users with the Shop Tech Lead role set
-						in Neon CRM.
-					</p>
-
-					<Form>
-						<FormGroup>
-							<Row>
-								<Col md="6">
-									<span>Class name:</span>
-									(SHOP TECH ONLY) <Input
-										type="text"
-										id="class_name"
-										label="Class Name"
-										bind:value={new_event_form.name}
-									/>
-								</Col>
-								<Col md="6">
-									<span>Max participants:</span>
-									<Input
-										type="number"
-										id="capacity"
-										label="Capacity"
-										bind:value={new_event_form.capacity}
-									/>
-								</Col>
-							</Row>
-							<Row>
-								<Col md="6">
-									<span>Start date and time:</span>
-									<Input
-										type="datetime-local"
-										id="start"
-										label="Start Time"
-										bind:value={new_event_form.start}
-									/>
-								</Col>
-								<Col md="6">
-									<span>Duration (hours)</span>
-									<Input
-										type="number"
-										id="hours"
-										label="Duration (hours)"
-										bind:value={new_event_form.hours}
-									/>
-								</Col>
-							</Row>
-							<Row>
-								<Col md="12" class="d-flex justify-content-end">
-									<Button on:click={new_tech_event} type="button" color="primary">Submit</Button>
-								</Col>
-							</Row>
-						</FormGroup>
-					</Form>
-
-					<hr />
+				{#if p.can_edit || p.is_admin}
+					<div class="my-3 p-3 border border-primary rounded bg-primary-subtle">
+						<h4 class="mt-2">Create a custom event</h4>
+						<p class="mb-3">
+							Tech-only event creation has moved to the education lead console. Use the
+							<strong>Custom Event</strong> tab to add a custom event directly to the Schedule
+							table, with full class-scheduling validation and template fields.
+						</p>
+						<Button color="primary" href="/edu_lead#custom_event">New Event</Button>
+					</div>
 				{/if}
 			{:catch error}
 				<FetchError {error} />

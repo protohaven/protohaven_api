@@ -457,6 +457,7 @@ def test_from_schedule(mocker):
             "What to Bring/Wear": ["Safety glasses"],
             "Clearances Earned": ["Woodshop clearance"],
             "Age Requirement": ["18+"],
+            "Published": [False],
         },
     }
 
@@ -479,6 +480,7 @@ def test_from_schedule(mocker):
     assert result.instructor_email == "instructor@example.com"
     assert result.instructor_name == "John Doe"
     assert result.volunteer is False
+    assert result.published is False
     expected_sessions = [(d(6, 10), d(6, 13)), (d(7, 10), d(7, 13))]
     assert result.sessions == expected_sessions
     assert result.description == {
@@ -801,6 +803,38 @@ def test_append_classes_to_schedule(mocker):
     )
 
 
+def test_append_custom_event_to_schedule(mocker):
+    """Custom events insert Schedule fields directly and track visibility."""
+    insert = mocker.patch.object(a, "insert_records")
+    payload = {
+        "Name": "Custom Lathe Demo",
+        "Hours": 3,
+        "Capacity": 6,
+        "Price": 50,
+        "Sessions": "2026-02-01T18:00:00-05:00",
+        "published": False,
+    }
+
+    a.append_custom_event_to_schedule(payload)
+
+    insert.assert_called_once_with(
+        [
+            {
+                "Name": "Custom Lathe Demo",
+                "Hours": 3,
+                "Capacity": 6,
+                "Price": 50,
+                "Sessions": "2026-02-01T18:00:00-05:00",
+                "Published": False,
+                "Days": 1,
+                "Period": 0,
+            }
+        ],
+        "class_automation",
+        "schedule",
+    )
+
+
 def test_role_intent_logging(mocker):
     """Role intents are fetched and their notified timestamps updated"""
     mocker.patch.object(a, "get_all_records", return_value=["i1", "i2"])
@@ -849,6 +883,22 @@ def test_get_clearance_codes(mocker):
         {"id": "cc3", "code": None, "name": "Lathe"},
         {"id": "cc1", "code": "MET", "name": "Metal Shop"},
         {"id": "cc2", "code": "WOD", "name": "Woodshop"},
+    ]
+
+
+def test_get_class_areas(mocker):
+    """Class scheduling area options are sorted and include their record IDs"""
+    mocker.patch.object(
+        a,
+        "get_all_records",
+        return_value=[
+            {"id": "area2", "fields": {"Name": "Metal Shop"}},
+            {"id": "area1", "fields": {"Name": "Woodshop"}},
+        ],
+    )
+    assert a.get_class_areas() == [
+        {"id": "area2", "name": "Metal Shop"},
+        {"id": "area1", "name": "Woodshop"},
     ]
 
 

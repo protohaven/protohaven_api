@@ -15,6 +15,7 @@
 	import InstructorList from '$lib/instructor/instructor_list.svelte';
 	import ClassTemplates from '$lib/instructor/class_templates.svelte';
 	import Schedule from '$lib/edu_lead/schedule.svelte';
+	import CustomEvent from '$lib/edu_lead/custom_event.svelte';
 	import FetchError from '$lib/fetch_error.svelte';
 	import type { InstructorListData } from '$lib/instructor/types';
 
@@ -29,7 +30,8 @@
 	const tab_titles: Record<string, string> = {
 		roster: 'Roster',
 		templates: 'Class Templates',
-		schedule: 'Schedule'
+		schedule: 'Schedule',
+		custom_event: 'Custom Event'
 	};
 
 	let activeTab = 'roster';
@@ -37,6 +39,7 @@
 	let access_error: Error | null = null;
 	let promise: Promise<WhoAmI> = new Promise<WhoAmI>(() => {});
 	let instructorListData: Promise<InstructorListData> = new Promise<InstructorListData>(() => {});
+	let login_href = 'http://api.protohaven.org/login?referrer=/edu_lead';
 
 	$: page_title = `Education Lead Console: ${tab_titles[activeTab] || 'Roster'}`;
 
@@ -57,6 +60,9 @@
 	onMount(() => {
 		const hash = (window.location.hash || '#roster').substring(1).trim();
 		activeTab = tab_titles[hash] ? hash : 'roster';
+		login_href = `http://api.protohaven.org/login?referrer=${encodeURIComponent(
+			window.location.pathname + window.location.hash
+		)}`;
 
 		promise = get('/whoami').then((d: WhoAmI) => {
 			user = d;
@@ -85,7 +91,7 @@
 				<Spinner />
 			{:then}
 				{#if !user || !user.fullname}
-					<NavLink href="http://api.protohaven.org/login?referrer=/edu_lead">Login</NavLink>
+					<NavLink href={login_href}>Login</NavLink>
 				{:else}
 					<NavLink href="/logout">{user.fullname} (Logout)</NavLink>
 				{/if}
@@ -101,6 +107,7 @@
 	<NavItem><NavLink href="#roster" on:click={on_tab}>Roster</NavLink></NavItem>
 	<NavItem><NavLink href="#templates" on:click={on_tab}>Class Templates</NavLink></NavItem>
 	<NavItem><NavLink href="#schedule" on:click={on_tab}>Schedule</NavLink></NavItem>
+	<NavItem><NavLink href="#custom_event" on:click={on_tab}>Custom Event</NavLink></NavItem>
 </Nav>
 
 {#await promise}
@@ -141,6 +148,22 @@
 						<strong>Loading schedule...</strong>
 					{:then data}
 						<Schedule {data} visible={activeTab === 'schedule'} />
+					{:catch error}
+						<FetchError {error} />
+					{/await}
+				{:else if activeTab === 'custom_event'}
+					{#await instructorListData}
+						<Spinner />
+						<strong>Loading custom event form...</strong>
+					{:then data}
+						<CustomEvent
+							{data}
+							visible={activeTab === 'custom_event'}
+							on_created={() => {
+								activeTab = 'schedule';
+								window.location.hash = 'schedule';
+							}}
+						/>
 					{:catch error}
 						<FetchError {error} />
 					{/await}
