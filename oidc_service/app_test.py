@@ -67,6 +67,25 @@ def _member():
     return member
 
 
+def test_member_claims_marks_active_members_as_active_members_group():
+    """Active Neon members receive a group that Headscale can allow-list."""
+    claims = oidc_app.claims.member_claims(_member(), ["openid"])
+
+    assert claims["member"] is True
+    assert claims["groups"] == ["active_members"]
+
+
+def test_member_claims_omits_active_members_group_for_inactive():
+    """Non-active Neon members do not receive the active_members group."""
+    member = _member()
+    member.account_current_membership_status = "Inactive"
+
+    claims = oidc_app.claims.member_claims(member, ["openid"])
+
+    assert claims["member"] is False
+    assert not claims["groups"]
+
+
 def _oidc_request():
     return {
         "client_id": "bookstack",
@@ -81,7 +100,12 @@ def _auth_code(app, user_claims=None):
     return auth_codes.create_auth_code(
         app,
         _oidc_request(),
-        user_claims or {"sub": "1234", "neon_id": "1234"},
+        user_claims
+        or {
+            "sub": "1234",
+            "neon_id": "1234",
+            "groups": ["active_members"],
+        },
     )
 
 
@@ -331,6 +355,7 @@ def test_callback_redirects_with_signed_code(mocker, app, client):
     decoded = auth_codes.load_auth_code(app, code)
     assert decoded["claims"]["sub"] == "1234"
     assert decoded["claims"]["roles"] == ["Admin", "Instructor"]
+    assert decoded["claims"]["groups"] == ["active_members"]
     assert decoded["claims"]["email"] == "ada@example.com"
 
 
@@ -396,6 +421,7 @@ def test_userinfo_returns_claims_for_access_token(app, client):
 
     assert rep.status_code == 200
     assert rep.get_json()["sub"] == "1234"
+    assert rep.get_json()["groups"] == ["active_members"]
 
 
 def test_userinfo_rejects_id_token(app, client):

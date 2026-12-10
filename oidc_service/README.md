@@ -113,6 +113,10 @@ for authorization purposes:
 - `roles` - Neon "API server role" custom field values
 - `clearances` - Neon "Clearances" custom field values
 - `member` - whether the Neon account currently has Active membership
+- `groups` - `["active_members"]` for active members, otherwise `[]`
+
+This lets OIDC clients such as Headscale use `allowed_groups: ["active_members"]`
+to grant access only to active members.
 
 `name` and `preferred_username` are included when the client requests the
 `profile` scope. `email` is included when the client requests the `email` scope.
