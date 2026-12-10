@@ -615,15 +615,27 @@ def get_clearance_codes() -> list[dict[str, Any]]:
 
 
 def get_class_areas() -> list[dict[str, Any]]:
-    """Fetch class scheduling areas from the Class Automation base.
+    """Fetch class scheduling areas from the Tools & Equipment base.
 
     These records populate the Areas chip selector on the custom event form.
     """
     result = []
-    for row in get_all_records("class_automation", "areas"):
+    for row in get_areas():
         fields = row["fields"]
         result.append({"id": str(row["id"]), "name": fields.get("Name")})
     return sorted(result, key=lambda a: (a["name"] or "").lower())
+
+
+DEFAULT_CLASS_LEVELS = [
+    "Beginner Skills",
+    "Beginner Project",
+    "Intermediate",
+]
+
+
+def get_class_levels() -> list[str]:
+    """Return valid Level options for custom events."""
+    return list(DEFAULT_CLASS_LEVELS)
 
 
 def set_instructor_private_instruction(

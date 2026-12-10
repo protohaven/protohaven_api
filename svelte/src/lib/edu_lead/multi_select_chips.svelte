@@ -4,6 +4,7 @@
 	export let label: string;
 	export let input_id: string;
 	export let search_label: string;
+	export let help_text: string = '';
 	export let options: { id: string; name?: string | null; code?: string | null }[] = [];
 	export let selected: string[] = [];
 
@@ -90,4 +91,7 @@
 			</span>
 		{/each}
 	</div>
+	{#if help_text}
+		<div class="form-text">{help_text}</div>
+	{/if}
 </div>

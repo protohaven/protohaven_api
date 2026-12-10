@@ -887,8 +887,8 @@ def test_get_clearance_codes(mocker):
 
 
 def test_get_class_areas(mocker):
-    """Class scheduling area options are sorted and include their record IDs"""
-    mocker.patch.object(
+    """Class scheduling area options are sorted and fetched from tools_and_equipment"""
+    get_records = mocker.patch.object(
         a,
         "get_all_records",
         return_value=[
@@ -900,6 +900,22 @@ def test_get_class_areas(mocker):
         {"id": "area2", "name": "Metal Shop"},
         {"id": "area1", "name": "Woodshop"},
     ]
+    get_records.assert_called_once_with("tools_and_equipment", "areas")
+
+
+def test_get_class_areas_table_configured():
+    """get_class_areas reads from a table configured for both Airtable and NocoDB."""
+    from protohaven_api.config import get_config
+
+    assert get_config("airtable/data/tools_and_equipment/areas")
+    assert get_config("nocodb/data/tools_and_equipment/areas")
+
+
+def test_get_class_levels():
+    """get_class_levels returns a copy of DEFAULT_CLASS_LEVELS."""
+    levels = a.get_class_levels()
+    assert levels == a.DEFAULT_CLASS_LEVELS
+    assert levels is not a.DEFAULT_CLASS_LEVELS
 
 
 def test_set_instructor_private_instruction(mocker):
