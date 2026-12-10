@@ -84,6 +84,9 @@
 
 {#if tools.length > 0}
 	<section class="tool-state-charts mb-3" aria-label="Tool and documentation completion levels">
+		<small class="text-muted d-block mb-2">
+			Click a segment or legend item to filter the tools below.
+		</small>
 		<div class="tool-state-chart">
 			<div class="d-flex justify-content-between">
 				<span>Tools</span>

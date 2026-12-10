@@ -80,6 +80,7 @@ describe('techs tool state', () => {
 
 		cy.get('.tool-state-charts').should('be.visible');
 		cy.contains('Completion levels').should('not.exist');
+		cy.contains('Click a segment or legend item to filter the tools below.').should('be.visible');
 		cy.get('[aria-label="Tool states stacked bar chart"] [title^="Red: 1"]')
 			.should('exist')
 			.and('have.attr', 'title')
