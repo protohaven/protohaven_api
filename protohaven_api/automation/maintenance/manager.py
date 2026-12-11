@@ -262,12 +262,14 @@ def _previous_status(tool_id, modified_at, current_color, counts):
         reports.sort(key=lambda r: r["t"])
 
         latest = None
-        for report in reports:
+        latest_index = -1
+        for i, report in enumerate(reports):
             if report["t"] >= modified_at:
                 break
             color = _status_color(report.get("state"))
             if color in counts:
                 latest = report
+                latest_index = i
 
         if latest is None:
             return previous
@@ -278,11 +280,9 @@ def _previous_status(tool_id, modified_at, current_color, counts):
 
         # The latest pre-change report is already the current color; it is
         # likely the triggering report. Find the most recent report before it
-        # that has a different valid color.
-        latest_time = latest["t"]
-        for report in reversed(reports):
-            if report["t"] >= latest_time:
-                continue
+        # that has a different valid color. Cap the walk-back at 50 reports so
+        # very chatty tools cannot cause an unbounded scan.
+        for report in reversed(reports[max(0, latest_index - 50) : latest_index]):
             color = _status_color(report.get("state"))
             if color in counts and color != current_color:
                 previous = color

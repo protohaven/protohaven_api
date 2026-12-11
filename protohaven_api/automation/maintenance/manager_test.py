@@ -401,6 +401,52 @@ def test_get_recent_tool_status_changes_trigger_report_before_last_modified(mock
     }
 
 
+def _prior_status_reports(red_offset):
+    """Build 52 reports ending just before a status change."""
+    reports = []
+    for i in range(52, 0, -1):
+        reports.append({"t": d(-i), "state": "Red" if i == red_offset else "Yellow"})
+    return reports
+
+
+def test_previous_status_finds_prior_color_at_walk_back_limit(mocker):
+    """The 50th report before the trigger is still within the walk-back limit."""
+    mocker.patch.object(
+        m.airtable,
+        "get_reports_for_tool",
+        return_value=_prior_status_reports(red_offset=51),
+    )
+
+    assert (
+        m._previous_status(  # pylint: disable=protected-access
+            "rec1",
+            d(0, h=1),
+            "yellow",
+            {"red": 0, "yellow": 0, "green": 0},
+        )
+        == "red"
+    )
+
+
+def test_previous_status_walk_back_stops_after_50_reports(mocker):
+    """Reports older than 50 entries before the trigger are not scanned."""
+    mocker.patch.object(
+        m.airtable,
+        "get_reports_for_tool",
+        return_value=_prior_status_reports(red_offset=52),
+    )
+
+    assert (
+        m._previous_status(  # pylint: disable=protected-access
+            "rec1",
+            d(0, h=1),
+            "yellow",
+            {"red": 0, "yellow": 0, "green": 0},
+        )
+        is None
+    )
+
+
 def test_get_recent_tool_status_changes_unknown_previous(mocker):
     """A tool with no prior report history is shown with an unknown previous status."""
     mocker.patch.object(
