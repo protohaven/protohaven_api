@@ -39,6 +39,8 @@
 	let access_error: Error | null = null;
 	let promise: Promise<WhoAmI> = new Promise<WhoAmI>(() => {});
 	let instructorListData: Promise<InstructorListData> = new Promise<InstructorListData>(() => {});
+	let resolvedInstructorListData: InstructorListData | null = null;
+	let instructorListError: Error | null = null;
 	let login_href = 'http://api.protohaven.org/login?referrer=/edu_lead';
 
 	$: page_title = `Education Lead Console: ${tab_titles[activeTab] || 'Roster'}`;
@@ -54,7 +56,17 @@
 	}
 
 	function fetch_instructor_list() {
-		instructorListData = get('/instructor/list');
+		resolvedInstructorListData = null;
+		instructorListError = null;
+		instructorListData = get('/instructor/list')
+			.then((d: InstructorListData) => {
+				resolvedInstructorListData = d;
+				return d;
+			})
+			.catch((err) => {
+				instructorListError = err;
+				throw err;
+			});
 	}
 
 	onMount(() => {
@@ -152,21 +164,17 @@
 						<FetchError {error} />
 					{/await}
 				{:else if activeTab === 'custom_event'}
-					{#await instructorListData}
-						<Spinner />
-						<strong>Loading custom event form...</strong>
-					{:then data}
-						<CustomEvent
-							{data}
-							visible={activeTab === 'custom_event'}
-							on_created={() => {
-								activeTab = 'schedule';
-								window.location.hash = 'schedule';
-							}}
-						/>
-					{:catch error}
-						<FetchError {error} />
-					{/await}
+					<CustomEvent
+						data={resolvedInstructorListData}
+						instructors_loading={resolvedInstructorListData === null &&
+							instructorListError === null}
+						instructors_error={instructorListError}
+						visible={activeTab === 'custom_event'}
+						on_created={() => {
+							activeTab = 'schedule';
+							window.location.hash = 'schedule';
+						}}
+					/>
 				{/if}
 			</Container>
 		</main>

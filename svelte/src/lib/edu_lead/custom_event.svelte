@@ -21,7 +21,11 @@
 
 	export let visible: boolean;
 	export let data: InstructorListData | null = null;
+	export let instructors_loading = false;
+	export let instructors_error: Error | null = null;
 	export let on_created: () => void = () => {};
+
+	const level_options = ['Workshop', 'Beginner Project', 'Beginner Skills', 'Intermediate'];
 
 	interface InstructorOption {
 		neon_id: string;
@@ -65,6 +69,7 @@
 	let instructors: InstructorOption[] = [];
 	let area_options: CustomEventOption[] = [];
 	let clearance_options: CustomEventOption[] = [];
+	let options_loading = true;
 	let options_error: Error | null = null;
 	let submitting = false;
 	let error: Error | null = null;
@@ -108,6 +113,7 @@
 	}
 
 	onMount(() => {
+		options_loading = true;
 		get('/edu_lead/custom_event_options')
 			.then((data: CustomEventOptions) => {
 				area_options = data.areas || [];
@@ -115,6 +121,9 @@
 			})
 			.catch((err) => {
 				options_error = err;
+			})
+			.finally(() => {
+				options_loading = false;
 			});
 	});
 
@@ -194,8 +203,8 @@
 		</CardHeader>
 		<CardBody>
 			<p>
-				Create a one-off event directly on the Schedule table. No Class Template is required;
-				the normal class scheduling validation still applies.
+				Create a one-off event directly on the Schedule table. No Class Template is required; the
+				normal class scheduling validation still applies.
 			</p>
 
 			<div class="mb-3">
@@ -207,8 +216,13 @@
 			{#if error}
 				<Alert color="danger">{String(error)}</Alert>
 			{/if}
+			{#if instructors_error}
+				<Alert color="danger">Failed to load instructors: {String(instructors_error)}</Alert>
+			{/if}
 			{#if options_error}
-				<Alert color="danger">Failed to load Areas and Clearances options: {String(options_error)}</Alert>
+				<Alert color="danger"
+					>Failed to load Areas and Clearances options: {String(options_error)}</Alert
+				>
 			{/if}
 			{#if success}
 				<Alert color="success">
@@ -235,12 +249,19 @@
 						</Col>
 						<Col md="6">
 							<Label for="custom_event_instructor">Instructor</Label>
-							<Input type="select" id="custom_event_instructor" bind:value={form.instructor_id}>
-								<option value="">Select instructor...</option>
-								{#each sorted_instructors as inst}
-									<option value={inst.neon_id}>{inst.name} ({inst.email})</option>
-								{/each}
-							</Input>
+							{#if instructors_loading}
+								<div class="d-flex align-items-center gap-2 py-2" aria-live="polite">
+									<Spinner size="sm" aria-label="Loading instructors..." />
+									<span class="text-muted">Loading instructors...</span>
+								</div>
+							{:else}
+								<Input type="select" id="custom_event_instructor" bind:value={form.instructor_id}>
+									<option value="">Select instructor...</option>
+									{#each sorted_instructors as inst}
+										<option value={inst.neon_id}>{inst.name} ({inst.email})</option>
+									{/each}
+								</Input>
+							{/if}
 						</Col>
 					</Row>
 					<Row>
@@ -268,11 +289,7 @@
 						</Col>
 						<Col md="3">
 							<Label for="custom_event_published" class="d-block">Visibility</Label>
-							<Input
-								type="checkbox"
-								id="custom_event_published"
-								bind:checked={form.published}
-							/>
+							<Input type="checkbox" id="custom_event_published" bind:checked={form.published} />
 							<span class="ms-2">Public / listed</span>
 						</Col>
 						<Col md="6">
@@ -281,6 +298,7 @@
 								input_id="custom_event_areas"
 								search_label="Search areas"
 								options={area_options}
+								loading={options_loading}
 								bind:selected={form.areas}
 							/>
 						</Col>
@@ -292,6 +310,7 @@
 								input_id="custom_event_clearances"
 								search_label="Search clearances"
 								options={clearance_options}
+								loading={options_loading}
 								bind:selected={form.clearances}
 							/>
 						</Col>
@@ -357,7 +376,12 @@
 						</Col>
 						<Col md="6">
 							<Label for="custom_event_level">Level</Label>
-							<Input id="custom_event_level" bind:value={form.level} />
+							<Input type="select" id="custom_event_level" bind:value={form.level}>
+								<option value="">Select level...</option>
+								{#each level_options as level}
+									<option value={level}>{level}</option>
+								{/each}
+							</Input>
 						</Col>
 					</Row>
 					<div class="d-flex justify-content-end">
