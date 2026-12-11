@@ -627,8 +627,9 @@ def get_class_areas() -> list[dict[str, Any]]:
 
 
 DEFAULT_CLASS_LEVELS = [
-    "Beginner Skills",
+    "Workshop",
     "Beginner Project",
+    "Beginner Skills",
     "Intermediate",
 ]
 

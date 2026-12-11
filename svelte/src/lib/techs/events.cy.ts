@@ -119,6 +119,51 @@ describe('techs events', () => {
 			.and('have.attr', 'href', '/edu_lead#custom_event');
 	});
 
+	it('shows the /edu_lead redirection banner while events are still loading', () => {
+		let resolveEvents!: () => void;
+		cy.intercept('GET', '**/techs/events', (req) => {
+			return new Promise<void>((resolve) => {
+				resolveEvents = () => {
+					req.reply({
+						body: {
+							events: [adminEvent],
+							can_register: true,
+							can_edit: true,
+							is_admin: true
+						}
+					});
+					resolve();
+				};
+			});
+		}).as('delayedEvents');
+
+		cy.mount(Events, {
+			props: {
+				visible: true,
+				user: {
+					neon_id: 999,
+					email: 'lead@example.com',
+					fullname: 'Test Lead',
+					roles: ['Shop Tech Lead']
+				}
+			}
+		});
+
+		cy.contains('loading...').should('be.visible');
+		cy.contains('a', 'New Event')
+			.should('be.visible')
+			.and('have.attr', 'href', '/edu_lead#custom_event');
+
+		cy.wrap(null)
+			.should(() => {
+				expect(resolveEvents).to.be.a('function');
+			})
+			.then(() => resolveEvents());
+		cy.wait('@delayedEvents');
+		cy.contains('loading...').should('not.exist');
+		cy.contains('a', 'New Event').should('be.visible');
+	});
+
 	it('does not show the legacy tech event creation form', () => {
 		mountEvents();
 

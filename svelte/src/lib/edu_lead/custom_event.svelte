@@ -25,6 +25,8 @@
 
 	export let visible: boolean;
 	export let data: InstructorListData | null = null;
+	export let instructors_loading = false;
+	export let instructors_error: Error | null = null;
 	export let on_created: () => void = () => {};
 
 	interface InstructorOption {
@@ -70,7 +72,8 @@
 	let instructors: InstructorOption[] = [];
 	let area_options: CustomEventOption[] = [];
 	let clearance_options: CustomEventOption[] = [];
-	let level_options: string[] = ['Beginner Skills', 'Beginner Project', 'Intermediate'];
+	let options_loading = true;
+	let level_options: string[] = ['Workshop', 'Beginner Project', 'Beginner Skills', 'Intermediate'];
 	let options_error: Error | null = null;
 	let submitting = false;
 	let error: Error | null = null;
@@ -95,7 +98,7 @@
 		clearances: [],
 		image_link: '',
 		category: '',
-		level: '',
+		level: 'Workshop',
 		instructor_id: ''
 	};
 
@@ -114,16 +117,22 @@
 	}
 
 	onMount(() => {
+		options_loading = true;
 		get('/edu_lead/custom_event_options')
 			.then((data: CustomEventOptions) => {
 				area_options = data.areas || [];
 				clearance_options = data.clearance_codes || [];
 				if (data.levels && data.levels.length > 0) {
-					level_options = data.levels;
+					level_options = data.levels.includes('Workshop')
+						? data.levels
+						: ['Workshop', ...data.levels];
 				}
 			})
 			.catch((err) => {
 				options_error = err;
+			})
+			.finally(() => {
+				options_loading = false;
 			});
 	});
 
@@ -160,9 +169,7 @@
 			return;
 		}
 		submitting = true;
-		const areas = form.areas.map(
-			(id) => area_options.find((opt) => opt.id === id)?.name || id
-		);
+		const areas = form.areas.map((id) => area_options.find((opt) => opt.id === id)?.name || id);
 		const clearances = form.clearances.map((id) => {
 			const opt = clearance_options.find((o) => o.id === id);
 			return opt?.name || opt?.code || id;
@@ -210,8 +217,8 @@
 		</CardHeader>
 		<CardBody>
 			<p>
-				Create a one-off event directly on the Schedule table. No Class Template is required;
-				the normal class scheduling validation still applies.
+				Create a one-off event directly on the Schedule table. No Class Template is required; the
+				normal class scheduling validation still applies.
 			</p>
 
 			<div class="mb-3">
@@ -223,8 +230,13 @@
 			{#if error}
 				<Alert color="danger">{String(error)}</Alert>
 			{/if}
+			{#if instructors_error}
+				<Alert color="danger">Failed to load instructors: {String(instructors_error)}</Alert>
+			{/if}
 			{#if options_error}
-				<Alert color="danger">Failed to load Areas and Clearances options: {String(options_error)}</Alert>
+				<Alert color="danger"
+					>Failed to load Areas and Clearances options: {String(options_error)}</Alert
+				>
 			{/if}
 			{#if success}
 				<Alert color="success">
@@ -251,12 +263,19 @@
 						</Col>
 						<Col md="6">
 							<Label for="custom_event_instructor">Instructor</Label>
-							<Input type="select" id="custom_event_instructor" bind:value={form.instructor_id}>
-								<option value="">Select instructor...</option>
-								{#each sorted_instructors as inst}
-									<option value={inst.neon_id}>{inst.name} ({inst.email})</option>
-								{/each}
-							</Input>
+							{#if instructors_loading}
+								<div class="d-flex align-items-center gap-2 py-2" aria-live="polite">
+									<Spinner size="sm" aria-label="Loading instructors..." />
+									<span class="text-muted">Loading instructors...</span>
+								</div>
+							{:else}
+								<Input type="select" id="custom_event_instructor" bind:value={form.instructor_id}>
+									<option value="">Select instructor...</option>
+									{#each sorted_instructors as inst}
+										<option value={inst.neon_id}>{inst.name} ({inst.email})</option>
+									{/each}
+								</Input>
+							{/if}
 						</Col>
 					</Row>
 					<Row>
@@ -315,6 +334,7 @@
 								input_id="custom_event_areas"
 								search_label="Search areas"
 								options={area_options}
+								loading={options_loading}
 								bind:selected={form.areas}
 							/>
 						</Col>
@@ -327,6 +347,7 @@
 								search_label="Search clearances"
 								help_text="Prepopulates the instructor log form with tool clearance codes."
 								options={clearance_options}
+								loading={options_loading}
 								bind:selected={form.clearances}
 							/>
 						</Col>
