@@ -82,29 +82,49 @@ def _neon_info_for_attendee(attendee: Any) -> dict[str, Any]:
     return neon.cached_membership_and_roles(attendee.email)
 
 
+def _clearance_for_tool(code: str | None, clearance_codes: set[str]) -> str | None:
+    """Resolve a tool code to its matching Clearance Codes entry, or None."""
+    if not code:
+        return None
+    canonical = code.rstrip("0123456789")
+    if canonical in clearance_codes:
+        return canonical
+    return code if code in clearance_codes else None
+
+
 def _fetch_tool_states(now):
     tool_states = []
     now = now.astimezone(tz)
+    clearance_codes = {
+        str(row["code"]).strip().upper()
+        for row in airtable.get_clearance_codes()
+        if row.get("code") and str(row["code"]).strip()
+    }
     for t in airtable.get_tools():
-        status = t["fields"].get("Current Status") or "Unknown"
-        msg = t["fields"].get("Status Message") or "Unknown"
-        modified = t["fields"].get("Status last modified")
+        fields = t["fields"]
+        status = fields.get("Current Status") or "Unknown"
+        msg = fields.get("Status Message") or "Unknown"
+        modified = fields.get("Status last modified")
         date = modified or ""
         if modified:
             modified = (now - safe_parse_datetime(modified)).days
             date = safe_parse_datetime(date).strftime("%Y-%m-%d")
         else:
             modified = 0
+        raw_code = fields.get("Tool Code")
+        code = (
+            str(raw_code).strip().upper()
+            if raw_code and str(raw_code).strip()
+            else None
+        )
         tool_states.append(
             {
                 "status": status,
-                "name": t["fields"]["Tool Name"],
-                "area": t["fields"]["Name (from Shop Area)"],
-                "code": (
-                    t["fields"]["Tool Code"].strip().upper()
-                    if t["fields"]["Tool Code"]
-                    else None
-                ),
+                "name": fields["Tool Name"],
+                "area": fields["Name (from Shop Area)"],
+                "code": code,
+                "clearance_code": _clearance_for_tool(code, clearance_codes),
+                "reservable": bool(fields.get("Reservable", False)),
                 "modified": modified,
                 "message": msg,
                 "date": date,

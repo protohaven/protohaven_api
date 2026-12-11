@@ -981,7 +981,16 @@ def test_techs_members(mocker, tech_client):
 
 
 def test_techs_tool_state(mocker, client):
-    """Test fetching tool states"""
+    """Test fetching tool states with clearance code and reservable flags"""
+    mocker.patch.object(
+        tl.airtable,
+        "get_clearance_codes",
+        return_value=[
+            {"id": "cc1", "code": "3D", "name": "3D Printer"},
+            {"id": "cc2", "code": "MDP", "name": "Metal Drill Press"},
+            {"id": "cc3", "code": None, "name": "Blank"},
+        ],
+    )
     mocker.patch.object(
         tl.airtable,
         "get_tools",
@@ -989,24 +998,82 @@ def test_techs_tool_state(mocker, client):
             {
                 "fields": {
                     "Tool Name": "Tool1",
-                    "Name (from Shop Area)": "Area1",
-                    "Tool Code": "T1",
+                    "Name (from Shop Area)": ["Area1"],
+                    "Tool Code": " 3d1 ",
+                    "Reservable": True,
                 }
-            }
+            },
+            {
+                "fields": {
+                    "Tool Name": "Tool2",
+                    "Name (from Shop Area)": ["Area1"],
+                    "Tool Code": "MDP",
+                    "Reservable": False,
+                }
+            },
+            {
+                "fields": {
+                    "Tool Name": "Tool3",
+                    "Name (from Shop Area)": ["Area1"],
+                    "Tool Code": "HT1",
+                }
+            },
+            {
+                "fields": {
+                    "Tool Name": "Tool4",
+                    "Name (from Shop Area)": ["Area1"],
+                    "Tool Code": None,
+                }
+            },
         ],
     )
     response = client.get("/techs/tool_state")
     assert response.status_code == 200
     assert response.json == [
         {
-            "area": "Area1",
-            "code": "T1",
+            "area": ["Area1"],
+            "clearance_code": "3D",
+            "code": "3D1",
             "date": "",
             "message": "Unknown",
             "modified": 0,
             "name": "Tool1",
+            "reservable": True,
             "status": "Unknown",
-        }
+        },
+        {
+            "area": ["Area1"],
+            "clearance_code": "MDP",
+            "code": "MDP",
+            "date": "",
+            "message": "Unknown",
+            "modified": 0,
+            "name": "Tool2",
+            "reservable": False,
+            "status": "Unknown",
+        },
+        {
+            "area": ["Area1"],
+            "clearance_code": None,
+            "code": "HT1",
+            "date": "",
+            "message": "Unknown",
+            "modified": 0,
+            "name": "Tool3",
+            "reservable": False,
+            "status": "Unknown",
+        },
+        {
+            "area": ["Area1"],
+            "clearance_code": None,
+            "code": None,
+            "date": "",
+            "message": "Unknown",
+            "modified": 0,
+            "name": "Tool4",
+            "reservable": False,
+            "status": "Unknown",
+        },
     ]
 
 

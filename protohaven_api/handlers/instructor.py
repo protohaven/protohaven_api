@@ -809,10 +809,11 @@ def _resolve_custom_event_params():  # pylint: disable=too-many-locals
     redirect_to_login=False,
 )
 def edu_lead_custom_event_options():
-    """Fetch options for the custom event Areas and Clearances chip selectors."""
+    """Fetch options for the custom event Areas, Clearances, and Level selectors."""
     return {
         "areas": airtable.get_class_areas(),
         "clearance_codes": airtable.get_clearance_codes(),
+        "levels": airtable.get_class_levels(),
     }
 
 

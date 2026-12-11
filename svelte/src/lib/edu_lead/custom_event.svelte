@@ -10,10 +10,14 @@
 		Col,
 		Form,
 		FormGroup,
+		Icon,
 		Input,
+		InputGroup,
+		InputGroupText,
 		Label,
 		Row,
-		Spinner
+		Spinner,
+		Tooltip
 	} from '@sveltestrap/sveltestrap';
 	import { get, post } from '$lib/api.ts';
 	import type { InstructorListData } from '$lib/instructor/types';
@@ -24,8 +28,6 @@
 	export let instructors_loading = false;
 	export let instructors_error: Error | null = null;
 	export let on_created: () => void = () => {};
-
-	const level_options = ['Workshop', 'Beginner Project', 'Beginner Skills', 'Intermediate'];
 
 	interface InstructorOption {
 		neon_id: string;
@@ -42,6 +44,7 @@
 	interface CustomEventOptions {
 		areas: CustomEventOption[];
 		clearance_codes: CustomEventOption[];
+		levels?: string[];
 	}
 
 	interface CustomEventForm {
@@ -70,6 +73,7 @@
 	let area_options: CustomEventOption[] = [];
 	let clearance_options: CustomEventOption[] = [];
 	let options_loading = true;
+	let level_options: string[] = ['Workshop', 'Beginner Project', 'Beginner Skills', 'Intermediate'];
 	let options_error: Error | null = null;
 	let submitting = false;
 	let error: Error | null = null;
@@ -83,7 +87,7 @@
 		what_you_will_create: '',
 		what_to_bring_wear: '',
 		clearances_earned: '',
-		age_requirement: '',
+		age_requirement: '16+',
 		price: 0,
 		supply_cost: 0,
 		published: false,
@@ -118,6 +122,11 @@
 			.then((data: CustomEventOptions) => {
 				area_options = data.areas || [];
 				clearance_options = data.clearance_codes || [];
+				if (data.levels && data.levels.length > 0) {
+					level_options = data.levels.includes('Workshop')
+						? data.levels
+						: ['Workshop', ...data.levels];
+				}
 			})
 			.catch((err) => {
 				options_error = err;
@@ -160,6 +169,11 @@
 			return;
 		}
 		submitting = true;
+		const areas = form.areas.map((id) => area_options.find((opt) => opt.id === id)?.name || id);
+		const clearances = form.clearances.map((id) => {
+			const opt = clearance_options.find((o) => o.id === id);
+			return opt?.name || opt?.code || id;
+		});
 		post('/edu_lead/custom_event', {
 			name: form.name.trim(),
 			summary: form.summary,
@@ -174,8 +188,8 @@
 			capacity: form.capacity,
 			hours: form.hours,
 			start: form.start,
-			areas: form.areas,
-			clearances: form.clearances,
+			areas,
+			clearances,
 			image_link: form.image_link,
 			category: form.category,
 			level: form.level,
@@ -279,18 +293,40 @@
 						</Col>
 						<Col md="3">
 							<Label for="custom_event_price">Price</Label>
-							<Input type="number" id="custom_event_price" bind:value={form.price} />
+							<InputGroup>
+								<InputGroupText>$</InputGroupText>
+								<Input
+									type="number"
+									min="0"
+									step="1"
+									id="custom_event_price"
+									bind:value={form.price}
+								/>
+							</InputGroup>
 						</Col>
 					</Row>
 					<Row>
 						<Col md="3">
 							<Label for="custom_event_supply_cost">Supply Cost</Label>
-							<Input type="number" id="custom_event_supply_cost" bind:value={form.supply_cost} />
+							<InputGroup>
+								<InputGroupText>$</InputGroupText>
+								<Input
+									type="number"
+									min="0"
+									step="1"
+									id="custom_event_supply_cost"
+									bind:value={form.supply_cost}
+								/>
+							</InputGroup>
 						</Col>
 						<Col md="3">
 							<Label for="custom_event_published" class="d-block">Visibility</Label>
-							<Input type="checkbox" id="custom_event_published" bind:checked={form.published} />
-							<span class="ms-2">Public / listed</span>
+							<Input
+								type="checkbox"
+								id="custom_event_published"
+								label="Public / listed"
+								bind:checked={form.published}
+							/>
 						</Col>
 						<Col md="6">
 							<MultiSelectChips
@@ -309,6 +345,7 @@
 								label="Clearances"
 								input_id="custom_event_clearances"
 								search_label="Search clearances"
+								help_text="Prepopulates the instructor log form with tool clearance codes."
 								options={clearance_options}
 								loading={options_loading}
 								bind:selected={form.clearances}
@@ -359,6 +396,7 @@
 								id="custom_event_clearances_earned"
 								bind:value={form.clearances_earned}
 							/>
+							<div class="form-text">Text shown in the class description.</div>
 						</Col>
 						<Col md="6">
 							<Label for="custom_event_age_requirement">Age Requirement</Label>
@@ -371,15 +409,31 @@
 					</Row>
 					<Row>
 						<Col md="6">
-							<Label for="custom_event_category">Category</Label>
+							<Label for="custom_event_category">
+								Category
+								<span
+									id="custom_event_category_info"
+									class="ms-1 text-muted"
+									style="cursor: help;"
+									tabindex="0"
+									role="button"
+									aria-label="Category info"
+									title="Text shown over the class image on protohaven.org/events"
+								>
+									<Icon name="info-circle" />
+								</span>
+							</Label>
+							<Tooltip target="custom_event_category_info" placement="top">
+								Text shown over the class image on protohaven.org/events
+							</Tooltip>
 							<Input id="custom_event_category" bind:value={form.category} />
 						</Col>
 						<Col md="6">
 							<Label for="custom_event_level">Level</Label>
 							<Input type="select" id="custom_event_level" bind:value={form.level}>
 								<option value="">Select level...</option>
-								{#each level_options as level}
-									<option value={level}>{level}</option>
+								{#each level_options as lvl}
+									<option value={lvl}>{lvl}</option>
 								{/each}
 							</Input>
 						</Col>
