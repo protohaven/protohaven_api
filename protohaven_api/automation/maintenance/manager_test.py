@@ -330,8 +330,8 @@ def test_get_recent_tool_status_changes(mocker):
     ]
 
 
-def test_get_recent_tool_status_changes_skips_unchanged(mocker):
-    """A tool is skipped when its latest report history shows no color change."""
+def test_get_recent_tool_status_changes_same_color_history_unknown(mocker):
+    """A recent status change is still reported when no prior color is recorded."""
     mocker.patch.object(
         m.airtable,
         "get_tools",
@@ -354,7 +354,51 @@ def test_get_recent_tool_status_changes_skips_unchanged(mocker):
 
     got = m.get_recent_tool_status_changes(now=d(0, h=12), hours=24)
 
-    assert got == {"changed": [], "counts": {"red": 0, "yellow": 0, "green": 0}}
+    assert got == {
+        "changed": [{"name": "SawStop", "status": "red", "previous": "unknown"}],
+        "counts": {"red": 1, "yellow": 0, "green": 0},
+    }
+
+
+def test_get_recent_tool_status_changes_trigger_report_before_last_modified(mocker):
+    """Airtable stamps ``Status last modified`` after the trigger report exists.
+
+    The report that caused the change can therefore appear just before the
+    tool's ``Status last modified`` timestamp while already having the current
+    color. The previous color must be found before that trigger report.
+    """
+    mocker.patch.object(
+        m.airtable,
+        "get_tools",
+        return_value=[
+            {
+                "id": "rec1",
+                "fields": {
+                    "Tool Name": "Heat Press",
+                    "Tool Code": "HPR",
+                    "Current Status": "Yellow",
+                    "Status last modified": d(0, h=11).isoformat(),
+                },
+            }
+        ],
+    )
+    mocker.patch.object(
+        m.airtable,
+        "get_reports_for_tool",
+        return_value=[
+            {"t": d(-3, h=15), "state": "Red"},
+            {"t": d(0, h=10), "state": "Yellow"},
+        ],
+    )
+
+    got = m.get_recent_tool_status_changes(now=d(0, h=12), hours=24)
+
+    assert got == {
+        "changed": [
+            {"name": "Heat Press (HPR)", "status": "yellow", "previous": "red"}
+        ],
+        "counts": {"red": 0, "yellow": 1, "green": 0},
+    }
 
 
 def test_get_recent_tool_status_changes_unknown_previous(mocker):

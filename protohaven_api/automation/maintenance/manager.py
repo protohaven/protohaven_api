@@ -223,9 +223,7 @@ def get_recent_tool_status_changes(  # pylint: disable=too-many-locals
         if not in_range:
             continue
 
-        previous = _previous_status(tool_id, modified_at, counts)
-        if previous == color:
-            continue
+        previous = _previous_status(tool_id, modified_at, color, counts)
 
         name = (fields.get("Tool Name") or "").strip() or tool_id or "Unknown tool"
         code = (fields.get("Tool Code") or "").strip()
@@ -240,8 +238,20 @@ def get_recent_tool_status_changes(  # pylint: disable=too-many-locals
     return {"changed": changed, "counts": counts}
 
 
-def _previous_status(tool_id, modified_at, counts):
-    """Return the most recent red/yellow/green report status before `modified_at`."""
+def _previous_status(tool_id, modified_at, current_color, counts):
+    """Return the status before `modified_at`.
+
+    Airtable's ``Status last modified`` is stamped by an automation that runs
+    after the triggering tool report is created. The report that caused the
+    status change therefore often has a ``Created`` time before
+    ``modified_at`` and already has ``current_color``. Naively using the
+    latest pre-change report would mistake that trigger report for the
+    previous status and hide the change entirely.
+
+    Instead, when the latest pre-change report already has the current color,
+    we walk back past that report to the most recent report in a different
+    color.
+    """
     previous = None
     try:
         reports = [
@@ -250,12 +260,33 @@ def _previous_status(tool_id, modified_at, counts):
             if r.get("t") is not None
         ]
         reports.sort(key=lambda r: r["t"])
+
+        latest = None
         for report in reports:
             if report["t"] >= modified_at:
                 break
             color = _status_color(report.get("state"))
             if color in counts:
+                latest = report
+
+        if latest is None:
+            return previous
+
+        latest_color = _status_color(latest.get("state"))
+        if latest_color != current_color:
+            return latest_color
+
+        # The latest pre-change report is already the current color; it is
+        # likely the triggering report. Find the most recent report before it
+        # that has a different valid color.
+        latest_time = latest["t"]
+        for report in reversed(reports):
+            if report["t"] >= latest_time:
+                continue
+            color = _status_color(report.get("state"))
+            if color in counts and color != current_color:
                 previous = color
+                break
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.warning(f"Could not load report history for tool {tool_id}: {e}")
     return previous
