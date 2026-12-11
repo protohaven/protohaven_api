@@ -66,8 +66,9 @@ describe('techs members', () => {
 	});
 
 	it('shows sign-in time ranges for a selected member', () => {
-		const thursday = new Date(2026, 2, 26, 12, 0, 0).toISOString();
-		const laterThursday = new Date(2026, 2, 26, 18, 30, 0).toISOString();
+		// These UTC instants correspond to 12:00 PM and 6:30 PM Eastern time.
+		const thursday = new Date(Date.UTC(2026, 2, 26, 16, 0, 0)).toISOString();
+		const laterThursday = new Date(Date.UTC(2026, 2, 26, 22, 30, 0)).toISOString();
 
 		cy.intercept('GET', '**/techs/members*', {
 			body: [

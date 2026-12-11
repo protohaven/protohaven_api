@@ -91,7 +91,11 @@
 	let total_signins = 0;
 
 	function format_time(d: Date) {
-		return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+		return d.toLocaleTimeString('en-US', {
+			timeZone: 'America/New_York',
+			hour: 'numeric',
+			minute: '2-digit'
+		});
 	}
 
 	function format_time_range(day: string) {
@@ -157,7 +161,7 @@
 				if (!by_email_and_day[key]) {
 					by_email_and_day[key] = { ...d, timestamps: new Set<string>() };
 				}
-				by_email_and_day[key].timestamps.add(d.created.toLocaleTimeString());
+				by_email_and_day[key].timestamps.add(format_time(d.created));
 			}
 			let results: GroupedSignin[] = Object.values(by_email_and_day);
 			// Sort descending, newest on top
@@ -372,7 +376,7 @@
 									{#if isodate(r.created) != isodate(new Date())}
 										{DAY_NAMES[r.created.getDay()]} {isodate(r.created)}
 									{/if}
-									{r.created.toLocaleTimeString()} -
+									{format_time(r.created)} -
 									{#if !r.member}
 										Guest
 									{:else}
