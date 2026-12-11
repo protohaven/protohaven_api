@@ -2,11 +2,14 @@
 
 import datetime
 import logging
+import re
 
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
 from protohaven_api.integrations import airtable, comms, tasks, wiki
 
 log = logging.getLogger("maintenance.manager")
+
+_DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 REQUIRED_FIELDS = (
     "maint_ref",
@@ -207,9 +210,17 @@ def get_recent_tool_status_changes(  # pylint: disable=too-many-locals
                 f"Skipping tool status change with bad timestamp {modified!r}: {e}"
             )
             continue
-        if modified_at < cutoff:
-            continue
-        if modified_at > now:
+
+        # ``Status last modified`` is a date-only field in NocoDB (e.g.
+        # ``2026-12-10``), so it parses as midnight. Comparing midnight
+        # directly against ``now - hours`` excludes changes from the
+        # previous calendar day even when they occurred within the last 24h.
+        # Use date granularity for date-only values instead.
+        if isinstance(modified, str) and _DATE_ONLY_RE.fullmatch(modified.strip()):
+            in_range = cutoff.date() <= modified_at.date() <= now.date()
+        else:
+            in_range = cutoff <= modified_at <= now
+        if not in_range:
             continue
 
         previous = _previous_status(tool_id, modified_at, counts)

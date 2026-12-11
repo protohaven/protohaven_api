@@ -383,6 +383,36 @@ def test_get_recent_tool_status_changes_unknown_previous(mocker):
     }
 
 
+def test_get_recent_tool_status_changes_date_only_previous_day(mocker):
+    """Date-only status changes from the previous day fall within the last 24h."""
+    mocker.patch.object(
+        m.airtable,
+        "get_tools",
+        return_value=[
+            {
+                "id": "rec1",
+                "fields": {
+                    "Tool Name": "SawStop",
+                    "Current Status": "Red",
+                    "Status last modified": d(-1).strftime("%Y-%m-%d"),
+                },
+            }
+        ],
+    )
+    mocker.patch.object(
+        m.airtable,
+        "get_reports_for_tool",
+        return_value=[{"t": d(-2, h=12), "state": "Green"}],
+    )
+
+    got = m.get_recent_tool_status_changes(now=d(0, h=12), hours=24)
+
+    assert got == {
+        "changed": [{"name": "SawStop", "status": "red", "previous": "green"}],
+        "counts": {"red": 1, "yellow": 0, "green": 0},
+    }
+
+
 def test_get_recent_tool_status_changes_bad_timestamp_skipped(mocker):
     """Tools with unparseable status timestamps are skipped, not fatal."""
     mocker.patch.object(

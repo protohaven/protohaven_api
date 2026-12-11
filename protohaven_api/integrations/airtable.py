@@ -879,7 +879,13 @@ def get_reports_for_tool(airtable_id, back_days=90):
         "tool_reports",
         tznow() - datetime.timedelta(days=back_days),
     ):
-        if airtable_id not in r["fields"].get("Equipment Record", []):
+        # Linked fields are represented differently by Airtable (list of
+        # record IDs) and NocoDB (list of `{"id": ...}` objects), and the
+        # record ID itself may be an int in NocoDB. Normalize both sides
+        # before comparing.
+        if str(airtable_id) not in {
+            str(rec_id) for rec_id in _idref(r, "Equipment Record")
+        }:
             continue
         yield {
             "t": safe_parse_datetime(r["fields"].get("Created")),
