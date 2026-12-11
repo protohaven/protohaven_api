@@ -330,8 +330,8 @@ def test_get_recent_tool_status_changes(mocker):
     ]
 
 
-def test_get_recent_tool_status_changes_skips_unchanged(mocker):
-    """A tool is skipped when its latest report history shows no color change."""
+def test_get_recent_tool_status_changes_same_color_history_unknown(mocker):
+    """A recent status change is still reported when no prior color is recorded."""
     mocker.patch.object(
         m.airtable,
         "get_tools",
@@ -354,7 +354,97 @@ def test_get_recent_tool_status_changes_skips_unchanged(mocker):
 
     got = m.get_recent_tool_status_changes(now=d(0, h=12), hours=24)
 
-    assert got == {"changed": [], "counts": {"red": 0, "yellow": 0, "green": 0}}
+    assert got == {
+        "changed": [{"name": "SawStop", "status": "red", "previous": "unknown"}],
+        "counts": {"red": 1, "yellow": 0, "green": 0},
+    }
+
+
+def test_get_recent_tool_status_changes_trigger_report_before_last_modified(mocker):
+    """Airtable stamps ``Status last modified`` after the trigger report exists.
+
+    The report that caused the change can therefore appear just before the
+    tool's ``Status last modified`` timestamp while already having the current
+    color. The previous color must be found before that trigger report.
+    """
+    mocker.patch.object(
+        m.airtable,
+        "get_tools",
+        return_value=[
+            {
+                "id": "rec1",
+                "fields": {
+                    "Tool Name": "Heat Press",
+                    "Tool Code": "HPR",
+                    "Current Status": "Yellow",
+                    "Status last modified": d(0, h=11).isoformat(),
+                },
+            }
+        ],
+    )
+    mocker.patch.object(
+        m.airtable,
+        "get_reports_for_tool",
+        return_value=[
+            {"t": d(-3, h=15), "state": "Red"},
+            {"t": d(0, h=10), "state": "Yellow"},
+        ],
+    )
+
+    got = m.get_recent_tool_status_changes(now=d(0, h=12), hours=24)
+
+    assert got == {
+        "changed": [
+            {"name": "Heat Press (HPR)", "status": "yellow", "previous": "red"}
+        ],
+        "counts": {"red": 0, "yellow": 1, "green": 0},
+    }
+
+
+def _prior_status_reports(red_offset):
+    """Build 52 reports ending just before a status change."""
+    reports = []
+    for i in range(52, 0, -1):
+        reports.append({"t": d(-i), "state": "Red" if i == red_offset else "Yellow"})
+    return reports
+
+
+def test_previous_status_finds_prior_color_at_walk_back_limit(mocker):
+    """The 50th report before the trigger is still within the walk-back limit."""
+    mocker.patch.object(
+        m.airtable,
+        "get_reports_for_tool",
+        return_value=_prior_status_reports(red_offset=51),
+    )
+
+    assert (
+        m._previous_status(  # pylint: disable=protected-access
+            "rec1",
+            d(0, h=1),
+            "yellow",
+            {"red": 0, "yellow": 0, "green": 0},
+        )
+        == "red"
+    )
+
+
+def test_previous_status_walk_back_stops_after_50_reports(mocker):
+    """Reports older than 50 entries before the trigger are not scanned."""
+    mocker.patch.object(
+        m.airtable,
+        "get_reports_for_tool",
+        return_value=_prior_status_reports(red_offset=52),
+    )
+
+    assert (
+        m._previous_status(  # pylint: disable=protected-access
+            "rec1",
+            d(0, h=1),
+            "yellow",
+            {"red": 0, "yellow": 0, "green": 0},
+        )
+        is None
+    )
 
 
 def test_get_recent_tool_status_changes_unknown_previous(mocker):
@@ -379,6 +469,36 @@ def test_get_recent_tool_status_changes_unknown_previous(mocker):
 
     assert got == {
         "changed": [{"name": "SawStop", "status": "red", "previous": "unknown"}],
+        "counts": {"red": 1, "yellow": 0, "green": 0},
+    }
+
+
+def test_get_recent_tool_status_changes_date_only_previous_day(mocker):
+    """Date-only status changes from the previous day fall within the last 24h."""
+    mocker.patch.object(
+        m.airtable,
+        "get_tools",
+        return_value=[
+            {
+                "id": "rec1",
+                "fields": {
+                    "Tool Name": "SawStop",
+                    "Current Status": "Red",
+                    "Status last modified": d(-1).strftime("%Y-%m-%d"),
+                },
+            }
+        ],
+    )
+    mocker.patch.object(
+        m.airtable,
+        "get_reports_for_tool",
+        return_value=[{"t": d(-2, h=12), "state": "Green"}],
+    )
+
+    got = m.get_recent_tool_status_changes(now=d(0, h=12), hours=24)
+
+    assert got == {
+        "changed": [{"name": "SawStop", "status": "red", "previous": "green"}],
         "counts": {"red": 1, "yellow": 0, "green": 0},
     }
 

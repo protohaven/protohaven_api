@@ -114,6 +114,34 @@ def test_get_reports_for_tool(mocker):
     }
 
 
+def test_get_reports_for_tool_nocodb_links(mocker):
+    """NocoDB linked-record IDs are normalized before comparing to tool IDs."""
+    mocker.patch.object(
+        a,
+        "get_all_records_after",
+        return_value=[
+            {
+                "fields": {
+                    "Equipment Record": [{"id": 123}],
+                    "Created": d(0).isoformat(),
+                    "Current equipment status": "Red",
+                }
+            },
+            {
+                "fields": {
+                    "Equipment Record": [{"id": 456}],
+                    "Created": d(0).isoformat(),
+                    "Current equipment status": "Green",
+                }
+            },
+        ],
+    )
+
+    reports = list(a.get_reports_for_tool(123))
+    assert len(reports) == 1
+    assert reports[0]["state"] == "Red"
+
+
 Tc = namedtuple("TC", "desc,data,want")
 
 
