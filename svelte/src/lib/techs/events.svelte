@@ -18,6 +18,7 @@
 		neon_id?: string | number;
 		email?: string;
 		fullname?: string;
+		roles?: string[];
 	}
 
 	interface EventAttendee {
@@ -49,9 +50,12 @@
 		is_admin: boolean;
 	}
 
+	const lead_roles = ['Shop Tech Lead', 'Education Lead', 'Admin', 'Staff', 'Board Member'];
+
 	export let visible: boolean;
 	let loaded = false;
 	export let user: UserInfo | null = null;
+	let events_data: EventsData | null = null;
 	let promise: Promise<EventsData> = Promise.resolve({
 		events: [],
 		can_register: false,
@@ -60,10 +64,14 @@
 	});
 	function reload() {
 		promise = get('/techs/events').then((data) => {
+			events_data = data;
 			loaded = true;
 			return data;
 		});
 	}
+	$: show_custom_event_banner =
+		(user?.roles || []).some((role) => lead_roles.includes(role)) ||
+		Boolean(events_data?.can_edit || events_data?.is_admin);
 	$: {
 		if (visible && !loaded) {
 			reload();
@@ -162,6 +170,17 @@
 				coupon will be applied automatically for paid classes. Complete the Eventbrite registration
 				using the <strong>same email address you use to sign in at the front desk</strong>.
 			</p>
+			{#if show_custom_event_banner}
+				<div class="my-3 p-3 border border-primary rounded bg-primary-subtle">
+					<h4 class="mt-2">Create a custom event</h4>
+					<p class="mb-3">
+						Tech-only event creation has moved to the education lead console. Use the
+						<strong>Custom Event</strong> tab to add a custom event directly to the Schedule table, with
+						full class-scheduling validation and template fields.
+					</p>
+					<Button color="primary" href="/edu_lead#custom_event">New Event</Button>
+				</div>
+			{/if}
 			{#await promise}
 				<Spinner />loading...
 			{:then p}
@@ -265,18 +284,6 @@
 						</ListGroupItem>
 					{/each}
 				</ListGroup>
-
-				{#if p.can_edit || p.is_admin}
-					<div class="my-3 p-3 border border-primary rounded bg-primary-subtle">
-						<h4 class="mt-2">Create a custom event</h4>
-						<p class="mb-3">
-							Tech-only event creation has moved to the education lead console. Use the
-							<strong>Custom Event</strong> tab to add a custom event directly to the Schedule
-							table, with full class-scheduling validation and template fields.
-						</p>
-						<Button color="primary" href="/edu_lead#custom_event">New Event</Button>
-					</div>
-				{/if}
 			{:catch error}
 				<FetchError {error} />
 			{/await}
