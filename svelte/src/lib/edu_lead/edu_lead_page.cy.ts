@@ -89,6 +89,7 @@ describe('education lead console', () => {
 		cy.get('input[aria-label="Search clearances"]').click();
 		cy.contains('button.dropdown-item', 'Woodshop').should('be.visible');
 
+		cy.get('select#custom_event_level').should('have.value', 'Workshop');
 		cy.get('select#custom_event_level option')
 			.then(($opts) => Array.from($opts, (o) => o.textContent?.trim()))
 			.should('deep.equal', [
@@ -147,7 +148,10 @@ describe('education lead console', () => {
 
 		cy.contains('Loading custom event form...').should('not.exist');
 		cy.get('#custom_event_name').should('be.visible').type('Open Shop Night');
-		cy.get('select#custom_event_level').select('Workshop').should('have.value', 'Workshop');
+		cy.get('select#custom_event_level')
+			.should('have.value', 'Workshop')
+			.select('Intermediate')
+			.should('have.value', 'Intermediate');
 
 		cy.get('[aria-label="Loading instructors..."]').should('be.visible');
 		cy.get('[aria-label="Loading areas..."]').should('be.visible');

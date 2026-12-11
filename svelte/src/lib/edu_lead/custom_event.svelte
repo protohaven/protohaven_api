@@ -94,7 +94,7 @@
 		clearances: [],
 		image_link: '',
 		category: '',
-		level: '',
+		level: 'Workshop',
 		instructor_id: ''
 	};
 
