@@ -62,6 +62,28 @@ class ClearanceResult(TypedDict):
     message: str
 
 
+def _format_codes_for_discord(codes: list[str]) -> str:
+    """Render clearance codes as inline code snippets for Discord."""
+    return ", ".join(f"`{c}`" for c in codes) if codes else "`(none)`"
+
+
+def _format_clearance_update_for_discord(email: Email, result: ClearanceResult) -> str:
+    """Render one clearance update result as Discord markdown."""
+    method = result["method"]
+    status = result["status"]
+    requested = _format_codes_for_discord(result["delta"])
+    icon = "✅" if status == 200 else "❌"
+
+    lines = [f"- `{email}` `{method}` {icon}"]
+    lines.append(f"  Requested: {requested}")
+    if status == 200:
+        lines.append(f"  Changed: {_format_codes_for_discord(result['result'])}")
+    else:
+        lines.append(f"  Error: {result['message']}")
+        lines.append(f"  Status: `{status}`")
+    return "\n".join(lines)
+
+
 @page.route("/user/clearances", methods=["GET", "PATCH", "DELETE"])
 @require_login_role(Role.AUTOMATION, redirect_to_login=False)
 def user_clearances():
@@ -136,8 +158,10 @@ def user_clearances():
 
     if request.method != "GET":
         comms.send_discord_message(
-            "Member clearance updates:\n"
-            + "\n".join([f"-{e}: {v}\n" for e, v in results.items()]),
+            "**Member clearance updates:**\n"
+            + "\n".join(
+                _format_clearance_update_for_discord(e, v) for e, v in results.items()
+            ),
             "#membership-automation",
             blocking=False,
         )
