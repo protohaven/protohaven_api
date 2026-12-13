@@ -274,13 +274,64 @@ def _member_sort_key(m):
     return (status_rank, clearance_count, has_booked_id)
 
 
-def get_member_and_activation_state(email):
+def _neon_id_sign_in_candidate(neon_id):
+    """Fetch a single individual Neon account by ID for badge/NFC sign-in.
+
+    Returns None if the ID does not resolve, the lookup fails, or the ID
+    points at a company account rather than an individual.
+    """
+    try:
+        m = neon_base.fetch_account(str(neon_id), fetch_memberships=True)
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception(f"Failed to resolve Neon ID {neon_id}")
+        return None
+
+    if not m or m.neon_id == m.company_id:
+        log.warning(f"Neon ID {neon_id} did not resolve to an individual account")
+        return None
+    return m
+
+
+def _single_member_activation_state(m):
+    """Return activation state for a single resolved member account."""
+    unverified_amp = "AMP" in (m.membership_level or "") and not m.income_based_rate
+    if is_membership_deferred(m):
+        if unverified_amp:
+            notify_async(
+                f"Sign-in attempt by #{m.neon_id} with missing `Income Based Rate` "
+                "and/or `Proof of Income` field in Neon "
+                f"CRM.\nThe AMP member is not considered active until their income has been "
+                f"verified.\n@Staff: please meet with the member and verify their income, so "
+                f"they can use the shop."
+            )
+            log.info("Notified of unverified AMP status")
+            return m, False
+        return m, True
+    return m, False
+
+
+def get_member_and_activation_state(  # pylint: disable=too-many-return-statements
+    email, neon_id=None
+):
     """Fetch the candidate account from Neon, preferring active memberships.
-    Returns (member info, is_deferred)
+
+    Prefers ``neon_id`` when supplied (e.g. an NFC badge scan). If that ID
+    cannot be resolved, falls back to the email-based lookup. Returns
+    (member info, is_deferred).
 
     More deferral info available at
     https://docs.google.com/document/d/1O8qsvyWyVF7qY0cBQTNUcT60DdfMaLGg8FUDQdciivM/edit?usp=sharing
     """
+    if neon_id:
+        m = _neon_id_sign_in_candidate(neon_id)
+        if m:
+            return _single_member_activation_state(m)
+        if not email:
+            return None, False
+
+    if not email:
+        return None, False
+
     # Only select individuals as members, not companies
     account_values = (neon.cached_get(email) or {}).values()
     mm = [m for m in account_values if m.neon_id != m.company_id]
@@ -581,21 +632,36 @@ def handle_announcements(last_ack, roles: list, clearances: list, is_active, tes
     return list(airtable.cache.announcements_after(last_ack, roles, set(clearances)))
 
 
-def as_member(data, send):  # pylint: disable=too-many-statements,too-many-locals
+def as_member(  # pylint: disable=too-many-statements,too-many-locals,too-many-branches
+    data, send
+):
     """Sign in as a member (per Neon CRM)"""
     result = result_base()
 
-    if data["email"].strip() == "":
+    email = str(data.get("email", "") or "").strip()
+    neon_id = str(data.get("neon_id", "") or "").strip()
+    if not email and not neon_id:
         result["notfound"] = True
-        log.warning("Empty email provided; cannot sign in as member")
+        log.warning("Empty email and Neon ID provided; cannot sign in as member")
         return result
 
     send("Searching member database...", 40)
-    log.info(f"Received sign in request '{data['email']}'")
-    m, should_activate = get_member_and_activation_state(data["email"])
+    log.info(f"Received sign in request email='{email}' neon_id='{neon_id}'")
+    m, should_activate = get_member_and_activation_state(email, neon_id)
     if not m:
         result["notfound"] = True
-        log.warning(f"Email {data['email']} not in cached accounts")
+        log.warning(f"Member not found: email='{email}' neon_id='{neon_id}'")
+        return result
+
+    # NFC/badge scans may arrive with only a Neon ID. Fill in the member's
+    # email address so the rest of the sign-in pipeline works as before.
+    if not data.get("email"):
+        data["email"] = m.email or ""
+    if not data["email"]:
+        result["notfound"] = True
+        log.warning(
+            f"Resolved member #{m.neon_id} has no email address; cannot sign in"
+        )
         return result
 
     if should_activate:

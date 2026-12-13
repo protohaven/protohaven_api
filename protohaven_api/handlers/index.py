@@ -160,9 +160,28 @@ def welcome_neon_ws(ws):  # pylint: disable=too-many-statements
         log.debug(f"NFC heartbeat received: {data}")
 
     def handle_nfc_written(topic: str, data: dict):
-        """Handle NFC enrollment result: forward to frontend AND update Neon"""
+        """Handle NFC enrollment result: forward to frontend AND update Neon.
+
+        If the Neon update fails, tell the frontend so the member is not left
+        thinking their tag was enrolled when the write was not persisted.
+        """
         handle_message(topic, data)
-        _store_nfc_write_info(data)
+        if not _store_nfc_write_info(data):
+            try:
+                ws.send(
+                    json.dumps(
+                        {
+                            "type": "nfc_enroll_error",
+                            "message": (
+                                "NFC tag was read, but the server could not "
+                                "save it to Neon. Please see staff for help."
+                            ),
+                            "data": data,
+                        }
+                    )
+                )
+            except Exception:  # pylint: disable=broad-exception-caught
+                log.exception("Failed to send NFC enrollment error to client")
 
     def send_status():
         """Send NFC/MQTT connection status to the client"""
@@ -330,13 +349,18 @@ def member_enroll_nfc():
     log.info(f"Initiating NFC enrollment for neon_id={neon_id}, email={email}")
 
     mqtt_client = mqtt.get()
-    if not mqtt_client:
+    if not mqtt_client or not mqtt_client.c.is_connected():
         return Response("MQTT client not available", status=503)
 
-    mqtt_client.c.publish(
-        nfc_enroll_topic,
-        json.dumps({"neon_id": neon_id, "email": email}),
-    )
+    try:
+        mqtt_client.c.publish(
+            nfc_enroll_topic,
+            json.dumps({"neon_id": neon_id, "email": email}),
+        )
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to publish NFC enrollment request")
+        return Response("Failed to publish NFC enrollment request", status=503)
+
     log.info(f"Published enrollment request to {nfc_enroll_topic}")
 
     return {"status": "ok", "message": "Enrollment initiated"}
@@ -357,7 +381,7 @@ def _store_nfc_write_info(data: dict):
 
     if not neon_id or not timestamp or not nfc_id:
         log.error(f"Invalid nfc_written payload (missing fields): {data}")
-        return
+        return False
 
     log.info(
         f"Processing NFC enrollment: neon_id={neon_id}, "
@@ -379,8 +403,10 @@ def _store_nfc_write_info(data: dict):
             (CustomField.NFC_TOKEN_IDS, json.dumps(existing_tokens)),
         )
         log.info(f"Updated NFC Token IDs for neon_id={neon_id}: {existing_tokens}")
+        return True
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.error(f"Failed to update NFC Token IDs for neon_id={neon_id}: {e}")
+        return False
 
 
 @page.route("/class_listing", methods=["GET"])

@@ -72,6 +72,19 @@ def test_unregister_last_callback_unsubscribes(mocker):
     c.c.unsubscribe.assert_called_once_with("$share/group1/test/topic")
 
 
+def test_unregister_last_callback_preserves_non_group_topic(mocker):
+    """Unregistering a non-group callback unsubscribes from the raw topic"""
+    c = m.Client(None)
+    mocker.patch.object(c, "c")
+    cb = lambda topic, data: None
+
+    c.c.is_connected.return_value = True
+    c.register_topic_callback("test/heartbeat", cb, as_group=False)
+    c.unregister_topic_callback("test/heartbeat", cb, as_group=False)
+    assert "test/heartbeat" not in c._topic_callbacks
+    c.c.unsubscribe.assert_called_once_with("test/heartbeat")
+
+
 def test_on_connect_resubscribes_callbacks(mocker):
     """Test that on_connect re-subscribes to registered topic callbacks"""
     c = m.Client(None)
@@ -81,6 +94,18 @@ def test_on_connect_resubscribes_callbacks(mocker):
 
     c.on_connect(None, None, {}, 0, None)
     c.c.subscribe.assert_any_call("$share/group1/test/topic")
+
+
+def test_on_connect_preserves_non_group_subscriptions(mocker):
+    """Non-group topics must reconnect without the shared subscription prefix"""
+    c = m.Client(None)
+    mocker.patch.object(c, "c")
+    cb = lambda topic, data: None
+    c._topic_callbacks["test/heartbeat"] = [cb]
+    c._topic_groups["test/heartbeat"] = False
+
+    c.on_connect(None, None, {}, 0, None)
+    c.c.subscribe.assert_any_call("test/heartbeat")
 
 
 def test_on_message_dispatches_to_callbacks(mocker):

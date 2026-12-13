@@ -60,17 +60,41 @@
 	}
 
 	type MqttEnrollmentMessage = {
-		origin: string;
-		data: {
+		type?: string;
+		origin?: string;
+		data?: {
 			neon_id?: string | number;
 			email?: string;
 		};
+		message?: string;
 	};
 
+	function message_matches_current_user(msg: NonNullable<MqttEnrollmentMessage['data']>) {
+		if (msg.neon_id !== undefined && String(msg.neon_id) === String(neon_id)) {
+			return true;
+		}
+		return Boolean(msg.email) && String(msg.email) === String(email);
+	}
+
 	export function on_mqtt_message(data: MqttEnrollmentMessage) {
+		if (data.type === 'nfc_enroll_error') {
+			status = 'error';
+			error_msg = data.message || 'The server could not save this NFC tag. Please see staff.';
+			error_detail = 'NFC tag was read but not linked to your account.';
+			if (interval) {
+				clearInterval(interval);
+				interval = null;
+			}
+			return;
+		}
+
+		if (!data.origin || !data.data) {
+			return;
+		}
+
 		if (data.origin.endsWith('nfc_written')) {
 			console.log('Received NFC write event:', data.data);
-			// Only process for the current user
+			// Only process for the current user; prefer Neon ID when present.
 			if (String(data.data.neon_id) === String(neon_id)) {
 				// The NFC device reports enrollment complete
 				if (status === 'waiting') {
@@ -79,7 +103,7 @@
 			}
 		}
 		// This is a confirmation tap
-		else if (data.origin.endsWith('signin') && String(data.data.email) === String(email)) {
+		else if (data.origin.endsWith('signin') && message_matches_current_user(data.data)) {
 			if (status === 'waiting' || status === 'confirming') {
 				status = 'success';
 			}

@@ -47,6 +47,7 @@ class Client:
         )
         self.notify_discord_cb = notify_discord_cb
         self._topic_callbacks = {}  # topic -> list of callbacks
+        self._topic_groups = {}  # topic -> bool (True = shared subscription group)
         self._topic_callbacks_lock = threading.Lock()
 
         # For topics we subscribe to on all gunicorn workers,
@@ -89,6 +90,7 @@ class Client:
         with self._topic_callbacks_lock:
             if topic not in self._topic_callbacks:
                 self._topic_callbacks[topic] = []
+                self._topic_groups[topic] = as_group
                 if self.c.is_connected():
                     t = self._group_topic(topic) if as_group else topic
                     self.c.subscribe(t)
@@ -104,9 +106,10 @@ class Client:
                 ]
                 if not self._topic_callbacks[topic]:
                     del self._topic_callbacks[topic]
+                    topic_as_group = self._topic_groups.pop(topic, as_group)
                     if self.c.is_connected():
                         self.c.unsubscribe(
-                            self._group_topic(topic) if as_group else topic
+                            self._group_topic(topic) if topic_as_group else topic
                         )
                         log.info(f"Unsubscribed from {topic}")
 
@@ -121,11 +124,14 @@ class Client:
             self.c.subscribe(sub)
             log.info(f"Subscribed to {sub}")
 
-        # Re-subscribe to any registered topic callbacks
+        # Re-subscribe to any registered topic callbacks, preserving each
+        # topic's original shared/group subscription behavior.
         with self._topic_callbacks_lock:
             for topic in self._topic_callbacks:
-                self.c.subscribe(self._group_topic(topic))
-                log.info(f"Subscribed to {topic}")
+                topic_as_group = self._topic_groups.get(topic, True)
+                t = self._group_topic(topic) if topic_as_group else topic
+                self.c.subscribe(t)
+                log.info(f"Subscribed to {t}")
 
     def on_message(self, _, userdata, msg):  # pylint:disable=unused-argument
         """Receive messages from MQTT"""
