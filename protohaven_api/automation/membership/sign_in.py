@@ -293,22 +293,35 @@ def _neon_id_sign_in_candidate(neon_id):
     return m
 
 
+def _membership_deferral_outcome(m, identifier):
+    """Return (is_deferred, should_skip) for a resolved member account.
+
+    ``identifier`` is used in staff notifications when a deferred AMP
+    membership has not had income verified. ``should_skip`` is True for those
+    unverified AMP accounts: they must not be activated (or accepted as active)
+    even though their account would otherwise defer.
+    """
+    if not is_membership_deferred(m):
+        return False, False
+
+    unverified_amp = "AMP" in (m.membership_level or "") and not m.income_based_rate
+    if unverified_amp:
+        notify_async(
+            f"Sign-in attempt by {identifier} with missing `Income Based Rate` "
+            "and/or `Proof of Income` field in Neon "
+            f"CRM.\nThe AMP member is not considered active until their income has been "
+            f"verified.\n@Staff: please meet with the member and verify their income, so "
+            f"they can use the shop."
+        )
+        log.info("Notified of unverified AMP status")
+        return False, True
+    return True, False
+
+
 def _single_member_activation_state(m):
     """Return activation state for a single resolved member account."""
-    unverified_amp = "AMP" in (m.membership_level or "") and not m.income_based_rate
-    if is_membership_deferred(m):
-        if unverified_amp:
-            notify_async(
-                f"Sign-in attempt by #{m.neon_id} with missing `Income Based Rate` "
-                "and/or `Proof of Income` field in Neon "
-                f"CRM.\nThe AMP member is not considered active until their income has been "
-                f"verified.\n@Staff: please meet with the member and verify their income, so "
-                f"they can use the shop."
-            )
-            log.info("Notified of unverified AMP status")
-            return m, False
-        return m, True
-    return m, False
+    is_deferred, _ = _membership_deferral_outcome(m, f"#{m.neon_id}")
+    return m, is_deferred
 
 
 def get_member_and_activation_state(  # pylint: disable=too-many-return-statements
@@ -362,19 +375,11 @@ def get_member_and_activation_state(  # pylint: disable=too-many-return-statemen
     # and then inactive ones. Duplicate accounts are sorted above so the most
     # likely current member is considered first.
     for m in mm:
-        unverified_amp = "AMP" in (m.membership_level or "") and not m.income_based_rate
-        if is_membership_deferred(m):
-            if unverified_amp:
-                notify_async(
-                    f"Sign-in attempt by {email} with missing `Income Based Rate` "
-                    "and/or `Proof of Income` field in Neon "
-                    f"CRM.\nThe AMP member is not considered active until their income has been "
-                    f"verified.\n@Staff: please meet with the member and verify their income, so "
-                    f"they can use the shop."
-                )
-                log.info("Notified of unverified AMP status")
-                continue
+        is_deferred, should_skip = _membership_deferral_outcome(m, email)
+        if is_deferred:
             return m, True
+        if should_skip:
+            continue
         if (m.account_current_membership_status or "").upper() == "ACTIVE":
             return m, False
         if fallback is None:
