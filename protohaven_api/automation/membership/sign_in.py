@@ -277,11 +277,12 @@ def _member_sort_key(m):
 def _neon_id_sign_in_candidate(neon_id):
     """Fetch a single individual Neon account by ID for badge/NFC sign-in.
 
-    Returns None if the ID does not resolve, the lookup fails, or the ID
-    points at a company account rather than an individual.
+    This is cache-only on purpose: a Neon ID that is not already in the
+    account cache falls back to the email sign-in path instead of making a
+    direct Neon API request.
     """
     try:
-        m = neon_base.fetch_account(str(neon_id), fetch_memberships=True)
+        m = neon.cached_get_by_neon_id(str(neon_id))
     except Exception:  # pylint: disable=broad-exception-caught
         log.exception(f"Failed to resolve Neon ID {neon_id}")
         return None

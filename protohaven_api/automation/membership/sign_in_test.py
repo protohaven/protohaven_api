@@ -1317,7 +1317,7 @@ def test_get_member_and_activation_state_prefers_neon_id(mocker):
         account_automation_ran="",
         account_current_membership_status="Active",
     )
-    fetch = mocker.patch.object(s.neon_base, "fetch_account", return_value=member)
+    fetch = mocker.patch.object(s.neon, "cached_get_by_neon_id", return_value=member)
     mocker.patch.object(s, "is_membership_deferred", return_value=False)
     cached_get = mocker.patch.object(s.neon, "cached_get")
 
@@ -1325,7 +1325,7 @@ def test_get_member_and_activation_state_prefers_neon_id(mocker):
 
     assert got == member
     assert deferred is False
-    fetch.assert_called_once_with("nid", fetch_memberships=True)
+    fetch.assert_called_once_with("nid")
     cached_get.assert_not_called()
 
 
@@ -1339,7 +1339,7 @@ def test_get_member_and_activation_state_falls_back_to_email(mocker):
         account_automation_ran="",
         account_current_membership_status="Active",
     )
-    mocker.patch.object(s.neon_base, "fetch_account", return_value=None)
+    mocker.patch.object(s.neon, "cached_get_by_neon_id", return_value=None)
     cached_get = mocker.patch.object(
         s.neon, "cached_get", return_value={"from_email": member}
     )

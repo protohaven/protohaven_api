@@ -153,6 +153,41 @@ def test_neon_id_from_booked_id_returns_neon_id(mocker, client):
     cache_server.neon.cache.neon_id_from_booked_id.assert_called_with(42)
 
 
+def test_get_by_neon_id_no_param(client):
+    """get_by_neon_id returns 400 when neon_id is missing."""
+    resp = client.get("/get_by_neon_id")
+    assert resp.status_code == 400
+    assert json.loads(resp.data) == {"error": "neon_id parameter is required"}
+
+
+def test_get_by_neon_id_returns_serialized_member(mocker, client):
+    """get_by_neon_id calls cache and serializes the cached member."""
+    member = _mock_member(mocker)
+    mocker.patch.object(
+        cache_server.neon.cache,
+        "get_by_neon_id",
+        return_value=member,
+    )
+
+    resp = client.get("/get_by_neon_id?neon_id=123")
+    assert resp.status_code == 200
+    assert json.loads(resp.data) == {"member": _expected_serialized(member)}
+    cache_server.neon.cache.get_by_neon_id.assert_called_with("123")
+
+
+def test_get_by_neon_id_empty_result(mocker, client):
+    """get_by_neon_id returns member=None when cache has no match."""
+    mocker.patch.object(
+        cache_server.neon.cache,
+        "get_by_neon_id",
+        return_value=None,
+    )
+
+    resp = client.get("/get_by_neon_id?neon_id=nobody")
+    assert resp.status_code == 200
+    assert json.loads(resp.data) == {"member": None}
+
+
 def test_get_by_discord_user_no_param(client):
     """get_by_discord_user returns 400 when discord_user is missing."""
     resp = client.get("/get_by_discord_user")
