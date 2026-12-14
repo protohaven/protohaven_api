@@ -306,3 +306,54 @@ def test_resolve_overrides_delta_format_remove_all_multiple_techs():
     assert got[0] == "id1"
     assert got[1] == []  # nobody on shift
     assert got[2] == "editor1"
+
+
+def test_resolve_name_to_member_prefers_fetched_techs(mocker):
+    """When a local member map is available, do not hit the Neon cache."""
+    local = _mock_tech("Jane Smith (they/them)")
+    find_best_match = mocker.patch.object(t.neon.cache, "find_best_match")
+
+    got = t.resolve_overrides(
+        {"shift1": ("id1", ["+Jane Smith"], "editor1")},
+        "shift1",
+        [],
+        {"jane smith": local},
+    )
+    assert got[1] == [local]
+    find_best_match.assert_not_called()
+
+
+def test_generate_trims_contact_fields_for_calendar(mocker):
+    """generate() requests only calendar fields when contact info is off."""
+    mocker.patch.object(t.airtable, "get_forecast_overrides", return_value=[])
+    search = mocker.patch.object(t.neon, "search_members_with_role", return_value=[])
+    mocker.patch.object(t, "create_calendar_view", return_value="cal")
+
+    result = t.generate(d(0), 10, include_pii=True, include_contact_info=False)
+
+    assert result == {"calendar_view": "cal"}
+    fields = search.call_args.args[1]
+    assert "First Name" in fields
+    assert "Last Name" in fields
+    assert "Preferred Name" in fields
+    assert t.neon.CustomField.PRONOUNS in fields
+    assert "Email 1" not in fields
+    assert t.neon.CustomField.CLEARANCES not in fields
+    assert t.neon.CustomField.INTEREST not in fields
+    assert t.neon.CustomField.EXPERTISE not in fields
+
+
+def test_generate_fetches_overrides_for_requested_range(mocker):
+    """generate() bounds the Airtable override read to the requested days."""
+    get_overrides = mocker.patch.object(
+        t.airtable, "get_forecast_overrides", return_value=[]
+    )
+    mocker.patch.object(t.neon, "search_members_with_role", return_value=[])
+    mocker.patch.object(t, "create_calendar_view", return_value=[])
+
+    t.generate(d(0), 3, include_pii=False)
+
+    assert get_overrides.call_args.kwargs["start"] == d(0)
+    assert get_overrides.call_args.kwargs["end"] == d(2).replace(
+        hour=23, minute=59, second=59, microsecond=999999
+    )

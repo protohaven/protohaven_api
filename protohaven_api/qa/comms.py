@@ -1,6 +1,7 @@
 """QA comm overrides and advance notices."""
 
 import logging
+from typing import Any
 
 from protohaven_api.integrations import comms
 from protohaven_api.qa.base import QA_CHANNEL, QA_EMAIL, QAContext
@@ -50,6 +51,22 @@ def send_advance_notice(
     except Exception:  # pylint: disable=broad-exception-caught
         log.exception("Failed to send QA advance notice email")
         raise
+
+
+def send_stale_image_notice(image: str, events: list[dict[str, Any]]) -> None:
+    """Remind QA automation to update Docker events not using ``image``."""
+    if not events:
+        return
+    lines = [f"Cronicle Docker events are not using {image}; please update them:"]
+    for row in events:
+        title = row.get("title") or row.get("id")
+        params = row.get("params") or {}
+        actual = params.get("IMAGE") or "<not set>"
+        lines.append(f"- {title} ({row.get('id')}): {actual}")
+    try:
+        comms.send_discord_message("\n".join(lines), QA_CHANNEL, blocking=True)
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to send stale Cronicle image notice to Discord")
 
 
 def send_summary_notice(

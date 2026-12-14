@@ -171,7 +171,6 @@ def test_event_tickets_formatting_expected_by_wordpress(mocker, client):
     )
     from protohaven_api.integrations import eventbrite as eb
 
-    mocker.patch.object(eb, "is_valid_id", return_value=True)
     mocker.patch.object(eb, "fetch_event", return_value=mock_eb_event)
     rep = json.loads(client.get("/events/tickets?id=eb123").data.decode("utf8"))
     assert isinstance(rep, list)
@@ -384,29 +383,6 @@ def test_get_event_reservations(mocker, client):
     )
     mocker.patch.object(index.booked, "cache", mock_cache)
 
-    # Mock get_tools to return tool-area mappings
-    mock_tools = [
-        {
-            "fields": {
-                "Tool Name": "Laser Cutter",
-                "Name (from Shop Area)": ["Laser Lab"],
-            }
-        },
-        {
-            "fields": {
-                "Tool Name": "3D Printer",
-                "Name (from Shop Area)": ["3D Printing"],
-            }
-        },
-        {
-            "fields": {
-                "Tool Name": "CNC Router",
-                "Name (from Shop Area)": ["Wood Shop"],
-            }
-        },
-    ]
-    mocker.patch.object(index.airtable, "get_tools", return_value=mock_tools)
-
     response = client.get("/events/reservations")
     assert response.status_code == 200
 
@@ -571,6 +547,91 @@ def test_user_enroll_nfc_no_mqtt(mocker, client):
     assert rep.status_code == 503
 
 
+def test_user_enroll_nfc_mqtt_disconnected(mocker, client):
+    """Test enroll_nfc returns 503 when the MQTT client is disconnected"""
+    mock_mqtt = mocker.MagicMock()
+    mock_mqtt.c.is_connected.return_value = False
+    mocker.patch.object(index.mqtt, "get", return_value=mock_mqtt)
+
+    rep = client.post("/member/enroll_nfc", json={"neon_id": "123", "email": "a@b.com"})
+    assert rep.status_code == 503
+    mock_mqtt.c.publish.assert_not_called()
+
+
+def test_recommendations_opt_out_by_neon_id(mocker, client):
+    """Opt-out writes the Neon field and refreshes the local cache."""
+    mocker.patch.object(index, "tznow", return_value=d(0))
+    set_field = mocker.patch.object(index.neon, "set_sign_in_recommendations")
+    cache_field = mocker.patch.object(index.neon, "cache_sign_in_recommendations")
+
+    rep = client.post(
+        "/welcome/recommendations_opt_out",
+        json={"email": "a@b.com", "neon_id": "123"},
+    )
+
+    assert rep.status_code == 200
+    assert rep.json == {"status": "OK"}
+    set_field.assert_called_once_with("123", "opted out 2025-01-01")
+    cache_field.assert_called_once_with("a@b.com", "123", "opted out 2025-01-01")
+
+
+def test_recommendations_opt_out_by_email(mocker, client):
+    """Opt-out can fall back to a cached email lookup."""
+    mocker.patch.object(index, "tznow", return_value=d(0))
+    member = mocker.MagicMock(neon_id="456", company_id="789", email="a@b.com")
+    mocker.patch.object(index.neon, "cached_get", return_value={"456": member})
+    set_field = mocker.patch.object(index.neon, "set_sign_in_recommendations")
+    cache_field = mocker.patch.object(index.neon, "cache_sign_in_recommendations")
+
+    rep = client.post("/welcome/recommendations_opt_out", json={"email": "a@b.com"})
+
+    assert rep.status_code == 200
+    set_field.assert_called_once_with("456", "opted out 2025-01-01")
+    cache_field.assert_called_once_with("a@b.com", "456", "opted out 2025-01-01")
+
+
+def test_recommendations_opt_out_missing_fields(client):
+    """Opt-out requires either neon_id or email."""
+    rep = client.post("/welcome/recommendations_opt_out", json={})
+    assert rep.status_code == 400
+
+
+def test_recommendations_opt_in_by_neon_id(mocker, client):
+    """Opt-in writes opted_out=false and refreshes the local cache."""
+    set_field = mocker.patch.object(index.neon, "set_sign_in_recommendations")
+    cache_field = mocker.patch.object(index.neon, "cache_sign_in_recommendations")
+
+    rep = client.post(
+        "/welcome/recommendations_opt_in",
+        json={"email": "a@b.com", "neon_id": "123"},
+    )
+
+    assert rep.status_code == 200
+    assert rep.json == {"status": "OK"}
+    set_field.assert_called_once_with("123", '{"opted_out": false}')
+    cache_field.assert_called_once_with("a@b.com", "123", '{"opted_out": false}')
+
+
+def test_recommendations_opt_in_by_email(mocker, client):
+    """Opt-in can fall back to a cached email lookup."""
+    member = mocker.MagicMock(neon_id="456", company_id="789", email="a@b.com")
+    mocker.patch.object(index.neon, "cached_get", return_value={"456": member})
+    set_field = mocker.patch.object(index.neon, "set_sign_in_recommendations")
+    cache_field = mocker.patch.object(index.neon, "cache_sign_in_recommendations")
+
+    rep = client.post("/welcome/recommendations_opt_in", json={"email": "a@b.com"})
+
+    assert rep.status_code == 200
+    set_field.assert_called_once_with("456", '{"opted_out": false}')
+    cache_field.assert_called_once_with("a@b.com", "456", '{"opted_out": false}')
+
+
+def test_recommendations_opt_in_missing_fields(client):
+    """Opt-in requires either neon_id or email."""
+    rep = client.post("/welcome/recommendations_opt_in", json={})
+    assert rep.status_code == 400
+
+
 def test_store_nfc_write_info_invalid_data(mocker):
     """Test _store_nfc_write_info logs error on missing fields"""
     mock_log = mocker.patch.object(index, "log")
@@ -643,6 +704,24 @@ def test_store_nfc_write_info_member_not_found(mocker):
 
     tokens = json.loads(call_args[1][1])
     assert tokens == [["2024-06-01T12:00:00Z", "abc123"]]
+
+
+def test_welcome_sock_sends_notfound_on_signin_error(mocker):
+    """Sign-in exceptions must not leave the kiosk waiting for a response."""
+    ws = mocker.MagicMock()
+    ws.receive.return_value = json.dumps(
+        {"person": "member", "email": "hello+testmember@protohaven.org\\"}
+    )
+    mocker.patch.object(
+        index.sign_in,
+        "as_member",
+        side_effect=RuntimeError("Neon search failed"),
+    )
+
+    got = index.welcome_sock(ws)
+
+    assert got["notfound"] is True
+    assert json.loads(ws.send.call_args.args[0])["notfound"] is True
 
 
 def test_welcome_neon_ws_no_mqtt(mocker):
@@ -718,3 +797,35 @@ def test_welcome_neon_ws_registers_handles_and_unregisters(mocker):
         mqtt_client.unregister_topic_callback.call_args_list[3].kwargs["as_group"]
         is False
     )
+
+
+def test_welcome_neon_ws_sends_nfc_enroll_error_when_neon_update_fails(mocker):
+    """NFC writes that cannot be saved to Neon surface an error to the client"""
+    topics = {
+        "mqtt/neon_signin_topic": "signin",
+        "mqtt/neon_toast_topic": "toast",
+        "mqtt/nfc_heartbeat_topic": "heartbeat",
+        "mqtt/nfc_written_topic": "written",
+    }
+    mocker.patch.object(index, "get_config", side_effect=lambda k: topics[k])
+    mocker.patch.object(index, "_store_nfc_write_info", return_value=False)
+
+    mqtt_client = mocker.MagicMock()
+    mqtt_client.c.is_connected.return_value = True
+    mocker.patch.object(index.mqtt, "get", return_value=mqtt_client)
+
+    ws = mocker.MagicMock()
+    ws.receive.side_effect = [None, RuntimeError("stop")]
+
+    with pytest.raises(RuntimeError):
+        index.welcome_neon_ws(ws)
+
+    written_cb = next(
+        call.args[1]
+        for call in mqtt_client.register_topic_callback.call_args_list
+        if call.args[0] == "written"
+    )
+    written_cb("written", {"neon_id": "123", "timestamp": "bad", "nfc_id": ""})
+
+    sent = [json.loads(call.args[0]) for call in ws.send.call_args_list]
+    assert any(msg.get("type") == "nfc_enroll_error" for msg in sent)

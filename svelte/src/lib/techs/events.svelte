@@ -1,9 +1,5 @@
 <script type="typescript" lang="ts">
 	import {
-		Row,
-		Col,
-		Form,
-		FormGroup,
 		ListGroup,
 		ListGroupItem,
 		Button,
@@ -12,7 +8,6 @@
 		CardTitle,
 		CardSubtitle,
 		CardBody,
-		Input,
 		Spinner
 	} from '@sveltestrap/sveltestrap';
 
@@ -23,6 +18,7 @@
 		neon_id?: string | number;
 		email?: string;
 		fullname?: string;
+		roles?: string[];
 	}
 
 	interface EventAttendee {
@@ -31,6 +27,8 @@
 		phone?: string;
 		is_volunteer?: boolean;
 		neon_id?: string | number;
+		membership_status?: string;
+		roles?: string[];
 	}
 
 	interface EventItem {
@@ -52,16 +50,12 @@
 		is_admin: boolean;
 	}
 
-	interface NewEventForm {
-		name: string;
-		capacity: number;
-		start: string;
-		hours: number;
-	}
+	const lead_roles = ['Shop Tech Lead', 'Education Lead', 'Admin', 'Staff', 'Board Member'];
 
 	export let visible: boolean;
 	let loaded = false;
 	export let user: UserInfo | null = null;
+	let events_data: EventsData | null = null;
 	let promise: Promise<EventsData> = Promise.resolve({
 		events: [],
 		can_register: false,
@@ -70,10 +64,14 @@
 	});
 	function reload() {
 		promise = get('/techs/events').then((data) => {
+			events_data = data;
 			loaded = true;
 			return data;
 		});
 	}
+	$: show_custom_event_banner =
+		(user?.roles || []).some((role) => lead_roles.includes(role)) ||
+		Boolean(events_data?.can_edit || events_data?.is_admin);
 	$: {
 		if (visible && !loaded) {
 			reload();
@@ -85,21 +83,34 @@
 	function action(
 		event_id: string | number | null,
 		ticket_id: string | number | null | undefined,
-		action: 'register' | 'unregister',
-		attendee_email: string | null = null
+		action: 'register'
 	) {
 		submitting = true;
 		const data: {
 			event_id: string | number | null;
 			ticket_id: string | number | null | undefined;
 			action: string;
-			attendee_email?: string | null;
 		} = { event_id, ticket_id, action };
-		if (attendee_email !== null) {
-			data.attendee_email = attendee_email;
-		}
+		// Open the tab synchronously so popup blockers allow it; we point it at
+		// Eventbrite after the backend has generated any short-lived discount code.
+		const newTab = window.open('', '_blank');
 		submission = post('/techs/event', data)
-			.then((result) => console.log(result))
+			.then((result) => {
+				console.log(result);
+				if (newTab) {
+					if (result && result.redirect_url) {
+						newTab.location.href = result.redirect_url;
+					} else {
+						newTab.close();
+					}
+				}
+			})
+			.catch((error) => {
+				if (newTab) {
+					newTab.close();
+				}
+				throw error;
+			})
 			.finally(() => {
 				reload();
 				submitting = false;
@@ -115,40 +126,18 @@
 		);
 	}
 
-	let new_event_form: NewEventForm = {
-		name: '',
-		capacity: 6,
-		start: '',
-		hours: 3
-	};
-	function new_tech_event() {
-		if (!new_event_form.name.trim().length) {
-			alert('Please name your tech class');
-			return;
+	function is_eventbrite_id(id: string | number): boolean {
+		return Number(id) >= 375402919237;
+	}
+
+	function membership_status_title(status?: string): string {
+		if (status === 'active') {
+			return 'Active or future Neon membership on file';
 		}
-		let d = new Date(new_event_form.start);
-		if (isNaN(d.getTime()) || d < new Date()) {
-			alert('Start date must be set, and in the future');
-			return;
+		if (status === 'inactive') {
+			return 'Neon account found, but membership is not active';
 		}
-		console.log('Date parsed as', d);
-		console.log(new_event_form);
-		if (d.getHours() < 10 || d.getHours() + new_event_form.hours > 22) {
-			alert(
-				'Event must start and end within shop hours (10AM-10PM); please check date and hours form values'
-			);
-			return;
-		}
-		console.log('Create event', new_event_form);
-		submitting = true;
-		submission = post('/techs/new_event', new_event_form)
-			.then((result) => {
-				console.log(result);
-			})
-			.finally(() => {
-				reload();
-				submitting = false;
-			});
+		return 'No Neon membership data found';
 	}
 
 	function delete_event(eid: string | number) {
@@ -176,6 +165,22 @@
 				You can pay at the front desk via Square - select "Walk-In (3 Hr Class / add price)", set to
 				the cost listed above, charge as normal.
 			</p>
+			<p>
+				Clicking <strong>Register</strong> below will open Eventbrite in a new tab. A 100% discount
+				coupon will be applied automatically for paid classes. Complete the Eventbrite registration
+				using the <strong>same email address you use to sign in at the front desk</strong>.
+			</p>
+			{#if show_custom_event_banner}
+				<div class="my-3 p-3 border border-primary rounded bg-primary-subtle">
+					<h4 class="mt-2">Create a custom event</h4>
+					<p class="mb-3">
+						Tech-only event creation has moved to the education lead console. Use the
+						<strong>Custom Event</strong> tab to add a custom event directly to the Schedule table, with
+						full class-scheduling validation and template fields.
+					</p>
+					<Button color="primary" href="/edu_lead#custom_event">New Event</Button>
+				</div>
+			{/if}
 			{#await promise}
 				<Spinner />loading...
 			{:then p}
@@ -193,8 +198,8 @@
 				{:else if !user || !p.can_register}
 					<p>
 						<strong
-							>You must <a href="http://api.protohaven.org/login">login</a> as a Shop Tech or Tech Lead
-							to register for events.</strong
+							>You must <a href="http://api.protohaven.org/login">login</a> as a Shop Tech or Shop Tech
+							Lead to register for events.</strong
 						>
 					</p>
 				{:else}
@@ -228,25 +233,21 @@
 												{#if attendee.phone}
 													<div>Phone: {attendee.phone}</div>
 												{/if}
-												{#if p.is_admin}
-													<div class="mt-1">
-														<Button
-															color="danger"
-															size="sm"
-															on:click={() => {
-																if (
-																	confirm(
-																		`Are you sure you want to de-register ${attendee.name} from this event?`
-																	)
-																) {
-																	action(r.id, null, 'unregister', attendee.email);
-																}
-															}}
-															disabled={submitting}
+												{#if attendee.membership_status}
+													<div>
+														Membership:
+														<span
+															title={membership_status_title(attendee.membership_status)}
+															class="badge ms-1 {attendee.membership_status === 'active'
+																? 'bg-success'
+																: attendee.membership_status === 'inactive'
+																	? 'bg-warning'
+																	: 'bg-info'}">{attendee.membership_status}</span
 														>
-															De-register
-														</Button>
 													</div>
+												{/if}
+												{#if attendee.roles && attendee.roles.length > 0}
+													<div>Roles: {attendee.roles.join(', ')}</div>
 												{/if}
 											</li>
 										{/each}
@@ -254,15 +255,18 @@
 								</div>
 							{/if}
 
+							{#if p.is_admin && is_eventbrite_id(r.id)}
+								<div class="mt-2">
+									<a href={`https://www.eventbrite.com/myevent?eid=${r.id}`} target="_blank">
+										Manage Eventbrite attendees
+									</a>
+								</div>
+							{/if}
+
 							{#if user && p.can_register}
 								<div>
 									{#if is_registered(r)}
 										<strong>You are registered!</strong>
-										<Button
-											color="secondary"
-											on:click={() => action(r.id, r.ticket_id, 'unregister')}
-											disabled={submitting}>Unregister</Button
-										>
 									{:else if r.capacity - (r.attendee_count ?? r.attendees.length) > 0}
 										<Button
 											color="primary"
@@ -280,68 +284,6 @@
 						</ListGroupItem>
 					{/each}
 				</ListGroup>
-
-				{#if p.can_edit}
-					<h4 class="my-2">Create a new event for techs</h4>
-					<p>
-						Note: this event is unlisted and will not appear on the <a
-							href="protohaven.org/classes/">Classes and Events</a
-						> page. Event creation is only visible to logged-in users with the Tech Leads role set in
-						Neon CRM.
-					</p>
-
-					<Form>
-						<FormGroup>
-							<Row>
-								<Col md="6">
-									<span>Class name:</span>
-									(SHOP TECH ONLY) <Input
-										type="text"
-										id="class_name"
-										label="Class Name"
-										bind:value={new_event_form.name}
-									/>
-								</Col>
-								<Col md="6">
-									<span>Max participants:</span>
-									<Input
-										type="number"
-										id="capacity"
-										label="Capacity"
-										bind:value={new_event_form.capacity}
-									/>
-								</Col>
-							</Row>
-							<Row>
-								<Col md="6">
-									<span>Start date and time:</span>
-									<Input
-										type="datetime-local"
-										id="start"
-										label="Start Time"
-										bind:value={new_event_form.start}
-									/>
-								</Col>
-								<Col md="6">
-									<span>Duration (hours)</span>
-									<Input
-										type="number"
-										id="hours"
-										label="Duration (hours)"
-										bind:value={new_event_form.hours}
-									/>
-								</Col>
-							</Row>
-							<Row>
-								<Col md="12" class="d-flex justify-content-end">
-									<Button on:click={new_tech_event} type="submit" color="primary">Submit</Button>
-								</Col>
-							</Row>
-						</FormGroup>
-					</Form>
-
-					<hr />
-				{/if}
 			{:catch error}
 				<FetchError {error} />
 			{/await}

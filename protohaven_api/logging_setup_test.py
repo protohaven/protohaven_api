@@ -15,7 +15,9 @@ def test_configure_logging_sets_root_level_and_silences_wyze_debug(mocker):
     try:
         ls.configure_logging()
 
-        ls.logging.basicConfig.assert_called_once_with(level="DEBUG")
+        ls.logging.basicConfig.assert_called_once_with(  # pylint: disable=no-member
+            level="DEBUG"
+        )
         assert wyze_logger.level == logging.INFO
     finally:
         wyze_logger.setLevel(original_level)

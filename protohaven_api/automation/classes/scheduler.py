@@ -137,22 +137,27 @@ def _fmt_date(d):
     return d.strftime("%m/%d/%Y %-I:%M %p")
 
 
-def validate(  # pylint: disable=too-many-branches, too-many-locals
-    inst_id: NeonID, cls_id: RecordID, sessions: list[val.Interval]
+def validate_class(  # pylint: disable=too-many-branches, too-many-locals
+    inst_id: NeonID,
+    c: airtable.Class,
+    sessions: list[val.Interval],
+    require_teachable: bool = True,
 ) -> list[str]:
-    """Validates a given class to make sure it doesn't conflict with anything"""
+    """Validate sessions for a specific class definition.
+
+    This is the shared validation path used by both template-backed class
+    scheduling and custom events that are not backed by a Class Template row.
+    """
 
     # ============= Basic validation of teachability ===================
-    c = airtable.get_class_template(cls_id)
-    if not c:
-        return [f"Class not found ({cls_id})"]
-    if not c.approved:
-        return [f"Class not approved ({cls_id})"]
-    if not c.schedulable:
-        return [f"Class not schedulable ({cls_id})"]
-    log.info(f"#{inst_id} vs approved instructors: {c.approved_instructors}")
-    if not inst_id in c.approved_instructors:
-        return [f"You are not assigned to teach this class ({cls_id})"]
+    if require_teachable:
+        if not c.approved:
+            return [f"Class not approved ({c.class_id})"]
+        if not c.schedulable:
+            return [f"Class not schedulable ({c.class_id})"]
+        log.info(f"#{inst_id} vs approved instructors: {c.approved_instructors}")
+        if not inst_id in c.approved_instructors:
+            return [f"You are not assigned to teach this class ({c.class_id})"]
 
     # ============== Gathering data for detailed timing checks =============
     # Time boundary for searching for reservations etc.
@@ -194,6 +199,38 @@ def validate(  # pylint: disable=too-many-branches, too-many-locals
     return errors
 
 
+def validate(  # pylint: disable=too-many-branches, too-many-locals
+    inst_id: NeonID,
+    cls_id: RecordID,
+    sessions: list[val.Interval],
+    require_teachable: bool = True,
+) -> list[str]:
+    """Validates a given class template to make sure it doesn't conflict with anything.
+
+    Admin callers can pass ``require_teachable=False`` to allow scheduling any
+    class template regardless of its Airtable Approved/Schedulable flags and
+    regardless of the selected instructor's current class assignments.
+    """
+    c = airtable.get_class_template(cls_id)
+    if not c:
+        return [f"Class not found ({cls_id})"]
+    return validate_class(inst_id, c, sessions, require_teachable)
+
+
+def validate_custom_event(
+    inst_id: NeonID,
+    c: airtable.Class,
+    sessions: list[val.Interval],
+) -> list[str]:
+    """Validate a custom event without requiring a Class Template row.
+
+    Custom events are validated with the same timing, instructor, area, and
+    holiday checks as template-backed classes, but Approved/Schedulable and
+    instructor-assignment checks are intentionally skipped.
+    """
+    return validate_class(inst_id, c, sessions, require_teachable=False)
+
+
 def format_class(cls):
     """Convert a class into bulleted representation, for email summary"""
     _, name, date = cls
@@ -211,7 +248,7 @@ def push_class_to_schedule(inst_id: NeonID, cls_id: RecordID, sessions: list[Int
         "Instructor ID": inst_id,
         "Email": m.email,
         "Sessions": ",".join([ss[0].isoformat() for ss in sessions]),
-        "Class": [cls_id],
+        airtable.CLASS_TEMPLATE_REF_KEY: [cls_id],
         "Confirmed": tznow().isoformat(),
     }
     log.info(f"Append class to schedule: {payload}")

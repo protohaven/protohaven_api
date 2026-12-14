@@ -62,6 +62,28 @@ class ClearanceResult(TypedDict):
     message: str
 
 
+def _format_codes_for_discord(codes: list[str]) -> str:
+    """Render clearance codes as inline code snippets for Discord."""
+    return ", ".join(f"`{c}`" for c in codes) if codes else "`(none)`"
+
+
+def _format_clearance_update_for_discord(email: Email, result: ClearanceResult) -> str:
+    """Render one clearance update result as Discord markdown."""
+    method = result["method"]
+    status = result["status"]
+    requested = _format_codes_for_discord(result["delta"])
+    icon = "✅" if status == 200 else "❌"
+
+    lines = [f"- `{email}` `{method}` {icon}"]
+    lines.append(f"  Requested: {requested}")
+    if status == 200:
+        lines.append(f"  Changed: {_format_codes_for_discord(result['result'])}")
+    else:
+        lines.append(f"  Error: {result['message']}")
+        lines.append(f"  Status: `{status}`")
+    return "\n".join(lines)
+
+
 @page.route("/user/clearances", methods=["GET", "PATCH", "DELETE"])
 @require_login_role(Role.AUTOMATION, redirect_to_login=False)
 def user_clearances():
@@ -136,8 +158,10 @@ def user_clearances():
 
     if request.method != "GET":
         comms.send_discord_message(
-            "Member clearance updates:\n"
-            + "\n".join([f"-{e}: {v}\n" for e, v in results.items()]),
+            "**Member clearance updates:**\n"
+            + "\n".join(
+                _format_clearance_update_for_discord(e, v) for e, v in results.items()
+            ),
             "#membership-automation",
             blocking=False,
         )
@@ -223,33 +247,6 @@ def neon_membership_created_callback():
         airtable.log_comms("neon_new_member_webhook", acct.email, msg.subject, "Sent")
         log.info("Logged to airtable")
     return Response("ok", status=200)
-
-
-@page.route("/admin/get_maintenance_data", methods=["GET"])
-@require_login_role(Role.AUTOMATION, redirect_to_login=False)
-def get_maintenance_data():
-    """Used by Bookstack wiki to populate a widget on tool wiki pages"""
-    tc = request.values.get("tool_code")
-    if not tc:
-        return Response("tool_code must be provided in request", 400)
-    airtable_id, _ = airtable.get_tool_id_and_name(tc)
-    log.info(f"Resolved {tc} -> {airtable_id}")
-    if not airtable_id:
-        return Response(f"Couldn't resolve airtable ID for tool code {tc}", 400)
-    return {
-        "history": sorted(
-            airtable.get_reports_for_tool(airtable_id),
-            key=lambda r: r["t"],
-            reverse=True,
-        ),
-        "active_tasks": [
-            {
-                "name": "TODO",
-                "modified_at": None,
-                "gid": None,
-            }
-        ],
-    }
 
 
 @page.route("/admin/maintenance", methods=["POST"])

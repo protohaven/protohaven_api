@@ -65,12 +65,17 @@ def create_schedule_row(ctx: QAContext, payload: dict[str, Any]) -> str:
     return rec_id
 
 
+def class_template_ref_for_schedule_row(fields: dict[str, Any]) -> Any:
+    """Return the Class Template reference to use when cloning a Schedule row."""
+    return fields.get("Name")
+
+
 def copyable_schedule_row() -> dict[str, Any]:
     """Return an existing schedule row suitable for cloning in QA tests."""
     for row in airtable.get_class_automation_schedule_raw():
         f = row["fields"]
         if (
-            f.get("Class")
+            class_template_ref_for_schedule_row(f)
             and f.get("Instructor")
             and f.get("Email")
             and f.get("Sessions")
@@ -202,7 +207,7 @@ def create_violation(
                 "Notes": notes,
                 "Relevant Sections": [
                     airtable_base._refid(
-                        section["id"]
+                        section["id"], "policy_enforcement", "violations"
                     )  # pylint: disable=protected-access
                 ],
             }

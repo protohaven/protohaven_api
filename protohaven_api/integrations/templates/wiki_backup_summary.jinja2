@@ -1,7 +1,11 @@
 {% if subject %}
 Bookstack wiki backup summary
 {% else %}
+{% if alert|default(false) %}
+@SoftwareDev wiki backup state is unexpectedly small:
+{% else %}
 Successfully snapshotted wiki state and pushed to Google Drive:
+{% endif %}
 
 {% for s in stats  %}
 - [{{s.name}}](<https://drive.google.com/file/d/{{s.drive_id}}/view>) ({{s.size_kb}}KB)

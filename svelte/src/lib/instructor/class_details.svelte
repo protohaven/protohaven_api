@@ -51,6 +51,13 @@
 	<Spinner />
 {:then classes}
 	{#if classes}
+		{#if classes.some((c) => c.event_id)}
+			<Alert class="my-3" color="info">
+				<i class="bi bi-megaphone"></i>
+				Share your scheduled classes! Use <strong>Copy link</strong> on a class below to share externally.
+			</Alert>
+		{/if}
+
 		{#each classes as c}
 			{#if !c['Rejected']}
 				<ClassCard schedule_id={c.schedule_id} c_init={c} {submissions} />

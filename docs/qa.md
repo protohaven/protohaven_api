@@ -90,10 +90,6 @@ If they require a production environment to test, add them to `qa/`.
   - Cannot access if not logged in/instructor
   - Loads profile data for instructor
   - Loads classes for instructor, including attendance data
-  - Instructors missing the Instructor API Server Role in Neon are highlighted
-    on the roster
-  - Instructors missing a Neon account but present in Capabilities are
-    highlighted on the roster
   - Adding a new class on a holiday triggers validation error
   - Adding a new class on a day with similar area reservations triggers
     validation error
@@ -109,9 +105,18 @@ If they require a production environment to test, add them to `qa/`.
   - Can switch between volunteer and paid state for class
   - Log submission button works; log form is correctly populated (especially
     clearances)
-  - Roster page shown for leads/admins; view page and Neon CRM links work.
+- https://api.protohaven.org/edu_lead
+  - Admin Console button shown on instructor dashboard for education leads and
+    other admin roles.
+  - Cannot access without an admin role.
+  - Roster page shown; view page and Neon CRM links work.
   - Instructor creation / enrollment / disenrollment via roster.
-  - Roster highlights missing paperwork on file (DD/Bio/W9)
+  - Instructors missing the Instructor API Server Role in Neon are highlighted
+    on the roster.
+  - Instructors missing a Neon account but present in Capabilities are
+    highlighted on the roster.
+  - Roster highlights missing paperwork on file (DD/Bio/W9).
+  - Class Templates tab loads and shows class template metadata.
 - https://api.protohaven.org/event_ticker
 - https://api.protohaven.org/staff
 

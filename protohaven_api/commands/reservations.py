@@ -6,11 +6,14 @@ import logging
 from collections import defaultdict
 from functools import lru_cache
 
+import rapidfuzz
+
 from protohaven_api.automation.classes import events as eauto
 from protohaven_api.commands.decorator import arg, command, print_yaml
 from protohaven_api.config import tznow
 from protohaven_api.integrations import airtable, booked, neon
 from protohaven_api.integrations.comms import Msg
+from protohaven_api.integrations.models import BookedUser
 
 log = logging.getLogger("cli.reservation")
 
@@ -27,6 +30,48 @@ class Commands:
             ac[a["fields"]["Name"]] = a["fields"].get("Color")
         return ac
 
+    @staticmethod
+    def _airtable_class_map(schedule):
+        """Builds a map of Airtable classes keyed by area and session start.
+
+        This includes classes that may no longer be published in Eventbrite,
+        which is useful context when reporting orphaned reservations.
+        """
+        result = defaultdict(list)
+        for cls in schedule:
+            areas = [cls.areas] if isinstance(cls.areas, str) else (cls.areas or [])
+            for session_start, _ in cls.sessions:
+                for area in areas:
+                    if area:
+                        result[area].append((session_start, cls))
+        return result
+
+    @staticmethod
+    def _airtable_class_info(area, reservation_start, airtable_class_map, tolerance):
+        """Returns a human-readable description of the Airtable class(es) that
+        match an orphaned reservation by area and start time."""
+        matches = []
+        for session_start, cls in airtable_class_map.get(area, []):
+            if (
+                abs((reservation_start - session_start).total_seconds())
+                <= tolerance.total_seconds()
+            ):
+                matches.append(cls)
+        if not matches:
+            return ""
+
+        seen = set()
+        parts = []
+        for cls in matches:
+            name = cls.name or "Unknown class"
+            instructor = cls.instructor_name
+            key = (name, instructor)
+            if key in seen:
+                continue
+            seen.add(key)
+            parts.append(f"{name} (Instructor: {instructor})" if instructor else name)
+        return "; ".join(parts)
+
     def _sync_reservable_tool(self, r, t):
         name = t["fields"].get("Tool Name")
         area = t["fields"].get("Name (from Shop Area)", [None])[0]
@@ -36,10 +81,15 @@ class Commands:
             )
 
         resource_id = t["fields"].get("BookedResourceId")
-        clearance_code = (
-            t["fields"].get("Clearance Code (from Clearance Required)", [None])[0] or ""
-        )
         tool_code = t["fields"].get("Tool Code")
+        full_clearance_code = (
+            neon.resolve_clearance_code_full(tool_code) if tool_code else None
+        )
+        clearance_code = (
+            full_clearance_code.split(":")[0].strip().upper()
+            if full_clearance_code
+            else ""
+        )
 
         log.info(f'{tool_code} #{resource_id} "{name}"')
         r = booked.get_resource(resource_id)
@@ -257,6 +307,129 @@ class Commands:
         log.info(f"Fetched {len(booked_user_data)} booked users")
         return booked_user_data
 
+    @staticmethod
+    def _booked_user_match_score(member, booked_user):
+        """Score how closely a Neon member matches an existing Booked user.
+
+        The score combines first name, last name, and email address so that
+        duplicate Booked User ID mappings can be resolved in favor of the
+        Neon account that already matches the Booked record.
+        """
+        member_value = rapidfuzz.utils.default_process(
+            f"{member.fname or ''} {member.lname or ''} {member.email or ''}"
+        )
+        booked_value = rapidfuzz.utils.default_process(
+            f"{booked_user.first_name or ''} {booked_user.last_name or ''} "
+            f"{booked_user.email or ''}"
+        )
+        return rapidfuzz.fuzz.WRatio(member_value, booked_value)
+
+    def _resolve_duplicate_booked_ids(  # pylint: disable=too-many-locals
+        self, members, booked_user_data, apply, summary: list[str]
+    ):
+        """Resolve Neon accounts that reference the same Booked User ID.
+
+        Returns ``(member, booked_id)`` pairs for the main sync loop. The
+        Neon account that best matches the existing Booked user keeps the
+        shared ID. When applying changes, every other account in the
+        duplicate set gets a newly created Booked user and its Neon custom
+        field is updated to that new ID.
+        """
+        by_booked_id = defaultdict(list)
+        result = []
+        for member in members:
+            booked_id = member.booked_id
+            if booked_id is None:
+                result.append((member, None))
+            else:
+                by_booked_id[booked_id].append(member)
+
+        for booked_id, group in by_booked_id.items():
+            if len(group) == 1:
+                result.append((group[0], booked_id))
+                continue
+
+            existing_booked_user = booked_user_data.get(booked_id)
+            if not existing_booked_user:
+                # Let the main sync raise the usual invalid-ID error for
+                # whichever member it encounters first.
+                result.extend((member, booked_id) for member in group)
+                continue
+
+            def score(member, existing=existing_booked_user):
+                return self._booked_user_match_score(member, existing)
+
+            ranked = sorted(group, key=score, reverse=True)
+            preferred = ranked[0]
+            result.append((preferred, booked_id))
+            log.warning(
+                "Duplicate Booked User ID %s shared by %d Neon accounts; "
+                "preserving mapping for %s (%s)",
+                booked_id,
+                len(group),
+                preferred.name,
+                preferred.email,
+            )
+            summary.append(
+                f"Duplicate Booked #{booked_id} preserved for "
+                f"{preferred.name} ({preferred.email})"
+            )
+
+            for member in ranked[1:]:
+                log.warning(
+                    "Duplicate Booked User ID %s: %s (%s) needs a separate "
+                    "Booked user",
+                    booked_id,
+                    member.name,
+                    member.email,
+                )
+                summary.append(
+                    f"Create separate Booked user for {member.name} "
+                    f"({member.email}); currently shares Booked #{booked_id} "
+                    f"with {preferred.name} ({preferred.email})"
+                )
+                if not apply:
+                    result.append((member, booked_id))
+                    continue
+
+                created = booked.create_user_as_member(
+                    member.fname, member.lname, member.email
+                )
+                if created.get("errors"):
+                    for error in created["errors"]:
+                        log.error(error)
+                    summary.append(
+                        f"Error(s) setting up Booked user for {member.name}: "
+                        f"{created.get('errors')}"
+                    )
+                    continue
+
+                new_booked_id = created.get("userId")
+                if not new_booked_id:
+                    log.error("Booked user creation returned no userId: %s", created)
+                    summary.append(
+                        f"Error(s) setting up Booked user for {member.name}: "
+                        "no userId returned"
+                    )
+                    continue
+
+                new_booked_id = int(new_booked_id)
+                neon.set_booked_user_id(member.neon_id, new_booked_id)
+                booked_user_data[new_booked_id] = BookedUser(
+                    id=new_booked_id,
+                    first_name=member.fname or "",
+                    last_name=member.lname or "",
+                    email=(member.email or "").lower(),
+                    raw_data={},
+                )
+                result.append((member, new_booked_id))
+                summary.append(
+                    f"Booked #{new_booked_id} associated with neon "
+                    f"#{member.neon_id} {member.name}"
+                )
+
+        return result
+
     @command(
         arg(
             "--apply",
@@ -303,10 +476,9 @@ class Commands:
         }
         pct[1] = 1
 
-        summary = []
-        booked_member_ids = set()
-        for i, member in enumerate(neon_members):
-            pct[2] = i / len(neon_members)
+        summary: list[str] = []
+        members_to_sync = []
+        for member in neon_members:
             member_email_lower = member.email.lower()
             if member_email_lower in args.exclude:
                 log.info(f"Skipping excluded {member.email}")
@@ -314,13 +486,22 @@ class Commands:
             if args.include and member_email_lower not in args.include:
                 log.info(f"Skipping not explicitly included {member.email}")
                 continue
+            members_to_sync.append(member)
 
-            booked_id = member.booked_id
+        # Resolve shared Booked User IDs before the main sync so the loop
+        # below never overwrites one shared Booked record for two accounts.
+        members_to_sync = self._resolve_duplicate_booked_ids(
+            members_to_sync, booked_user_data, args.apply, summary
+        )
+
+        booked_member_ids = set()
+        for i, (member, booked_id) in enumerate(members_to_sync):
+            pct[2] = i / len(members_to_sync) if members_to_sync else 1
             if not booked_id:
                 log.info(
                     f"Active member {member.name} ({member.email}) with no Booked User ID"
                 )
-                existing_booked_user = email_to_booked_user.get(member_email_lower)
+                existing_booked_user = email_to_booked_user.get(member.email.lower())
                 if existing_booked_user:
                     log.info(
                         f"Existing booked user with email {member.email}; associating that"
@@ -450,6 +631,10 @@ class Commands:
         """Compare automation-created reservations with published classes and remove
         reservations that no longer have a matching, published class.
 
+        When reporting reservations to be removed, Airtable schedule data is
+        consulted so the message can identify the class each reservation was
+        associated with, if that class still exists in Airtable.
+
         This command:
         1. Fetches automation-created reservations (made by system@protohaven.org)
         2. Fetches published classes from Neon
@@ -522,9 +707,22 @@ class Commands:
             raise RuntimeError("No classes found; no reservations will be cancelled")
         pct[2] = 1
 
+        # Build a secondary map from all Airtable schedule rows (not just
+        # currently-published events) so cleanup messages can identify the class
+        # an orphaned reservation was originally associated with.
+        airtable_class_map = defaultdict(list)
+        if automation_reservations:
+            try:
+                airtable_class_map = self._airtable_class_map(
+                    airtable.get_class_automation_schedule()
+                )
+            except (ConnectionError, TimeoutError, ValueError, RuntimeError) as e:
+                log.warning(f"Error fetching Airtable class schedule: {e}")
+
         # Step 4: Identify orphaned reservations
         orphaned_reservations = []
         summary = []
+        time_tolerance = datetime.timedelta(minutes=5)
 
         # Get resource to area mapping (reverse of usual)
         res_to_area = {
@@ -546,7 +744,6 @@ class Commands:
             # Look for matching class session by area and start time
             reservation_start = reservation["startDate"]
             found_match = False
-            time_tolerance = datetime.timedelta(minutes=5)
             for class_start in class_time_map[reservation_area]:
                 if (
                     abs((reservation_start - class_start).total_seconds())
@@ -570,11 +767,18 @@ class Commands:
                     }
                 )
 
+                airtable_class = self._airtable_class_info(
+                    reservation_area,
+                    reservation_start,
+                    airtable_class_map,
+                    time_tolerance,
+                )
                 summary.append(
                     f"Remove reservation #{reservation['referenceNumber']} for "
                     f"{reservation['resourceName']} in {reservation_area} "
                     f"({reservation_start}: "
-                    f"{reservation.get('title', 'No title')}"
+                    f"{reservation.get('title', 'No title')})"
+                    + (f" [Class: {airtable_class}]" if airtable_class else "")
                 )
                 log.info(summary[-1])
                 if len(orphaned_reservations) == args.max:

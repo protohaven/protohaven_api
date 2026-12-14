@@ -69,7 +69,7 @@ def _test_backup_job(ctx: QAContext, name: str):
     _require_drive_folder(ctx)
     args = f"--apply --parent_id={ctx.drive_folder_id}"
     if name == "backup_neon_accounts":
-        args += " --category=accounts"
+        args += " --category=accounts --limit=10"
     if name == "backup_cronicle":
         # The Cronicle backup event may carry secrets/API keys in its
         # configured ARGS; preserve them and append only QA overrides.
@@ -197,31 +197,32 @@ def test_sync_tools(ctx: QAContext):
     assert_sent_discord(applied)
 
 
-def _copyable_eventbrite_row():
+def _copyable_schedule_row():
     for row in airtable.get_class_automation_schedule_raw():
         f = row["fields"]
         if (
-            f.get("Class")
+            airtable_fixture.class_template_ref_for_schedule_row(f)
             and f.get("Instructor")
             and f.get("Email")
             and f.get("Sessions")
-            and f.get("Eventbrite (from Class)")
         ):
             return row
-    raise AssertionError("No Eventbrite-enabled class schedule row to copy")
+    raise AssertionError("No copyable class schedule row found")
 
 
 def test_post_classes(ctx: QAContext):
-    raw = _copyable_eventbrite_row()
+    raw = _copyable_schedule_row()
     start = (tznow() + datetime.timedelta(days=30)).replace(
         hour=18, minute=0, second=0, microsecond=0
     )
-    # Airtable rejects writes to computed/lookup fields (e.g. "Days (from
-    # Class)"), so insert only the writable schedule fields and let Airtable
-    # populate the lookups from the linked class template.
+    # Let append_classes_to_schedule() copy the template fields from the
+    # referenced class template; pass through only writable non-template
+    # Schedule fields here.
     src_fields = raw["fields"]
     fields = {
-        "Class": src_fields.get("Class"),
+        airtable.CLASS_TEMPLATE_REF_KEY: (
+            airtable_fixture.class_template_ref_for_schedule_row(src_fields)
+        ),
         "Instructor": src_fields.get("Instructor"),
         "Instructor ID": src_fields.get("Instructor ID"),
         "Email": src_fields.get("Email"),

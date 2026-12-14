@@ -1,5 +1,6 @@
 """Test functions for the admin pages"""
 
+# pylint: disable=protected-access
 import pytest
 
 from protohaven_api import rbac
@@ -23,8 +24,49 @@ def test_user_clearances_notifies_discord(mocker, client):
         data={"emails": "test@example.com", "codes": "C1,C2"},
     )
     a.comms.send_discord_message.assert_called_once()  # pylint: disable=no-member
+    msg = a.comms.send_discord_message.call_args.args[0]  # pylint: disable=no-member
+    assert "**Member clearance updates:**" in msg
+    assert "`test@example.com` `PATCH` ✅" in msg
     if rep.status_code != 200:
         raise RuntimeError(f"Wanted OK request, got {rep.status_code} {rep.text}")
+
+
+def test_format_clearance_update_for_discord_success():
+    """Test Discord formatting for a successful clearance update"""
+    result = {
+        "method": "PATCH",
+        "delta": ["C1: Resolved", "C2: Resolved"],
+        "result": ["C1: Resolved"],
+        "status": 200,
+        "message": "success",
+    }
+    got = a._format_clearance_update_for_discord("test@example.com", result)
+    assert "- `test@example.com` `PATCH` ✅" in got
+    assert "Requested: `C1: Resolved`, `C2: Resolved`" in got
+    assert "Changed: `C1: Resolved`" in got
+    assert "Status: `200`" not in got
+    assert "Error:" not in got
+
+
+def test_format_clearance_update_for_discord_error():
+    """Test Discord formatting for a failed clearance update"""
+    result = {
+        "method": "PATCH",
+        "delta": ["C1: Resolved"],
+        "result": [],
+        "status": 404,
+        "message": "Could not fully resolve all codes",
+    }
+    got = a._format_clearance_update_for_discord("test@example.com", result)
+    assert "- `test@example.com` `PATCH` ❌" in got
+    assert "Error: Could not fully resolve all codes" in got
+    assert "Status: `404`" in got
+    assert "Changed:" not in got
+
+
+def test_format_codes_for_discord_empty():
+    """Test Discord code formatting with no codes"""
+    assert a._format_codes_for_discord([]) == "`(none)`"
 
 
 def test_user_clearances(mocker, client):

@@ -2,7 +2,10 @@
 
 import datetime
 import logging
+from collections import defaultdict
 from dataclasses import asdict, dataclass, replace
+
+import rapidfuzz
 
 from protohaven_api.config import safe_parse_datetime, tznow
 from protohaven_api.integrations import airtable, comms, neon, neon_base
@@ -137,8 +140,15 @@ def singleton_role_sync(neon_member, neon_roles, discord_roles):
                 # membership. Must wait for future agreement by members.
                 # yield "REVOKE", role, "membership is inactive"
                 pass
-            elif role in neon_roles and role in ("Instructors", "PrivateInstructors"):
-                # Edge case of an instructor that has no membership
+            elif role in neon_roles and role in (
+                "Instructors",
+                "PrivateInstructors",
+                "Board",
+            ):
+                # Edge case of a role held by people who do not need an
+                # active membership. Instructors may have no membership, and
+                # Board members retain their Board role while membership is
+                # inactive.
                 pass
             elif role in neon_roles:
                 yield "REVOKE", role, "inactive membership"
@@ -175,15 +185,87 @@ def recently_inactive(m: Member, grace_period_days=2):
     )
 
 
-def gen_role_intents(  # pylint: disable=too-many-statements
-    user_filter, exclude_users, destructive, max_users_added, max_users_removed
+def _discord_user_match_score(member, discord_id, nickname):
+    """Score how closely a Neon member matches a Discord member's name."""
+    member_name = f"{member.fname or ''} {member.lname or ''}".strip()
+    if not member_name:
+        member_name = member.name or ""
+    discord_name = f"{nickname or ''} {discord_id or ''}".strip()
+    return rapidfuzz.fuzz.WRatio(
+        rapidfuzz.utils.default_process(member_name),
+        rapidfuzz.utils.default_process(discord_name),
+    )
+
+
+def _discord_account_label(member):
+    """Return a short, Discord-safe label for a Neon member."""
+    email = getattr(member, "email", None)
+    return f"{member.name} ({email})" if email else member.name
+
+
+def deduplicate_discord_users(members, discord_members, apply=False):
+    """Resolve Neon accounts that reference the same Discord user.
+
+    Returns ``(members, summary)``. The Neon account that best matches the
+    Discord member's current name/nick keeps the association. When ``apply``
+    is true, the Discord User custom field is cleared on the other Neon
+    account(s) so they can no longer fight over the same Discord member.
+    """
+    by_discord_user = defaultdict(list)
+    for member in members:
+        discord_user = member.discord_user
+        if discord_user:
+            by_discord_user[discord_user].append(member)
+
+    discord_lookup = {str(d[0]): d for d in discord_members}
+    keep = set()
+    summary = []
+    for discord_user, group in by_discord_user.items():
+        if len(group) == 1:
+            keep.add(id(group[0]))
+            continue
+
+        existing = discord_lookup.get(str(discord_user))
+        if existing is None:
+            preferred = group[0]
+        else:
+
+            def score(member, existing=existing):
+                return _discord_user_match_score(member, existing[0], existing[1])
+
+            preferred = max(group, key=score)
+        keep.add(id(preferred))
+
+        for member in group:
+            if id(member) == id(preferred):
+                continue
+            action = "cleared" if apply else "would clear"
+            summary.append(
+                f"Duplicate Discord user '{discord_user}': kept "
+                f"{_discord_account_label(preferred)}; {action} "
+                f"{_discord_account_label(member)}"
+            )
+            if apply:
+                neon.set_discord_user(member.neon_id, "")
+
+    return [m for m in members if not m.discord_user or id(m) in keep], summary
+
+
+def gen_role_intents(  # pylint: disable=too-many-statements,too-many-arguments
+    user_filter,
+    exclude_users,
+    destructive,
+    max_users_added,
+    max_users_removed,
+    *,
+    apply_discord_users=False,
+    dedup=None,
 ):  # pylint: disable=too-many-locals, too-many-branches
     """Generate all intents based on data from discord and neon"""
     log.info("Fetching all active members")
     rev_roles = {v: k for k, v in SYNC_ROLES.items()}
-    state = {
-        m.discord_user: m
-        for m in neon.search_members_with_discord_association(
+    members = list(
+        neon.search_members_with_discord_association(
             [
                 neon.CustomField.DISCORD_USER,
                 neon.CustomField.API_SERVER_ROLE,
@@ -193,9 +275,8 @@ def gen_role_intents(  # pylint: disable=too-many-statements
                 "Last Name",
             ]
         )
-    }
-    log.info(f"Got {len(state)} total Neon members (with Discord association)")
-    log.debug(f"Discord users: {', '.join(state.keys())}")
+    )
+    log.info(f"Got {len(members)} total Neon members (with Discord association)")
 
     # Here we sort members by join date to have predictable behavior when constrained by
     # max_user_intents. New members joining the server will be affected last.
@@ -205,13 +286,25 @@ def gen_role_intents(  # pylint: disable=too-many-statements
     discord_members = list(comms.get_all_members())
     log.info(f"Got {len(discord_members)}; example {discord_members[0]}")
     discord_members.sort(key=lambda m: m[2])
-    additions: set[str] = set()  # for early cutoff on `max_users_added`
-    revocations: set[str] = set()  # for early cutoff on `max_users_removed`
 
     if user_filter is not None:
         log.warning(f"Filtering to provided user list: {user_filter}")
+        members = [m for m in members if m.discord_user in user_filter]
     if exclude_users is not None:
         log.warning(f"Ignoring excluded users: {exclude_users}")
+        members = [m for m in members if m.discord_user not in exclude_users]
+
+    members, dedup_messages = deduplicate_discord_users(
+        members, discord_members, apply=apply_discord_users
+    )
+    if dedup is not None:
+        dedup.extend(dedup_messages)
+    state = {m.discord_user: m for m in members}
+    log.info(f"Got {len(state)} unique Neon members (with Discord association)")
+    log.debug(f"Discord users: {', '.join(state.keys())}")
+    additions: set[str] = set()  # for early cutoff on `max_users_added`
+    revocations: set[str] = set()  # for early cutoff on `max_users_removed`
+
     for discord_id, nickname, _, assigned_roles in discord_members:
         if exclude_users and discord_id in exclude_users:
             log.debug(f"Skipping {discord_id} (excluded)")
@@ -278,7 +371,7 @@ def gen_role_intents(  # pylint: disable=too-many-statements
 
 def handle_delayed_revocation(
     vi, va, now, user_log, apply_records, apply_discord
-):  # pylint: disable=too-many-arguments,too-many-positional-arguments
+):  # pylint: disable=too-many-arguments
     """Update airtable and apply role revocations based on elapsed time after comms"""
     # Removals are given 14 days' notice, then again within at least 24 hours.
     # If we haven't sent a notification, make sure one gets sent out
@@ -396,8 +489,9 @@ def sync_delayed_intents(intents, airtable_intents, user_log, apply_records):
                 log.error(content)
 
 
-def gen_role_comms(user_log, roles_assigned, roles_revoked):
+def gen_role_comms(user_log, roles_assigned, roles_revoked, dedup=None):
     """Generates individual DMs and summary message based on actions taken"""
+    dedup = dedup or []
     for discord_id, logs in user_log.items():
         lines, recs = zip(*logs)
         yield discord_role_change_dm(
@@ -407,13 +501,14 @@ def gen_role_comms(user_log, roles_assigned, roles_revoked):
             intents=[r for r in recs if r is not None],
         )
 
-    if len(user_log) > 0:
+    if len(user_log) > 0 or len(dedup) > 0:
         yield Msg.tmpl(
             "discord_role_change_summary",
             users=list(user_log.keys()),
             n=len(user_log),
             roles_assigned=roles_assigned,
             roles_revoked=roles_revoked,
+            dedup=dedup,
             target="#membership-automation",
         )
 

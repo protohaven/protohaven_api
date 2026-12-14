@@ -81,6 +81,7 @@ class Commands:  # pylint: disable=too-few-public-methods
         log.info("Fetching role intents from Neon and Discord")
         user_filter = set(args.filter.split(",")) if args.filter else None
         exclude_users = set(args.exclude.split(",")) if args.exclude else None
+        dedup: list[str] = []
         intents = {
             i.as_key(): i
             for i in roles.gen_role_intents(
@@ -89,6 +90,8 @@ class Commands:  # pylint: disable=too-few-public-methods
                 args.destructive,
                 max_users_added=args.max_users_added,
                 max_users_removed=args.max_users_removed,
+                apply_discord_users=args.apply_discord,
+                dedup=dedup,
             )
         }
         log.info(f"Fetched {len(intents)} intents")
@@ -141,7 +144,9 @@ class Commands:  # pylint: disable=too-few-public-methods
             ):
                 roles_revoked += 1
 
-        result = list(roles.gen_role_comms(user_log, roles_assigned, roles_revoked))
+        result = list(
+            roles.gen_role_comms(user_log, roles_assigned, roles_revoked, dedup=dedup)
+        )
         print_yaml(result)
         log.info(f"Done - generated {len(result)} comms")
 
@@ -202,16 +207,25 @@ class Commands:  # pylint: disable=too-few-public-methods
         i = 0
         result = []
         changes = []
+        neon_members = [
+            m
+            for m in neon.search_members_with_discord_association(
+                [
+                    neon.CustomField.DISCORD_USER,
+                    neon.CustomField.PRONOUNS,
+                    "First Name",
+                    "Last Name",
+                    "Preferred Name",
+                    "Email 1",
+                ]
+            )
+            if m.discord_user in user_nick
+        ]
+        neon_members, dedup = roles.deduplicate_discord_users(
+            neon_members, discord_members, apply=args.apply
+        )
         not_associated = set(user_nick.keys())
-        for m in neon.search_members_with_discord_association(
-            [
-                neon.CustomField.DISCORD_USER,
-                neon.CustomField.PRONOUNS,
-                "First Name",
-                "Last Name",
-                "Preferred Name",
-            ]
-        ):
+        for m in neon_members:
             discord_id = m.discord_user
             if discord_id == "":
                 continue
@@ -282,8 +296,10 @@ class Commands:  # pylint: disable=too-few-public-methods
                 )
                 i += 1
 
-        if len(changes) > 0 or (
-            len(not_associated_final) > 0 and args.warn_not_associated
+        if (
+            len(changes) > 0
+            or len(dedup) > 0
+            or (len(not_associated_final) > 0 and args.warn_not_associated)
         ):
             num_notified = len(not_associated_final)
             notified = list(not_associated_final)
@@ -297,6 +313,7 @@ class Commands:  # pylint: disable=too-few-public-methods
                     n=len(changes),
                     notified=notified,
                     m=num_notified,
+                    dedup=dedup,
                 )
             )
 

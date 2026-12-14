@@ -12,23 +12,14 @@
 		CardTitle,
 		CardSubtitle,
 		CardBody,
-		CardFooter,
-		Spinner,
 		Badge,
 		Tooltip
 	} from '@sveltestrap/sveltestrap';
 	import { post } from '$lib/api.ts';
-	import FetchError from '$lib/fetch_error.svelte';
 
 	type Announcement = {
 		Title: string;
 		Message: string;
-		Survey?: string;
-		rec_id: string | number;
-		response: string;
-		submitting: boolean;
-		submit_ok: boolean;
-		promise: Promise<unknown>;
 	};
 
 	type Violation = {
@@ -52,6 +43,24 @@
 
 	type ReservationGroup = Record<string, Reservation[]>;
 
+	type Recommendation = {
+		id: string;
+		name: string;
+		description: string;
+		start: string;
+		humanized_start: string;
+		areas: string[];
+		clearances: string[];
+		url: string;
+		image_url: string | null;
+		price: number | null;
+		discount_pct: number;
+		discounted_price: number | null;
+	};
+
+	const PRIVATE_INSTRUCTION_URL =
+		'https://form.asana.com/?k=YXgO7epJe3brNGLS6sOw7A&d=1199692158232291';
+
 	export let on_close: (response: string | null) => void;
 	export let on_enroll: () => void;
 	export let name: string;
@@ -60,11 +69,15 @@
 	export let announcements: Announcement[] = [];
 	export let violations: Violation[] = [];
 	export let reservations: Reservation[] = [];
-	export let email: string | null;
+	export let recommendations: Recommendation[] = [];
 	export let nfc_token_ids: string[] = [];
 	export let enable_nfc_enroll = false;
+	export let neon_id: string = '';
+	export let email: string | null = null;
 
 	let count = 15;
+	let opted_out = false;
+	let pre_opt_out_recommendations: Recommendation[] = [];
 	function updateTimer() {
 		count = count - 1;
 	}
@@ -73,23 +86,6 @@
 	}
 	addEventListener('keypress', extendTimer);
 	addEventListener('mousemove', extendTimer);
-
-	function submitAnnouncementResponse(a: Announcement): Promise<unknown> {
-		a.submitting = true;
-		a.submit_ok = false;
-		announcements = announcements; // Force UI rerender
-		a.promise = post('/welcome/survey_response', {
-			rec_id: a.rec_id,
-			email,
-			response: a.response
-		})
-			.then(() => (a.submit_ok = true))
-			.finally(() => {
-				a.submitting = false;
-				announcements = announcements; // Force UI rerender
-			});
-		return a.promise;
-	}
 
 	// Group reservations by owner and area
 	$: groupedReservations = ((): [ReservationGroup, ReservationGroup] => {
@@ -108,6 +104,41 @@
 	$: if (count === 0) {
 		clearInterval(interval);
 		on_close(radioGroup);
+	}
+
+	function fmtPrice(price: number | null) {
+		if (price === null) return '';
+		return price.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+	}
+
+	async function opt_out_from_recommendations() {
+		try {
+			pre_opt_out_recommendations = recommendations;
+			await post('/welcome/recommendations_opt_out', {
+				email,
+				neon_id
+			});
+			recommendations = [];
+			opted_out = true;
+		} catch (err) {
+			console.error(err);
+		}
+	}
+
+	async function opt_in_to_recommendations() {
+		try {
+			await post('/welcome/recommendations_opt_in', {
+				email,
+				neon_id
+			});
+			if (pre_opt_out_recommendations.length > 0) {
+				recommendations = pre_opt_out_recommendations;
+				pre_opt_out_recommendations = [];
+			}
+			opted_out = false;
+		} catch (err) {
+			console.error(err);
+		}
 	}
 </script>
 
@@ -186,45 +217,73 @@
 	{#if announcements.length > 0}
 		{#each announcements as a}
 			<Card class="m-2">
-				<CardHeader
-					><CardTitle>
-						{#if a.Survey}
-							<strong>Response Requested: </strong>
-						{/if}
-						{a.Title}
-					</CardTitle></CardHeader
-				>
+				<CardHeader><CardTitle>{a.Title}</CardTitle></CardHeader>
 				<CardBody>
-					{a.Message}
-					{#if a.Survey == 'Text'}
-						<Input
-							type="text"
-							placeholder="(Optional) please type a response"
-							bind:value={a.response}
-							disabled={a.submitting || a.submit_ok}
-						></Input>
-					{/if}
+					<div class="announcement-message">{a.Message}</div>
 				</CardBody>
-				{#if a.Survey}
-					<CardFooter>
-						<Button
-							on:click={() => submitAnnouncementResponse(a)}
-							color="primary"
-							disabled={a.submitting || a.submit_ok || !a.response}>Submit</Button
-						>
-						{#await a.promise}
-							<Spinner />
-						{:then}
-							{#if a.submit_ok}
-								<em>Thanks for your response!</em>
-							{/if}
-						{:catch error}
-							<FetchError {error} nohelp />
-						{/await}
-					</CardFooter>
-				{/if}
 			</Card>
 		{/each}
+	{/if}
+
+	{#if recommendations.length > 0}
+		<Card class="m-2">
+			<CardHeader>
+				<CardTitle>Upcoming:</CardTitle>
+				<CardSubtitle>Events you might be interested in.</CardSubtitle>
+			</CardHeader>
+			<CardBody>
+				{#each recommendations as rec}
+					<div class="recommendation mb-2">
+						<a href={rec.url} target="_blank" rel="noreferrer">
+							<strong>{rec.name}</strong>
+						</a>
+						<div class="text-muted">
+							{rec.humanized_start}
+						</div>
+						{#if rec.clearances && rec.clearances.length > 0}
+							<div class="text-muted">Clearances earned: {rec.clearances.join(', ')}</div>
+						{/if}
+						{#if rec.price !== null}
+							<div>
+								<strong>{fmtPrice(rec.price)}</strong>
+								{#if rec.discount_pct > 0 && rec.discounted_price !== null}
+									<span class="text-success">
+										&middot; {fmtPrice(rec.discounted_price)} for members ({rec.discount_pct}% off)
+									</span>
+								{/if}
+							</div>
+						{/if}
+					</div>
+				{/each}
+				{#if !guest}
+					<div class="text-center mt-3">
+						<Button
+							color="link"
+							size="sm"
+							class="text-muted p-0"
+							on:click={opt_out_from_recommendations}
+						>
+							Opt out from recommendations
+						</Button>
+					</div>
+				{/if}
+				<div class="text-muted mt-3">
+					If you need a clearance fast, we offer
+					<a href={PRIVATE_INSTRUCTION_URL} target="_blank" rel="noreferrer">
+						Private Instruction
+					</a>
+				</div>
+			</CardBody>
+		</Card>
+	{/if}
+
+	{#if opted_out}
+		<Alert color="success" class="text-center">
+			Opt-out recorded. You won't see class recommendations on future sign-ins.
+			<div class="mt-2">
+				<Button color="link" size="sm" on:click={opt_in_to_recommendations}>Undo</Button>
+			</div>
+		</Alert>
 	{/if}
 
 	{#if !guest && reservations.length > 0}
@@ -284,6 +343,18 @@
 		{#if count >= 0 && count < 20}
 			<em>Going back to sign-in form in {count}...</em>
 		{/if}
+		{#if opted_out}
+			<Col xs="12" class="mb-2">
+				<Button
+					color="link"
+					size="sm"
+					class="text-muted fst-italic p-0"
+					on:click={opt_in_to_recommendations}
+				>
+					You're opted out of recommendations. Click to opt back in.
+				</Button>
+			</Col>
+		{/if}
 		<Col sm={{ size: 'auto' }}>
 			<Button
 				color="primary"
@@ -294,3 +365,9 @@
 		</Col>
 	</Row>
 </Card>
+
+<style>
+	.announcement-message {
+		white-space: pre-line;
+	}
+</style>

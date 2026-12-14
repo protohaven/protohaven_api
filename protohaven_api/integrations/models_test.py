@@ -107,6 +107,46 @@ def test_can_reserve_tools(mocker, is_company, status, want):
     assert m.can_reserve_tools() == want
 
 
+def test_sign_in_recommendations_field():
+    """Sign In Recommendations resolves like other text custom fields."""
+    m = Member(neon_search_data={"Sign In Recommendations": "STATE"})
+    assert m.sign_in_recommendations == "STATE"
+
+    m = Member(
+        neon_raw_data={
+            "individualAccount": {
+                "accountCustomFields": [
+                    {"id": "170", "name": "Sign In Recommendations", "value": "RAW"}
+                ]
+            }
+        }
+    )
+    assert m.sign_in_recommendations == "RAW"
+
+
+def test_set_sign_in_recommendations_updates_raw_and_search_data():
+    """Cache updates must be serialized back through both Member data views."""
+    m = Member(
+        neon_search_data={},
+        neon_raw_data={"individualAccount": {"accountCustomFields": []}},
+    )
+    m.set_sign_in_recommendations("opted out 2025-01-01")
+    assert m.neon_search_data["Sign In Recommendations"] == "opted out 2025-01-01"
+    assert m.neon_raw_data["individualAccount"]["accountCustomFields"] == [
+        {
+            "id": "170",
+            "name": "Sign In Recommendations",
+            "value": "opted out 2025-01-01",
+        }
+    ]
+
+    m.set_sign_in_recommendations("updated")
+    assert (
+        m.neon_raw_data["individualAccount"]["accountCustomFields"][0]["value"]
+        == "updated"
+    )
+
+
 def test_fname():
     """Test Member.fname property"""
     data = {"individualAccount": {"primaryContact": {"firstName": "Test"}}}
@@ -476,11 +516,11 @@ def test_event_properties():  # pylint: disable=too-many-statements
         "fields": {
             "Email": "test@example.com",
             "Instructor": "Test Instructor",
-            "Supply Cost (from Class)": "10.00",
+            "Supply Cost": "10.00",
             "Volunteer": ["Yes"],
             "Supply State": "Ordered",
-            "Category (from Class)": "Test Category",
-            "Level (from Class)": "Test Level",
+            "Category": "Test Category",
+            "Level": "Test Level",
         }
     }
     eb_attendees = [
@@ -551,22 +591,39 @@ def test_event_set_airtable_data_without_supply_cost():
 
 
 def test_event_areas_normalizes_single_string():
-    """Single area lookup strings are treated as a one-element list."""
+    """Single area strings are treated as a one-element list."""
     evt = Event()
     evt.set_airtable_data(
         {
             "fields": {
                 "Email": "a@b.com",
                 "Instructor": "Instructor Name",
-                "Name (from Area) (from Class)": "Woodshop",
+                "Name (from Area)": "Woodshop",
             }
         }
     )
     assert evt.areas == ["Woodshop"]
 
 
-def test_event_sessions_falls_back_when_days_lookup_is_zero():
-    """Days=0 from a linked template still yields the Airtable session time."""
+def test_event_areas_splits_comma_separated_short_text():
+    """Short-text area fields may hold comma-separated names."""
+    evt = Event()
+    evt.set_airtable_data(
+        {
+            "fields": {
+                "Email": "a@b.com",
+                "Instructor": "Instructor Name",
+                "Name (from Area)": "Woodshop, Metal Shop",
+                "Form Name (from Clearance)": "SBL, TLY",
+            }
+        }
+    )
+    assert evt.areas == ["Woodshop", "Metal Shop"]
+    assert evt.clearances == ["SBL", "TLY"]
+
+
+def test_event_sessions_falls_back_when_days_is_zero():
+    """Days=0 still yields the Airtable session time."""
     evt = Event()
     evt.set_airtable_data(
         {
@@ -574,11 +631,45 @@ def test_event_sessions_falls_back_when_days_lookup_is_zero():
                 "Email": "a@b.com",
                 "Instructor": "Instructor Name",
                 "Sessions": "2025-01-01T18:00:00-05:00",
-                "Hours (from Class)": "3",
-                "Days (from Class)": "0",
+                "Hours": "3",
+                "Days": "0",
             }
         }
     )
+    assert evt.sessions == [
+        (
+            datetime.datetime.fromisoformat("2025-01-01T18:00:00-05:00"),
+            datetime.datetime.fromisoformat("2025-01-01T18:00:00-05:00")
+            + datetime.timedelta(hours=3),
+        )
+    ]
+
+
+def test_event_plain_schedule_fields():
+    """Event reads plain Schedule field names."""
+    evt = Event()
+    evt.set_airtable_data(
+        {
+            "fields": {
+                "Email": "a@b.com",
+                "Instructor": "Instructor Name",
+                "Sessions": "2025-01-01T18:00:00-05:00",
+                "Hours": "3",
+                "Days": "0",
+                "Name (from Area)": "Woodshop",
+                "Form Name (from Clearance)": ["SBL"],
+                "Category": "Wood",
+                "Level": "Beginner",
+                "Supply Cost": "10.00",
+            }
+        }
+    )
+
+    assert evt.areas == ["Woodshop"]
+    assert evt.clearances == ["SBL"]
+    assert evt.display_category == "Wood"
+    assert evt.display_level == "Beginner"
+    assert evt.supply_cost == "10.00"
     assert evt.sessions == [
         (
             datetime.datetime.fromisoformat("2025-01-01T18:00:00-05:00"),
@@ -620,6 +711,36 @@ def test_event_ticket_options_free():
         ],
     }
     assert list(e.ticket_options)[0]["price"] == 0
+
+
+def test_event_price():
+    """Event price prefers General Admission and handles missing data."""
+    e = Event.from_eventbrite_search(
+        {
+            "ticket_classes": [
+                {
+                    "id": 1,
+                    "name": "Supporter",
+                    "free": False,
+                    "cost": {"major_value": "100"},
+                    "quantity_total": 10,
+                    "quantity_sold": 0,
+                },
+                {
+                    "id": 2,
+                    "name": "General Admission",
+                    "free": False,
+                    "cost": {"major_value": "50"},
+                    "quantity_total": 10,
+                    "quantity_sold": 0,
+                },
+            ]
+        }
+    )
+    assert e.price == 50.0
+
+    e.eventbrite_data = None
+    assert e.price is None
 
 
 def test_none_vs_zero_attendee_count():

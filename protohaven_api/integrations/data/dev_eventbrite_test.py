@@ -127,7 +127,7 @@ def test_post_ticket_class(mocker):
 
 def test_delete_event():
     """Event deletion returns a success payload"""
-    resp = json.loads(e.handle("DELETE", "/events/event_1").data.decode("utf8"))
+    resp = json.loads(e.handle("DELETE", "/events/event_1/").data.decode("utf8"))
     assert resp == {"deleted": True}
 
 

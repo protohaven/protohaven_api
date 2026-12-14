@@ -1,0 +1,10 @@
+{% if subject %}
+Tool Maintenance Reminder
+{% else %}
+The following tools are currently in a red or yellow state:
+{% for t in tools %}
+- {{ t.name }}: {{ t.status_label }}
+{% endfor %}
+See [the /techs#tools page]({{ tools_page_url }}) for more information.
+{% if footer is defined %}{{footer}}{% endif %}
+{% endif %}

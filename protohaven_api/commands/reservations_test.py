@@ -128,9 +128,11 @@ def test_sync_reservable_tool_success(mocker):
     c._area_colors.cache_clear()
     mocker.patch.object(r, "airtable")
     mocker.patch.object(r, "booked")
+    mocker.patch.object(r, "neon")
     r.airtable.get_areas.return_value = [
         {"fields": {"Name": "Woodshop", "Color": "red"}}
     ]
+    r.neon.resolve_clearance_code_full.return_value = "SBL: Sandblaster"
     r.booked.get_resource.return_value = {"resourceId": 5}
     stage = mocker.patch.object(
         r.booked, "stage_tool_update", return_value=("updated", ["change"])
@@ -144,7 +146,6 @@ def test_sync_reservable_tool_success(mocker):
                 "Tool Name": "Saw",
                 "Name (from Shop Area)": ["Woodshop"],
                 "BookedResourceId": 5,
-                "Clearance Code (from Clearance Required)": ["SBL"],
                 "Tool Code": "SAW",
                 "Current Status": "Green",
             },
@@ -323,6 +324,111 @@ def test_fetch_booked_sources(mocker):
     u2.id = 2
     r.booked.get_all_users.return_value = [u1, u2]
     assert c._fetch_booked_sources() == {1: u1, 2: u2}
+
+
+def test_resolve_duplicate_booked_ids_creates_separate_user(mocker):
+    """A duplicate Booked ID is kept by the best-matching Neon account."""
+    c = r.Commands()
+    mocker.patch.object(r, "booked")
+    mocker.patch.object(r, "neon")
+
+    preferred = mocker.MagicMock()
+    preferred.email = "a@x.com"
+    preferred.name = "A X"
+    preferred.fname = "A"
+    preferred.lname = "X"
+    preferred.neon_id = "n1"
+    preferred.booked_id = 1
+
+    other = mocker.MagicMock()
+    other.email = "b@x.com"
+    other.name = "B Y"
+    other.fname = "B"
+    other.lname = "Y"
+    other.neon_id = "n2"
+    other.booked_id = 1
+
+    existing = r.BookedUser(1, "A", "X", "a@x.com")
+    r.booked.create_user_as_member.return_value = {"userId": 9}
+
+    result = c._resolve_duplicate_booked_ids(
+        [preferred, other], {1: existing}, True, []
+    )
+
+    assert result == [(preferred, 1), (other, 9)]
+    r.booked.create_user_as_member.assert_called_once_with("B", "Y", "b@x.com")
+    r.neon.set_booked_user_id.assert_called_once_with("n2", 9)
+
+
+def test_resolve_duplicate_booked_ids_no_apply_keeps_mapping(mocker):
+    """Duplicate resolution is only a plan when --apply is not set."""
+    c = r.Commands()
+    mocker.patch.object(r, "booked")
+    mocker.patch.object(r, "neon")
+
+    preferred = mocker.MagicMock()
+    preferred.email = "a@x.com"
+    preferred.name = "A X"
+    preferred.fname = "A"
+    preferred.lname = "X"
+    preferred.neon_id = "n1"
+    preferred.booked_id = 1
+
+    other = mocker.MagicMock()
+    other.email = "b@x.com"
+    other.name = "B Y"
+    other.fname = "B"
+    other.lname = "Y"
+    other.neon_id = "n2"
+    other.booked_id = 1
+
+    existing = r.BookedUser(1, "A", "X", "a@x.com")
+    summary = []
+    result = c._resolve_duplicate_booked_ids(
+        [preferred, other], {1: existing}, False, summary
+    )
+
+    assert result == [(preferred, 1), (other, 1)]
+    r.booked.create_user_as_member.assert_not_called()
+    r.neon.set_booked_user_id.assert_not_called()
+    assert any("Create separate Booked user" in s for s in summary)
+
+
+def test_sync_booked_members_duplicate_id_does_not_flip_flop(mocker):
+    """Duplicate Booked IDs are split before the main sync loop runs."""
+    c = r.Commands()
+    mocker.patch.object(r, "booked")
+    mocker.patch.object(r, "neon")
+    mocker.patch.object(r, "print_yaml")
+
+    preferred = mocker.MagicMock()
+    preferred.email = "a@x.com"
+    preferred.name = "A X"
+    preferred.fname = "A"
+    preferred.lname = "X"
+    preferred.neon_id = "n1"
+    preferred.booked_id = 1
+
+    other = mocker.MagicMock()
+    other.email = "b@x.com"
+    other.name = "B Y"
+    other.fname = "B"
+    other.lname = "Y"
+    other.neon_id = "n2"
+    other.booked_id = 1
+
+    existing = r.BookedUser(1, "A", "X", "a@x.com")
+    c._fetch_neon_sources = mocker.MagicMock(return_value=[preferred, other])
+    c._fetch_booked_sources = mocker.MagicMock(return_value={1: existing})
+    r.booked.create_user_as_member.return_value = {"userId": 9}
+    r.booked.get_members_group.return_value = {"users": []}
+
+    c.sync_booked_members(["--apply"], mocker.MagicMock())
+
+    r.booked.update_user.assert_not_called()
+    r.neon.set_booked_user_id.assert_called_once_with("n2", 9)
+    assigned = r.booked.assign_members_group_users.call_args.args[0]
+    assert sorted(assigned) == [1, 9]
 
 
 def test_sync_booked_members_exclude(mocker):
@@ -512,6 +618,7 @@ def test_cleanup_orphaned_class_reservations_no_classes(mocker):
     c = r.Commands()
     mocker.patch.object(r, "eauto")
     mocker.patch.object(r, "booked")
+    mocker.patch.object(r.airtable, "get_class_automation_schedule", return_value=[])
     mocker.patch.object(r, "tznow", return_value=d(0))
     r.eauto.fetch_upcoming_events.return_value = []
     r.booked.get_automation_reservations.return_value = []
@@ -526,6 +633,7 @@ def test_cleanup_orphaned_class_reservations(mocker):
     mocker.patch.object(r, "eauto")
     mocker.patch.object(r, "booked")
     mocker.patch.object(r, "print_yaml")
+    mocker.patch.object(r.airtable, "get_class_automation_schedule", return_value=[])
     mocker.patch.object(r, "tznow", return_value=d(0, 10))
 
     event = mocker.MagicMock()
@@ -570,12 +678,57 @@ def test_cleanup_orphaned_class_reservations(mocker):
     r.booked.delete_reservation.assert_called_once_with("R2")
 
 
+def test_cleanup_orphaned_class_reservations_includes_airtable_class_info(mocker):
+    """Cleanup messages identify the Airtable class tied to an orphan."""
+    c = r.Commands()
+    mocker.patch.object(r, "eauto")
+    mocker.patch.object(r, "booked")
+    mocker.patch.object(r, "print_yaml")
+    mocker.patch.object(r, "tznow", return_value=d(0, 10))
+
+    event = mocker.MagicMock()
+    event.airtable_data = True
+    event.event_id = "e1"
+    event.name = "Published Class"
+    event.start_date = d(1, 9)
+    event.end_date = d(1, 12)
+    event.areas = ["Woodshop"]
+    event.sessions = [(d(1, 10), d(1, 12))]
+    r.eauto.fetch_upcoming_events.return_value = [event]
+
+    orphan_class = mocker.MagicMock()
+    orphan_class.name = "Canceled Class"
+    orphan_class.instructor_name = "Jane Doe"
+    orphan_class.areas = ["Woodshop"]
+    orphan_class.sessions = [(d(1, 13), d(1, 15))]
+    mocker.patch.object(
+        r.airtable, "get_class_automation_schedule", return_value=[orphan_class]
+    )
+
+    r.booked.get_resource_area_map.return_value = {"Woodshop": [5]}
+    r.booked.get_automation_reservations.return_value = [
+        {
+            "resourceId": 5,
+            "referenceNumber": "R2",
+            "resourceName": "Woodshop - Saw",
+            "startDate": d(1, 13),
+            "title": "Canceled Class",
+        }
+    ]
+
+    c.cleanup_orphaned_class_reservations([], mocker.MagicMock())
+
+    msgs = r.print_yaml.call_args.args[0]
+    assert "Canceled Class (Instructor: Jane Doe)" in msgs[0].body
+
+
 def test_cleanup_orphaned_class_reservations_falls_back_to_eventbrite_times(mocker):
     """Reservations match Eventbrite start times when Airtable sessions are empty."""
     c = r.Commands()
     mocker.patch.object(r, "eauto")
     mocker.patch.object(r, "booked")
     mocker.patch.object(r, "print_yaml")
+    mocker.patch.object(r.airtable, "get_class_automation_schedule", return_value=[])
     mocker.patch.object(r, "tznow", return_value=d(0, 10))
 
     event = mocker.MagicMock()
@@ -615,6 +768,7 @@ def test_cleanup_orphaned_class_reservations_max_and_delete_error(mocker):
     mocker.patch.object(r, "eauto")
     mocker.patch.object(r, "booked")
     mocker.patch.object(r, "print_yaml")
+    mocker.patch.object(r.airtable, "get_class_automation_schedule", return_value=[])
     mocker.patch.object(r, "tznow", return_value=d(0, 10))
 
     event = mocker.MagicMock()

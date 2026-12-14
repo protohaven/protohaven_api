@@ -20,15 +20,19 @@ def summarize_message_history(msgs):
     """Summarize history of chat messages"""
     return _act_on_content(
         "Create a summary for a newsletter about Protohaven, Pittsburgh’s Premier Makerspace, \
-        using highlights from Discord chats by members. The audience consists of Protohaven \
-        members and subscribers, so emphasize activities at the shop that might \
-        entice more visits. Consider including discussions about upcoming events, interesting \
-        projects, or practical advice shared among members. Use simple and informal language. \
+        using highlights from Discord chats. Each message includes the author's membership \
+        status in brackets. The audience consists of Protohaven members and subscribers, so \
+        emphasize activities at the shop that might entice more visits, especially projects, \
+        events, and advice from Active member authors. Consider including discussions about \
+        upcoming events, interesting projects, or practical advice shared among members. \
+        Unrelated external projects by non-members should be categorically separate from \
+        Protohaven shop work, for example under a clearly labeled 'External Projects' section. \
+        Use simple and informal language. \
         Avoid empty LLM buzzwords like 'breakthrough' and 'innovation'; highlight the project and \
         not the reaction of the community to the project. \
-        Focus on 2-3 major topics, emphasizing recurring themes over isolated comments. \
-        Integrate these insights directly into the content without introductory or concluding \
-        remarks.",
+        Focus on 2-3 major Protohaven topics, emphasizing recurring themes over isolated \
+        comments. Integrate these insights directly into the content without introductory or \
+        concluding remarks.",
         msgs,
     )
 
@@ -38,7 +42,8 @@ def summary_summarizer(summaries):
     return _act_on_content(
         "As a newsletter writer, distill and summarize the provided list of Discord channel \
         summaries. Aim to cover 4-6 key topics using simple and unembellished language. \
-        Apply markdown formatting appropriately for clear and effective communication. \
-        Focus on retaining essential information and present it casually.",
+        Keep active-member shop projects and any non-member/external projects in separate \
+        sections. Apply markdown formatting appropriately for clear and effective \
+        communication. Focus on retaining essential information and present it casually.",
         summaries,
     )

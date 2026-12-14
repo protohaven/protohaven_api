@@ -1,7 +1,10 @@
 """Role based access control for logged in users using session data from Neon CRM"""
 
+import ast
 import base64
+import inspect
 import logging
+import textwrap
 from binascii import Error as B64Error
 from typing import Any, Callable, Dict, List, Optional
 
@@ -44,6 +47,44 @@ def require_login(fn: Callable) -> Callable:
 
     do_login_check.__name__ = fn.__name__
     return do_login_check
+
+
+def _assert_not_above_route(fn: Callable) -> None:
+    """Raise AssertionError when `require_login_role` is applied above a route.
+
+    Flask's `page.route` decorator registers the raw view function. If
+    `require_login_role` is applied above it, the route is registered without
+    the RBAC wrapper and role checks are silently bypassed.
+    """
+    try:
+        source = textwrap.dedent(inspect.getsource(inspect.unwrap(fn)))
+    except (OSError, TypeError, ValueError):
+        return
+
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return
+
+    if not tree.body or not isinstance(tree.body[0], ast.FunctionDef):
+        return
+
+    rbac_index = None
+    route_index = None
+    for idx, decorator in enumerate(tree.body[0].decorator_list):
+        if not isinstance(decorator, ast.Call):
+            continue
+        decorator_name = ast.unparse(decorator.func)
+        if decorator_name.rsplit(".", maxsplit=1)[-1] == "require_login_role":
+            rbac_index = idx
+        elif decorator_name.rsplit(".", maxsplit=1)[-1] == "route":
+            route_index = idx
+
+    if rbac_index is not None and route_index is not None:
+        assert rbac_index > route_index, (
+            "@require_login_role must be applied below @page.route; "
+            "otherwise the route is registered without role-based access control."
+        )
 
 
 def roles_from_api_key(api_key: Optional[str]) -> Optional[List[str] | str]:
@@ -98,6 +139,8 @@ def require_login_role(
     """Decorator that requires the use to be logged in and have a particular role"""
 
     def fn_setup(fn: Callable) -> Callable:
+        _assert_not_above_route(fn)
+
         def do_role_check(*args: Any, **kwargs: Any) -> Any:
             if not is_enabled():
                 log.warning(f"BYPASS for {role}")

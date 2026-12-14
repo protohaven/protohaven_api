@@ -8,7 +8,7 @@ import tarfile
 from os.path import getsize
 from typing import Iterator
 
-from google.oauth2 import service_account
+from google.oauth2 import service_account  # pylint: disable=no-name-in-module
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 

@@ -92,7 +92,7 @@ PROD_ONLY_CHECKS = (
         "Requires production Discord delivery.",
     ),
     WebServiceCheck(
-        "/instructor",
+        "/edu_lead",
         "Instructor creation / enrollment / disenrollment via roster",
         "Requires production Neon and Airtable capabilities data.",
     ),

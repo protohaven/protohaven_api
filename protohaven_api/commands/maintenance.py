@@ -1,6 +1,7 @@
 """Commands related to facility and equipment maintenance"""
 
 import argparse
+import functools
 import logging
 import random
 import tempfile
@@ -11,7 +12,7 @@ from typing import Callable
 from protohaven_api.automation.maintenance import manager
 from protohaven_api.automation.techs import techs as forecast
 from protohaven_api.commands.decorator import arg, command, print_yaml
-from protohaven_api.config import tznow
+from protohaven_api.config import get_config, tznow
 from protohaven_api.integrations import (
     airtable,
     comms,
@@ -26,6 +27,9 @@ from protohaven_api.integrations import (
 from protohaven_api.integrations.comms import Msg
 
 log = logging.getLogger("cli.maintenance")
+
+DB_BACKUP_MIN_SIZE_KB = 8
+WIKI_BACKUP_MIN_SIZE_KB = 1024 * 1024
 
 
 SALUTATIONS = [
@@ -83,6 +87,27 @@ MAX_STALE_TASKS = 3
 class Commands:
     """Commands for managing maintenance tasks"""
 
+    @command()
+    def tool_maintenance_reminder(self, _args, _pct):
+        """Generate a #maintenance reminder listing tools in red/yellow state"""
+        tools = manager.get_tools_needing_maintenance()
+        if not tools:
+            log.info("No tools are currently in red or yellow state; nothing to send")
+            print_yaml([])
+            return
+
+        base = get_config(
+            "general/external_urls/protohaven_api", "https://api.protohaven.org"
+        ).rstrip("/")
+        print_yaml(
+            Msg.tmpl(
+                "tool_maintenance_reminder",
+                tools=tools,
+                tools_page_url=f"{base}/techs#tools",
+                target="#maintenance",
+            )
+        )
+
     @command(
         arg(
             "--apply",
@@ -105,7 +130,8 @@ class Commands:
     )
     def gen_maintenance_tasks(self, args, _):
         """Check recurring tasks list in Airtable, add new tasks to asana
-        And notify techs about new and stale tasks that are tech_ready."""
+        and notify techs about new/stale tech_ready tasks plus recent tool
+        status changes."""
         if not args.apply:
             log.warning("===========================================")
             log.warning("--no-apply is set; no tasks will be created")
@@ -197,6 +223,18 @@ class Commands:
                     blocking=False,
                 )
 
+        try:
+            tool_status = manager.get_recent_tool_status_changes()
+        except Exception:  # pylint: disable=broad-exception-caught
+            comms.send_discord_message(
+                "Error loading recent tool status changes in `gen_maintenance_tasks`:\n"
+                + traceback.format_exc()
+                + "\nCheck Cronicle logs for details",
+                "#tech-automation",
+                blocking=False,
+            )
+            tool_status = {"changed": [], "counts": {"red": 0, "yellow": 0, "green": 0}}
+
         print_yaml(
             Msg.tmpl(
                 "tech_daily_tasks",
@@ -208,6 +246,8 @@ class Commands:
                 target="#techs-live",
                 am_tech_discord=am_tech_discord,
                 pm_tech_discord=pm_tech_discord,
+                tool_status_changes=tool_status["changed"],
+                tool_status_counts=tool_status["counts"],
             )
         )
 
@@ -241,7 +281,7 @@ class Commands:
             if not d.get("is_online"):
                 warnings.append(
                     f"Door {d['name']} offline; check battery and/or "
-                    + "[Wyze Sense Hub](https://www.wyze.com/products/wyze-hms-bundle)"
+                    + "[Wyze Sense Hub](<https://www.wyze.com/products/wyze-hms-bundle>)"
                 )
             elif d.get("open_close_state"):
                 warnings.append(f"**IMPORTANT**: Door {d['name']} is open")
@@ -334,6 +374,12 @@ class Commands:
             type=str,
             required=True,
         ),
+        arg(
+            "--limit",
+            help="Maximum number of accounts to include in the backup",
+            type=int,
+            default=None,
+        ),
     )
     def backup_neon(self, args, _):
         """Fetch and back up wiki data to google drive"""
@@ -343,7 +389,7 @@ class Commands:
         stats = []
         with tempfile.TemporaryDirectory() as d:
             fn = {
-                "accounts": neon.accounts_backup,
+                "accounts": functools.partial(neon.accounts_backup, limit=args.limit),
             }[args.category]
             stats.append(
                 self._do_backup(
@@ -455,6 +501,11 @@ class Commands:
                 parent_id=args.parent_id,
                 stats=stats,
                 target="#docs-automation",
+                alert=args.apply
+                and (
+                    stats[0]["size_kb"] < DB_BACKUP_MIN_SIZE_KB
+                    or stats[1]["size_kb"] < WIKI_BACKUP_MIN_SIZE_KB
+                ),
             )
         )
         log.info("Done")

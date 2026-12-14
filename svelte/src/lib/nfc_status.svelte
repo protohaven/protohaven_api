@@ -9,6 +9,7 @@
 	export let client_ws_connected: boolean = false;
 	export let server_mqtt_connected: boolean = false;
 	export let nfc_heartbeat_age_sec: number | null = null;
+	export let on_disable_nfc: (() => void) | null = null;
 
 	const NFC_HEARTBEAT_TIMEOUT_SEC = 60;
 
@@ -47,6 +48,10 @@
 	<Icon name="wifi" />Tap Sign In {all_ok ? 'Online' : 'Offline'}
 </div>
 
+{#if !all_ok && on_disable_nfc}
+	<button class="nfc-disable" on:click={on_disable_nfc}>Use manual sign-in</button>
+{/if}
+
 <style>
 	.nfc-indicator {
 		position: fixed;
@@ -66,5 +71,18 @@
 
 	.nfc-indicator.offline {
 		background: rgba(255, 240, 240, 0.95);
+	}
+
+	.nfc-disable {
+		position: fixed;
+		bottom: 56px;
+		right: 16px;
+		z-index: 9998;
+		padding: 4px 10px;
+		border: 1px solid #ccc;
+		border-radius: 8px;
+		background: #fff;
+		cursor: pointer;
+		font-size: 0.9rem;
 	}
 </style>

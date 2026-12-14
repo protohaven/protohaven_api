@@ -5,7 +5,8 @@
 		CardTitle,
 		CardSubtitle,
 		CardBody,
-		Spinner
+		Spinner,
+		Table
 	} from '@sveltestrap/sveltestrap';
 	import { get } from '$lib/api.ts';
 
@@ -18,6 +19,13 @@
 	interface AreaLeadsData {
 		area_leads: Record<string, AreaLeadTech[]>;
 		other_leads: Record<string, AreaLeadTech[]>;
+	}
+
+	interface AreaLeadRow {
+		area: string;
+		name: string;
+		email?: string;
+		shift: string[];
 	}
 
 	export let visible: boolean;
@@ -34,6 +42,15 @@
 			refresh();
 		}
 	}
+
+	function rows(leads: Record<string, AreaLeadTech[]>): AreaLeadRow[] {
+		return Object.entries(leads).flatMap(([area, techs]) => {
+			if (techs.length === 0) {
+				return [{ area, name: '', email: '', shift: [] }];
+			}
+			return techs.map((tech) => ({ area, ...tech }));
+		});
+	}
 </script>
 
 {#if visible}
@@ -46,39 +63,57 @@
 			{#await promise}
 				<Spinner />
 			{:then p}
-				{#each Object.keys(p['area_leads']) as area}
-					<Card color={p['area_leads'][area].length ? undefined : 'warning'}>
-						<CardHeader><CardTitle>{area}</CardTitle></CardHeader>
-						<CardBody>
-							{#each p['area_leads'][area] as tech}
-								<div>{tech.name}</div>
-								{#if tech.email}<div>{tech.email}</div>{/if}
-								{#if tech.shift.length > 0}<div>Shift: {tech.shift.join(' ')}</div>{/if}
-							{/each}
-						</CardBody>
-					</Card>
-				{/each}
+				<Table responsive striped hover>
+					<thead>
+						<tr>
+							<th>Area</th>
+							<th>Person</th>
+							<th>Contact</th>
+							<th>Shift</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each rows(p['area_leads']) as row}
+							<tr class={row.name ? '' : 'table-warning'}>
+								<td>{row.area}</td>
+								<td>{row.name || ''}</td>
+								<td>{row.email || ''}</td>
+								<td>{row.shift.join(' ')}</td>
+							</tr>
+						{/each}
+					</tbody>
+				</Table>
 
 				<h2 class="my-2">Additional Contacts</h2>
 				<em
 					>Contacts will appear here if they are assigned an "Area Lead" role for an area which is
 					not tracked.</em
 				>
-				{#if Object.keys(p['other_leads']).length === 0}
-					<p class="m-2">No additional contacts found.</p>
-				{/if}
-				{#each Object.keys(p['other_leads']) as a}
-					<Card>
-						<CardHeader><CardTitle>{a}</CardTitle></CardHeader>
-						<CardBody>
-							{#each p['other_leads'][a] as tech}
-								<div>{tech.name}</div>
-								{#if tech.email}<div>{tech.email}</div>{/if}
-								{#if tech.shift.length > 0}<div>Shift: {tech.shift.join(' ')}</div>{/if}
-							{/each}
-						</CardBody>
-					</Card>
-				{/each}
+				<Table responsive striped hover>
+					<thead>
+						<tr>
+							<th>Area</th>
+							<th>Person</th>
+							<th>Contact</th>
+							<th>Shift</th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each rows(p['other_leads']) as row}
+							<tr>
+								<td>{row.area}</td>
+								<td>{row.name || ''}</td>
+								<td>{row.email || ''}</td>
+								<td>{row.shift.join(' ')}</td>
+							</tr>
+						{/each}
+						{#if Object.keys(p['other_leads']).length === 0}
+							<tr>
+								<td colspan="4" class="text-muted">No additional contacts found.</td>
+							</tr>
+						{/if}
+					</tbody>
+				</Table>
 			{/await}
 		</CardBody>
 	</Card>

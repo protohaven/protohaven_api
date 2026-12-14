@@ -7,7 +7,8 @@ New classes for tech backfill:
 {% for evt in events %}
 {% set tstart = evt.start_date.strftime("%B %-d, %-I%p") %}
 {% set avail=evt.capacity - evt.attendee_count %}
- - {{tstart}} - {{evt.name}} ({{avail}} seat{% if avail != 1 %}s{% endif %} available, ${{evt.supply_cost or 0}} cost)
+{% set instructor = evt.instructor_name|default("") %}
+ - {{tstart}} - {{evt.name}}{% if instructor %} with {{instructor}}{% endif %} ({{avail}} seat{% if avail != 1 %}s{% endif %} available, ${{evt.supply_cost or 0}} cost)
 {% endfor %}
 
 You can pay at the front desk via Square (select "Walk-In (3 Hr Class / add price)", set to the cost listed above, charge as normal)

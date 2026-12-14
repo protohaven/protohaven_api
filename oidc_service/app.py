@@ -52,7 +52,7 @@ def create_app():  # pylint: disable=too-many-statements
         SESSION_COOKIE_SECURE=issuer.startswith("https://"),
     )
 
-    app.config["OIDC_CLIENTS"] = clients.parse_clients(get_config("oidc/clients", []))
+    app.config["OIDC_CLIENTS"] = clients.load_clients()
     if not app.config["OIDC_CLIENTS"]:
         app.logger.warning(
             "No OIDC clients configured; all authorization requests will fail."

@@ -1,15 +1,11 @@
 <?php
 
-/* Custom code for OAuth authentication of Protohaven users into Bookstack
- * Scott Martin, smartin015@gmail.com
- * Oct 9, 2024
+/* Custom Protohaven theme for Bookstack.
  *
- * This uses Bookstack's "Logical Themes" feature to inject middleware into
- * the /login URL. This is necessary to use Neon CRM as an OAuth2 provider,
- * which is the case for e.g. our Booked reservation system.
- *
- * This design closely follows the guide provided by Neon CRM at
- * https://developer.neoncrm.com/authenticating-constituents/
+ * Authentication is handled by BookStack's built-in OIDC provider support.
+ * The oidc_roles.php hook preserves the legacy Protohaven role behavior by
+ * syncing BookStack roles from the Neon "API server role" values provided in
+ * the OIDC ID token, plus active-membership and Wiki Approver special cases.
  *
  * Read more about logical themes at
  * https://github.com/BookStackApp/BookStack/blob/development/dev/docs/logical-theme-system.md
@@ -21,11 +17,22 @@ function assert_equal($a, $b, $desc) {
   }
 }
 
-require_once("oauth.php");
-require_once("oauth_test.php");
+function isAPIKeyValid($request) {
+  $env_key = getenv('PH_BOOKSTACK_API_KEY');
+  $hdr_key = $request->header('Authorization');
+  if (!$env_key || $hdr_key !== 'Token ' . $env_key) {
+    return false;
+  }
+  return true;
+}
+
+require_once("oidc_roles.php");
+require_once("oidc_roles_test.php");
+require_once("api_auth_test.php");
 require_once("approvals.php");
 require_once("approvals_test.php");
 require_once("backups.php");
-require_once("tool_maintenance_history.php");
+require_once("backups_test.php");
+require_once("tool_maintenance_data.php");
 require_once("tool_links.php");
 ?>

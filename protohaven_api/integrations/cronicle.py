@@ -66,7 +66,7 @@ class JobResult:
 class CronicleClient:
     """Minimal Cronicle API client."""
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments
         self,
         base_url: str,
         api_key: str,
@@ -111,16 +111,26 @@ class CronicleClient:
         """Fetch the full Cronicle event schedule."""
         return self._get("/api/app/get_schedule/v1")
 
-    def run_event(self, event_id: str, image: str, params: dict[str, Any]) -> list[str]:
-        """Start a Cronicle event and return its job IDs."""
+    def run_event(
+        self, event_id: str, image: str | None, params: dict[str, Any]
+    ) -> list[str]:
+        """Start a Cronicle event and return its job IDs.
+
+        When ``image`` is provided, the Cronicle docker plugin will use it
+        for this run. When omitted, Cronicle keeps whatever image is already
+        configured on the event.
+        """
+        run_params = dict(params)
+        if image:
+            # The Cronicle docker plugin reads the image name from the
+            # uppercase IMAGE job param. Put it last so it always wins over
+            # any IMAGE param already configured on the event.
+            run_params["IMAGE"] = image
         data = {
             "id": event_id,
             "retries": 0,
             "timeout": self.job_timeout,
-            # The Cronicle docker plugin reads the image name from the
-            # uppercase IMAGE job param. Put it last so it always wins over
-            # any IMAGE param already configured on the event.
-            "params": {**params, "IMAGE": image},
+            "params": run_params,
         }
         rep = self._post("/api/app/run_event/v2", data)
         if "ids" not in rep:
@@ -147,7 +157,7 @@ class CronicleClient:
         return str(rep)
 
     def run_and_fetch_logs(
-        self, event_id: str, image: str, params: dict[str, Any]
+        self, event_id: str, image: str | None, params: dict[str, Any]
     ) -> JobResult:
         """Run an event, wait for completion, and fetch all job logs."""
         job_ids = self.run_event(event_id, image, params)

@@ -28,15 +28,6 @@ def _eb_naive_local_utc_timestr(d: datetime.datetime) -> str:
     return d.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def is_valid_id(evt_id: EventbriteID) -> bool:
-    """Eventbrite IDs are massive versus Neon IDs; we can use this to determine whether
-    an arbitrary event ID is from Eventbrite"""
-    try:
-        return int(evt_id) >= 375402919237
-    except (ValueError, TypeError):
-        return False
-
-
 def fetch_events(
     include_ticketing=True,
     status="live",
@@ -164,7 +155,7 @@ def _utcfmt(d: datetime.datetime) -> str:
     )
 
 
-def create_event(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def create_event(  # pylint: disable=too-many-arguments
     name: str,
     sessions: list[Interval],
     summary: str | None = None,
@@ -330,7 +321,7 @@ def delete_event_unsafe(event_id: EventbriteID):
     Note that per the API reference,
     "To delete an Event, the Event must not have any pending or completed orders."
     """
-    url = f"/events/{event_id}"
+    url = f"/events/{event_id}/"
     return get_connector().eventbrite_request("DELETE", url)
 
 
@@ -443,7 +434,7 @@ def fetch_attendees(event_id: EventbriteID, raw: bool = False) -> Iterable[Atten
         params["continuation"] = rep["pagination"]["continuation"]
 
 
-def register_attendee(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def register_attendee(  # pylint: disable=too-many-arguments
     event_id: EventbriteID,
     ticket_class_id: str,
     first_name: str,

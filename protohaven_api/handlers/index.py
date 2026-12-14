@@ -13,7 +13,7 @@ from flask_sock import Sock
 from protohaven_api.automation.classes import events as eauto
 from protohaven_api.automation.membership import sign_in
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
-from protohaven_api.integrations import airtable, booked, mqtt, neon
+from protohaven_api.integrations import booked, mqtt, neon
 from protohaven_api.integrations.data.neon import CustomField
 from protohaven_api.integrations.models import Event, Member
 from protohaven_api.integrations.neon_base import set_custom_fields
@@ -96,20 +96,39 @@ def welcome_logo():
 
 def welcome_sock(ws):
     """Websocket for handling front desk sign-in process. Status is reported back periodically"""
-    data = json.loads(ws.receive())
+
+    def _send_error_result():
+        """Send a terminal response so the kiosk doesn't wait forever."""
+        result = sign_in.result_base()
+        result["notfound"] = True
+        try:
+            ws.send(json.dumps(result))
+        except Exception:  # pylint: disable=broad-exception-caught
+            log.exception("Failed to send welcome sign-in error response")
+        return result
+
+    try:
+        data = json.loads(ws.receive())
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to parse welcome sign-in request")
+        return _send_error_result()
 
     def _send(msg, pct):
         ws.send(json.dumps({"msg": msg, "pct": pct}))
 
-    if data["person"] == "member":
-        result = sign_in.as_member(data, _send)
-    else:  # if data["person"] == "guest":
-        result = sign_in.as_guest(data)
+    try:
+        if data["person"] == "member":
+            result = sign_in.as_member(data, _send)
+        else:  # if data["person"] == "guest":
+            result = sign_in.as_guest(data)
 
-    if result.get("status") == "Active":
-        mqtt.notify_member_signed_in(result.get("neon_id"))
-    ws.send(json.dumps(result))
-    return result
+        if result.get("status") == "Active":
+            mqtt.notify_member_signed_in(result.get("neon_id"))
+        ws.send(json.dumps(result))
+        return result
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception("Error processing welcome sign-in")
+        return _send_error_result()
 
 
 def welcome_neon_ws(ws):  # pylint: disable=too-many-statements
@@ -141,9 +160,28 @@ def welcome_neon_ws(ws):  # pylint: disable=too-many-statements
         log.debug(f"NFC heartbeat received: {data}")
 
     def handle_nfc_written(topic: str, data: dict):
-        """Handle NFC enrollment result: forward to frontend AND update Neon"""
+        """Handle NFC enrollment result: forward to frontend AND update Neon.
+
+        If the Neon update fails, tell the frontend so the member is not left
+        thinking their tag was enrolled when the write was not persisted.
+        """
         handle_message(topic, data)
-        _store_nfc_write_info(data)
+        if not _store_nfc_write_info(data):
+            try:
+                ws.send(
+                    json.dumps(
+                        {
+                            "type": "nfc_enroll_error",
+                            "message": (
+                                "NFC tag was read, but the server could not "
+                                "save it to Neon. Please see staff for help."
+                            ),
+                            "data": data,
+                        }
+                    )
+                )
+            except Exception:  # pylint: disable=broad-exception-caught
+                log.exception("Failed to send NFC enrollment error to client")
 
     def send_status():
         """Send NFC/MQTT connection status to the client"""
@@ -228,22 +266,66 @@ def acknowledge_announcements():
     return {"status": "OK"}
 
 
-@page.route("/welcome/survey_response", methods=["POST"])
-def survey_response():
-    """Set the acknowledgement date to `now` so prior announcements
-    are no longer displayed"""
-    data = request.json
+@page.route("/welcome/recommendations_opt_out", methods=["POST"])
+def recommendations_opt_out():
+    """Opt the signing-in member out of future class recommendations.
 
-    neon_id = None
-    m = list(neon.search_members_by_email(data["email"]))
-    if len(m) != 0:
-        neon_id = m[0].neon_id
-    status, content = airtable.insert_simple_survey_response(
-        data["rec_id"], data["email"], neon_id, data["response"]
-    )
-    if status != 200:
-        log.error(f"Survey response error {status}: {content}")
-    return Response(json.dumps({"status": status}), status=status)
+    Writes ``opted out YYYY-MM-DD`` to the member's Sign In Recommendations
+    custom field and updates AccountCache so the kiosk does not show more
+    recommendations while the Neon cache is still warm.
+    """
+    data = request.json or {}
+    email = str(data.get("email", "") or "").strip()
+    neon_id = str(data.get("neon_id", "") or "").strip()
+    if not neon_id and not email:
+        return Response("email or neon_id is required", status=400)
+
+    value = "opted out " + tznow().strftime("%Y-%m-%d")
+    if not neon_id:
+        accounts = neon.cached_get(email) or {}
+        members = [m for m in accounts.values() if m.neon_id != m.company_id]
+        if not members:
+            raise KeyError("Member not found")
+        neon_id = members[0].neon_id
+        email = members[0].email or email
+
+    neon.set_sign_in_recommendations(neon_id, value)
+    try:
+        neon.cache_sign_in_recommendations(email, neon_id, value)
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to update cached sign-in recommendations")
+    return {"status": "OK"}
+
+
+@page.route("/welcome/recommendations_opt_in", methods=["POST"])
+def recommendations_opt_in():
+    """Clear the recommendation opt-out state for the signing-in member.
+
+    Writes a JSON state with ``opted_out=false`` so recommendation
+    suppression is removed while keeping the field non-empty for the cache
+    server update path.
+    """
+    data = request.json or {}
+    email = str(data.get("email", "") or "").strip()
+    neon_id = str(data.get("neon_id", "") or "").strip()
+    if not neon_id and not email:
+        return Response("email or neon_id is required", status=400)
+
+    value = '{"opted_out": false}'
+    if not neon_id:
+        accounts = neon.cached_get(email) or {}
+        members = [m for m in accounts.values() if m.neon_id != m.company_id]
+        if not members:
+            raise KeyError("Member not found")
+        neon_id = members[0].neon_id
+        email = members[0].email or email
+
+    neon.set_sign_in_recommendations(neon_id, value)
+    try:
+        neon.cache_sign_in_recommendations(email, neon_id, value)
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to update cached sign-in recommendations")
+    return {"status": "OK"}
 
 
 @page.route("/member/enroll_nfc", methods=["POST"])
@@ -267,13 +349,18 @@ def member_enroll_nfc():
     log.info(f"Initiating NFC enrollment for neon_id={neon_id}, email={email}")
 
     mqtt_client = mqtt.get()
-    if not mqtt_client:
+    if not mqtt_client or not mqtt_client.c.is_connected():
         return Response("MQTT client not available", status=503)
 
-    mqtt_client.c.publish(
-        nfc_enroll_topic,
-        json.dumps({"neon_id": neon_id, "email": email}),
-    )
+    try:
+        mqtt_client.c.publish(
+            nfc_enroll_topic,
+            json.dumps({"neon_id": neon_id, "email": email}),
+        )
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to publish NFC enrollment request")
+        return Response("Failed to publish NFC enrollment request", status=503)
+
     log.info(f"Published enrollment request to {nfc_enroll_topic}")
 
     return {"status": "ok", "message": "Enrollment initiated"}
@@ -294,7 +381,7 @@ def _store_nfc_write_info(data: dict):
 
     if not neon_id or not timestamp or not nfc_id:
         log.error(f"Invalid nfc_written payload (missing fields): {data}")
-        return
+        return False
 
     log.info(
         f"Processing NFC enrollment: neon_id={neon_id}, "
@@ -316,8 +403,10 @@ def _store_nfc_write_info(data: dict):
             (CustomField.NFC_TOKEN_IDS, json.dumps(existing_tokens)),
         )
         log.info(f"Updated NFC Token IDs for neon_id={neon_id}: {existing_tokens}")
+        return True
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.error(f"Failed to update NFC Token IDs for neon_id={neon_id}: {e}")
+        return False
 
 
 @page.route("/class_listing", methods=["GET"])

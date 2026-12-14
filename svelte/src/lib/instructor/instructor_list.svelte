@@ -74,6 +74,12 @@
 	let enrollment_map: Record<string, string> = {};
 	let without_capabilities: string[] = [];
 	let without_enrollment: InstructorCapability[] = [];
+	let private_instruction_filter = '';
+	let private_instruction_options: string[] = [];
+	let visible_capabilities: InstructorCapability[] = [];
+	let editing_notes_for: string | null = null;
+	let notes_draft = '';
+	let saving_notes = false;
 
 	// Debounced search function
 	const debouncedSearch = debounce(() => {
@@ -116,6 +122,29 @@
 		without_enrollment = next_capabilities.filter(
 			(c) => !c.neon_id || !next_enrollment_map[c.neon_id]
 		);
+	}
+
+	$: {
+		const names = new Set<string>();
+		for (const inst of capabilities) {
+			for (const name of inst.private_instruction_names || []) {
+				names.add(name);
+			}
+		}
+		private_instruction_options = Array.from(names).sort((a, b) =>
+			a.toLowerCase().localeCompare(b.toLowerCase())
+		);
+		if (
+			private_instruction_filter &&
+			!private_instruction_options.includes(private_instruction_filter)
+		) {
+			private_instruction_filter = '';
+		}
+		visible_capabilities = private_instruction_filter
+			? capabilities.filter((inst) =>
+					(inst.private_instruction_names || []).includes(private_instruction_filter)
+				)
+			: capabilities;
 	}
 
 	function search_neon_accounts() {
@@ -195,6 +224,40 @@
 			})
 			.finally(() => {
 				enrolling = false;
+			});
+	}
+	function start_edit_notes(inst: InstructorCapability) {
+		editing_notes_for = inst.id;
+		notes_draft = inst.notes || '';
+	}
+
+	function cancel_edit_notes() {
+		editing_notes_for = null;
+		notes_draft = '';
+	}
+
+	function save_notes(inst: InstructorCapability) {
+		saving_notes = true;
+		post('/instructor/notes', {
+			id: inst.id,
+			notes: notes_draft
+		})
+			.then(() => {
+				capabilities = capabilities.map((c) =>
+					c.id === inst.id ? { ...c, notes: notes_draft } : c
+				);
+				editing_notes_for = null;
+				toast_msg = {
+					color: 'success',
+					msg: `Notes updated for ${inst.name}.`,
+					title: 'Notes saved'
+				};
+			})
+			.catch((error) => {
+				toast_msg = handleApiError(error, 'save instructor notes');
+			})
+			.finally(() => {
+				saving_notes = false;
 			});
 	}
 </script>
@@ -409,6 +472,22 @@
 				</p>
 			</div>
 
+			<div class="my-3 d-flex align-items-center">
+				<label class="me-2" for="private-instruction-filter">Filter by private instruction:</label>
+				<Input
+					id="private-instruction-filter"
+					type="select"
+					class="w-auto"
+					bind:value={private_instruction_filter}
+					aria-label="Filter by private instruction clearance"
+				>
+					<option value="">All clearances</option>
+					{#each private_instruction_options as name}
+						<option value={name}>{name}</option>
+					{/each}
+				</Input>
+			</div>
+
 			<Table responsive striped hover>
 				<thead>
 					<tr>
@@ -418,12 +497,14 @@
 						<th>Active</th>
 						<th>Paperwork</th>
 						<th>Classes</th>
+						<th>Private Instruction</th>
+						<th>Notes</th>
 						<th>Actions</th>
 						<th></th>
 					</tr>
 				</thead>
 				<tbody>
-					{#each capabilities as inst}
+					{#each visible_capabilities as inst}
 						<tr class:table-warning={!is_enrolled(inst.neon_id)}>
 							<td>
 								{inst.name}
@@ -463,6 +544,63 @@
 									</div>
 								{:else}
 									—
+								{/if}
+							</td>
+							<td>
+								{#if (inst.private_instruction_names || []).length > 0}
+									<div style="display: flex; flex-wrap: wrap; gap: 4px;">
+										{#each inst.private_instruction_names || [] as name}
+											<Badge color="info" pill>{name}</Badge>
+										{/each}
+									</div>
+								{:else}
+									—
+								{/if}
+							</td>
+							<td style="max-width: 240px;">
+								{#if editing_notes_for === inst.id}
+									<div class="d-flex flex-column">
+										<Input
+											type="textarea"
+											bind:value={notes_draft}
+											disabled={saving_notes}
+											aria-label={`Edit notes for ${inst.name}`}
+										/>
+										<div class="d-flex mt-1">
+											<Button
+												color="primary"
+												size="sm"
+												on:click={() => save_notes(inst)}
+												disabled={saving_notes}
+												aria-label={`Save notes for ${inst.name}`}
+											>
+												Save
+											</Button>
+											<Button
+												color="secondary"
+												size="sm"
+												on:click={cancel_edit_notes}
+												disabled={saving_notes}
+												class="ms-1"
+												aria-label={`Cancel editing notes for ${inst.name}`}
+											>
+												Cancel
+											</Button>
+										</div>
+									</div>
+								{:else}
+									<div style="white-space: pre-wrap;">{inst.notes || '—'}</div>
+									{#if admin}
+										<Button
+											color="link"
+											size="sm"
+											on:click={() => start_edit_notes(inst)}
+											disabled={saving_notes}
+											aria-label={`Edit notes for ${inst.name}`}
+										>
+											Edit
+										</Button>
+									{/if}
 								{/if}
 							</td>
 							<td>

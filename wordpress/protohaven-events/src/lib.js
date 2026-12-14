@@ -44,6 +44,70 @@ export function get_event_tickets(event_id) {
 	});
 }
 
+export const ET_TIME_ZONE = 'America/New_York';
+
+function timeZoneOffset(date, timeZone) {
+	const parts = new Intl.DateTimeFormat('en-US', {
+		timeZone,
+		year: 'numeric',
+		month: '2-digit',
+		day: '2-digit',
+		hour: '2-digit',
+		minute: '2-digit',
+		second: '2-digit',
+		hour12: false,
+	}).formatToParts(date);
+	const get = (type) => Number(parts.find((p) => p.type === type)?.value);
+	const asUTC = Date.UTC(
+		get('year'),
+		get('month') - 1,
+		get('day'),
+		get('hour'),
+		get('minute'),
+		get('second'),
+	);
+	return asUTC - date.getTime();
+}
+
+export function dateFromInputValue(value, timeZone = ET_TIME_ZONE) {
+	if (!value) {
+		return null;
+	}
+	// `<input type="date">` returns `yyyy-mm-dd`. Parse it as midnight
+	// in the configured timezone (Eastern) instead of the browser's local
+	// timezone, so filtering matches the dates shown on event listings.
+	const m = String(value).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+	if (!m) {
+		return new Date(value.replace(/-/g, '/'));
+	}
+	const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+	const midnightUTCGuess = Date.UTC(year, month - 1, day, 0, 0, 0);
+	const offset = timeZoneOffset(new Date(midnightUTCGuess), timeZone);
+	return new Date(Date.UTC(year, month - 1, day, 0, 0, 0) - offset);
+}
+
+export function dateEndFromInputValue(value, timeZone = ET_TIME_ZONE) {
+	const start = dateFromInputValue(value, timeZone);
+	if (!start) {
+		return null;
+	}
+	const m = String(value).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+	if (!m) {
+		return start;
+	}
+	// The next Eastern midnight (computed as a date in the same zone,
+	// accounting for DST) is exclusive; subtract 1ms so the filter includes
+	// events at 23:59:59.999 on the selected date.
+	const nextDayUTC = new Date(
+		Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1),
+	);
+	const nextStart = dateFromInputValue(
+		nextDayUTC.toISOString().slice(0, 10),
+		timeZone,
+	);
+	return new Date(nextStart.getTime() - 1);
+}
+
 async function fetchEventsOnce() {
 	let url = `/?rest_route=/protohaven-events-plugin-api/v1/events`;
 	if (typeof window !== 'undefined' && window.location.search.includes('nocache=1')) {
@@ -87,7 +151,7 @@ export const LEVELS = [
 	[110, "Beginner Project"],
 	[100, "Beginner Skills"],
 ];
-function extraFromName(name) {
+export function extraFromName(name) {
 	// Regex captures area, level, name, and optional paren suffix e.g.
 	// Graphics 111: Printed Mugs (Dye Sublimation Clearance)
 	// -> ["Graphics ", "111", "Printed Mugs ", "Dye Sublimation Clearance"]
@@ -103,7 +167,7 @@ function extraFromName(name) {
 		return {area: "Special Event", level: null, title: name};
 	}
 
-	const level = m[2] && parseInt(m[2]);
+	const level = m[2] ? parseInt(m[2]) : null;
 	let levelDesc = "";
 	if (level) {
 		for (let l of LEVELS) {
@@ -135,16 +199,20 @@ function parseDesc(desc) {
 	let doc = document.createElement('div');
 	doc.innerHTML = desc;
 	let imgElem = doc.getElementsByTagName('img');
+	const text = doc.innerText || doc.textContent || '';
 	return {
 		img: (imgElem.length !== 0) ? imgElem[0].src : null,
-		desc: doc.innerText.substr(0,140),
+		desc: text.substr(0,140),
 		features: getFeatures(doc),
 	};
 }
 
-export function process(events, classes, areas, levels) {
+export function process(events, classes, areas, levels, now = new Date()) {
 	for (let e of events) {
 		if (e.name.startsWith("Private Instruction Session")) {
+			continue;
+		}
+		if (new Date(e.start) < now) {
 			continue;
 		}
 		let c = classes[e.name] || {
@@ -199,6 +267,7 @@ export function process(events, classes, areas, levels) {
 		c.times[e.id] = {
 			d0: new Date(e.start),
 			d1: new Date(e.end),
+			humanized_start: e.humanized_start || null,
 			capacity: e.capacity,
 			url: e.url,
 			sold: null,

@@ -165,6 +165,11 @@ class PHClient(discord.Client):
                     "ref": message.jump_url,
                     "created_at": message.created_at,
                     "author": message.author.display_name,
+                    "author_name": message.author.name,
+                    "author_id": message.author.id,
+                    "author_roles": [
+                        r.name for r in getattr(message.author, "roles", [])
+                    ],
                     "content": message.content,
                     "images": images,
                     "videos": videos,

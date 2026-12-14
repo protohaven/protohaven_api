@@ -11,6 +11,13 @@ from protohaven_api.rbac import set_rbac
 from protohaven_api.testing import MatchStr, d, fixture_client, setup_session
 
 
+@pytest.fixture(autouse=True)
+def clear_forecast_cache():
+    tl._forecast_cache.clear()
+    yield
+    tl._forecast_cache.clear()
+
+
 @pytest.fixture()
 def tech_client(client):
     setup_session(client, [Role.SHOP_TECH])
@@ -120,25 +127,85 @@ def test_techs_forecast_unprivileged(mocker, client):
     resp = client.get("/techs/forecast")
     assert resp.status_code == 200
     mock_generate.assert_called_once_with(
-        d(0), tl.DEFAULT_FORECAST_LEN, include_pii=False
+        d(0),
+        tl.DEFAULT_FORECAST_LEN,
+        include_pii=False,
+        include_contact_info=False,
     )
 
     # Test with date parameter
+    tl._forecast_cache.clear()
     mock_generate.reset_mock()
     client.get("/techs/forecast?date=" + d(0).isoformat())
     mock_generate.assert_called_once_with(
-        d(0), tl.DEFAULT_FORECAST_LEN, include_pii=False
+        d(0),
+        tl.DEFAULT_FORECAST_LEN,
+        include_pii=False,
+        include_contact_info=False,
     )
 
     # Test with custom days
+    tl._forecast_cache.clear()
     mock_generate.reset_mock()
     client.get("/techs/forecast?days=7")
-    mock_generate.assert_called_once_with(d(0), 7, include_pii=False)
+    mock_generate.assert_called_once_with(
+        d(0), 7, include_pii=False, include_contact_info=False
+    )
 
     # Test with invalid days
     resp = client.get("/techs/forecast?days=0")
     assert resp.status_code == 400
     assert b"Nonzero days required" in resp.data
+
+    # Test with excessive days
+    resp = client.get(f"/techs/forecast?days={tl.MAX_FORECAST_LEN + 1}")
+    assert resp.status_code == 400
+    assert b"must not exceed" in resp.data
+
+
+def test_techs_forecast_caches_identical_requests(mocker, client):
+    """Identical forecast requests reuse the TTL cache."""
+    mock_generate = mocker.patch.object(
+        tl.tauto, "generate", return_value={"calendar_view": []}
+    )
+    mocker.patch.object(tl, "tznow", return_value=d(0))
+
+    client.get("/techs/forecast")
+    client.get("/techs/forecast")
+
+    mock_generate.assert_called_once()
+
+
+def test_techs_forecast_cache_invalidated_on_override(mocker, tech_client):
+    """Saving an override invalidates the cached calendar."""
+    mock_generate = mocker.patch.object(
+        tl.tauto, "generate", return_value={"calendar_view": []}
+    )
+    mocker.patch.object(tl, "tznow", return_value=d(0))
+    mocker.patch.object(tl.airtable, "get_forecast_override", return_value=None)
+    mocker.patch.object(
+        tl.airtable, "set_forecast_override", return_value=(200, "Success")
+    )
+    mocker.patch.object(tl.comms, "send_discord_message")
+
+    tech_client.get("/techs/forecast")
+    assert mock_generate.call_count == 1
+
+    rep = tech_client.post(
+        "/techs/forecast/override",
+        json={
+            "fullname": "John Doe",
+            "date": "2025-01-01",
+            "ap": "AM",
+            "techs": ["Tech1"],
+            "orig": [],
+            "received_at": "2025-01-01T12:00:00.000Z",
+        },
+    )
+    assert rep.status_code == 200
+
+    tech_client.get("/techs/forecast")
+    assert mock_generate.call_count == 2
 
 
 def test_techs_forecast_as_tech(mocker, tech_client):
@@ -165,7 +232,10 @@ def test_techs_forecast_as_tech(mocker, tech_client):
     mocker.patch.object(tl, "tznow", return_value=d(0))
     resp = tech_client.get("/techs/forecast")
     mock_generate.assert_called_once_with(
-        d(0), tl.DEFAULT_FORECAST_LEN, include_pii=True
+        d(0),
+        tl.DEFAULT_FORECAST_LEN,
+        include_pii=True,
+        include_contact_info=False,
     )
     assert resp.json["calendar_view"][0] == {
         "AM": {"people": ["John Doe", "Jane Smith"]},
@@ -173,83 +243,38 @@ def test_techs_forecast_as_tech(mocker, tech_client):
     }
 
 
-def test_techs_event_registration_success_register(tech_client, mocker):
-    """Test successful registration"""
-    member = mocker.MagicMock(
-        fname="First", lname="Last", email="a@b.com", name="First Last"
-    )
-    mocker.patch.object(tl.neon_base, "fetch_account", return_value=member)
-    mocker.patch.object(tl.comms, "send_discord_message")
-    m = mocker.MagicMock(
-        capacity=6,
-        start_date=d(0),
-        single_registration_ticket_id="test_ticket",
-        ticket_options=[{"id": "test_ticket", "price": 0}],
-    )
-    m.name = "Event Name"
-    m.attendee_count = 1
-    mocker.patch.object(tl.eauto, "fetch_event", return_value=m)
-    mocker.patch.object(
-        tl.eventbrite, "register_attendee", return_value={"key": "value"}
-    )
-    assert tech_client.post(
+def test_techs_event_registration_rejects_unregister(tech_client, mocker):
+    """Unregister is no longer supported"""
+    mock_generate = mocker.patch.object(tl.eventbrite, "generate_discount_code")
+
+    rep = tech_client.post(
         "/techs/event",
         json={
-            "event_id": "test_event",
-            "ticket_id": "test_ticket",
-            "action": "register",
-        },
-    ).json == {"key": "value"}
-    tl.eventbrite.register_attendee.assert_called_once_with(
-        "test_event", "test_ticket", "First", "Last", "a@b.com", discount_code=None
-    )
-    tl.comms.send_discord_message.assert_has_calls(
-        [
-            mocker.call(MatchStr("5 seat"), "#instructors", blocking=False),
-            mocker.call(MatchStr("5 seat"), "#techs", blocking=False),
-        ]
-    )
-
-
-def test_techs_event_registration_success_unregister(tech_client, mocker):
-    """Test successful unregistration"""
-    member = mocker.MagicMock(
-        fname="First", lname="Last", email="a@b.com", name="First Last"
-    )
-    mocker.patch.object(tl.neon_base, "fetch_account", return_value=member)
-    mocker.patch.object(tl.comms, "send_discord_message")
-    m = mocker.MagicMock(capacity=6, start_date=d(0))
-    m.name = "Event Name"
-    m.attendee_count = 1
-    mocker.patch.object(tl.eauto, "fetch_event", return_value=m)
-    mocker.patch.object(
-        tl.eventbrite, "cancel_attendee_order", return_value={"status": "ok"}
-    )
-    assert tech_client.post(
-        "/techs/event",
-        json={
-            "event_id": "test_event",
+            "event_id": "375402919237",
             "ticket_id": "test_ticket",
             "action": "unregister",
         },
-    ).json == {"status": "ok"}
-    tl.eventbrite.cancel_attendee_order.assert_called_once_with("test_event", "a@b.com")
-    tl.comms.send_discord_message.assert_has_calls(
-        [
-            mocker.call(MatchStr("5 seat"), "#instructors", blocking=False),
-            mocker.call(MatchStr("5 seat"), "#techs", blocking=False),
-        ]
     )
 
+    assert rep.status_code == 400
+    mock_generate.assert_not_called()
 
-def test_techs_event_registration_missing_args(tech_client):
+
+def test_techs_event_registration_missing_args(tech_client, mocker):
     """Test registration with missing arguments"""
+    mock_generate = mocker.patch.object(tl.eventbrite, "generate_discount_code")
     assert tech_client.post("/techs/event", json={}).status_code == 400
+    mock_generate.assert_not_called()
 
 
 def test_techs_forecast_override_post(mocker, tech_client):
     mocker.patch.object(
         tl.airtable, "set_forecast_override", return_value=(200, "Success")
+    )
+    mocker.patch.object(
+        tl.airtable,
+        "get_forecast_override",
+        return_value=("123", "2023-10-01T00:00:00.000Z"),
     )
     mocker.patch.object(tl.comms, "send_discord_message")
     response = tech_client.post(
@@ -262,6 +287,7 @@ def test_techs_forecast_override_post(mocker, tech_client):
             "techs": ["Tech1", "Tech2"],
             "orig": ["Tech1"],
             "email": "john.doe@example.com",
+            "received_at": "2023-10-01T12:00:00.000Z",
         },
     )
     assert response.status_code == 200
@@ -282,6 +308,11 @@ def test_techs_forecast_override_post(mocker, tech_client):
 
 def test_techs_forecast_override_delete(mocker, tech_client):
     mocker.patch.object(tl.airtable, "delete_forecast_override", return_value="Deleted")
+    mocker.patch.object(
+        tl.airtable,
+        "get_forecast_override",
+        return_value=("123", "2023-10-01T00:00:00.000Z"),
+    )
     mocker.patch.object(tl.comms, "send_discord_message")
     response = tech_client.delete(
         "/techs/forecast/override",
@@ -292,6 +323,7 @@ def test_techs_forecast_override_delete(mocker, tech_client):
             "ap": "AM",
             "techs": ["Tech3"],
             "orig": ["Tech1", "Tech2"],
+            "received_at": "2023-10-01T12:00:00.000Z",
         },
     )
     assert response.status_code == 200
@@ -299,6 +331,102 @@ def test_techs_forecast_override_delete(mocker, tech_client):
     tl.comms.send_discord_message.assert_called_once_with(
         MatchStr("Tech1, Tech2"), "#techs", blocking=False
     )
+
+
+def test_techs_forecast_override_post_rejects_stale_edit(mocker, tech_client):
+    """Submitting an override fails if the shift was edited after the client loaded it"""
+    mocker.patch.object(
+        tl.airtable,
+        "get_forecast_override",
+        return_value=("123", "2023-10-01T13:00:00.000Z"),
+    )
+    set_override = mocker.patch.object(tl.airtable, "set_forecast_override")
+
+    response = tech_client.post(
+        "/techs/forecast/override",
+        json={
+            "id": "123",
+            "fullname": "John Doe",
+            "date": "2023-10-01",
+            "ap": "AM",
+            "techs": ["Tech1"],
+            "orig": [],
+            "email": "john.doe@example.com",
+            "received_at": "2023-10-01T12:00:00.000Z",
+        },
+    )
+
+    assert response.status_code == 409
+    set_override.assert_not_called()
+
+
+def test_techs_forecast_override_post_rejects_new_override_created_after_load(
+    mocker, tech_client
+):
+    """A new override created while the modal was open must block the stale save"""
+    mocker.patch.object(
+        tl.airtable,
+        "get_forecast_override",
+        return_value=("new", "2023-10-01T12:30:00.000Z"),
+    )
+    set_override = mocker.patch.object(tl.airtable, "set_forecast_override")
+
+    response = tech_client.post(
+        "/techs/forecast/override",
+        json={
+            "fullname": "John Doe",
+            "date": "2023-10-01",
+            "ap": "AM",
+            "techs": ["Tech1"],
+            "orig": [],
+            "email": "john.doe@example.com",
+            "received_at": "2023-10-01T12:00:00.000Z",
+        },
+    )
+
+    assert response.status_code == 409
+    set_override.assert_not_called()
+
+
+def test_techs_forecast_override_delete_rejects_deleted_override(mocker, tech_client):
+    """Reverting an override fails if it was deleted while the modal was open"""
+    mocker.patch.object(tl.airtable, "get_forecast_override", return_value=None)
+    delete_override = mocker.patch.object(tl.airtable, "delete_forecast_override")
+
+    response = tech_client.delete(
+        "/techs/forecast/override",
+        json={
+            "id": "123",
+            "fullname": "John Doe",
+            "date": "2023-10-01",
+            "ap": "AM",
+            "orig": ["Tech1"],
+            "received_at": "2023-10-01T12:00:00.000Z",
+        },
+    )
+
+    assert response.status_code == 409
+    delete_override.assert_not_called()
+
+
+def test_techs_forecast_override_requires_received_at(mocker, tech_client):
+    """Submitting an override without the client receive timestamp is rejected"""
+    set_override = mocker.patch.object(tl.airtable, "set_forecast_override")
+
+    response = tech_client.post(
+        "/techs/forecast/override",
+        json={
+            "fullname": "John Doe",
+            "date": "2023-10-01",
+            "ap": "AM",
+            "techs": ["Tech1"],
+            "orig": [],
+            "email": "john.doe@example.com",
+        },
+    )
+
+    assert response.status_code == 400
+    set_override.assert_not_called()
 
 
 def test_techs_backfill_events(mocker, tech_client):
@@ -387,7 +515,7 @@ def test_techs_backfill_events(mocker, tech_client):
 
 
 def test_techs_backfill_events_admin_attendee_details(mocker, lead_client):
-    """Admins receive Eventbrite attendee name/email without Neon IDs"""
+    """Admins receive Eventbrite attendee details joined with Neon membership and roles"""
     m = mocker.MagicMock(
         event_id="123",
         in_blocklist=lambda: False,
@@ -409,14 +537,101 @@ def test_techs_backfill_events_admin_attendee_details(mocker, lead_client):
     mocker.patch.object(tl.eauto, "fetch_upcoming_events", return_value=[m])
     mocker.patch.object(tl, "tznow", return_value=d(-1, 10))
     mocker.patch.object(tl, "am_lead_role", return_value=True)
+    mocker.patch.object(
+        tl.neon,
+        "cached_get",
+        return_value={
+            "123": mocker.MagicMock(
+                account_current_membership_status="Active",
+                roles=[{"name": "Shop Tech"}, {"name": "Instructor"}],
+            )
+        },
+    )
 
     response = lead_client.get("/techs/events")
     assert response.status_code == 200
     assert response.json["events"][0]["attendee_details"] == [
-        {"name": "Foo Bar", "email": "a@b.com", "phone": "(412) 555-0100"}
+        {
+            "name": "Foo Bar",
+            "email": "a@b.com",
+            "phone": "(412) 555-0100",
+            "membership_status": "active",
+            "roles": ["Instructor", "Shop Tech"],
+        }
     ]
     assert response.json["events"][0]["attendees"] == []
     assert response.json["events"][0]["attendee_emails"] == ["a@b.com"]
+
+
+def test_neon_info_for_attendee_active_with_roles(mocker):
+    """Active Neon accounts contribute status and deduped role names"""
+    attendee = mocker.MagicMock(valid=True, email="a@b.com")
+    mocker.patch.object(
+        tl.neon,
+        "cached_get",
+        return_value={
+            "1": mocker.MagicMock(
+                account_current_membership_status="Active",
+                roles=[{"name": "Shop Tech"}, {"name": "Instructor"}],
+            ),
+            "2": mocker.MagicMock(
+                account_current_membership_status="Inactive",
+                roles=[{"name": "Shop Tech"}],
+            ),
+        },
+    )
+
+    assert tl._neon_info_for_attendee(attendee) == {
+        "membership_status": "active",
+        "roles": ["Instructor", "Shop Tech"],
+    }
+
+
+def test_neon_info_for_attendee_inactive_without_roles(mocker):
+    """Inactive Neon accounts report inactive and no roles"""
+    attendee = mocker.MagicMock(valid=True, email="a@b.com")
+    mocker.patch.object(
+        tl.neon,
+        "cached_get",
+        return_value={
+            "1": mocker.MagicMock(
+                account_current_membership_status="Inactive", roles=None
+            )
+        },
+    )
+
+    assert tl._neon_info_for_attendee(attendee) == {
+        "membership_status": "inactive",
+        "roles": [],
+    }
+
+
+def test_neon_info_for_attendee_missing_neon_account(mocker):
+    """Attendees without Neon accounts are shown as guests"""
+    attendee = mocker.MagicMock(valid=True, email="a@b.com")
+    mocker.patch.object(tl.neon, "cached_get", return_value={})
+
+    assert tl._neon_info_for_attendee(attendee) == {
+        "membership_status": "guest",
+        "roles": [],
+    }
+
+
+def test_neon_info_for_attendee_no_membership_status(mocker):
+    """Neon accounts with no membership status are shown as guests"""
+    attendee = mocker.MagicMock(valid=True, email="a@b.com")
+    mocker.patch.object(
+        tl.neon,
+        "cached_get",
+        return_value={
+            "1": mocker.MagicMock(account_current_membership_status=None, roles=[])
+        },
+    )
+
+    assert tl._neon_info_for_attendee(attendee) == {
+        "membership_status": "guest",
+        "roles": [],
+    }
 
 
 def test_techs_backfill_events_generic_shop_tech_cannot_register(mocker, client):
@@ -449,7 +664,7 @@ def test_techs_backfill_events_generic_shop_tech_cannot_register(mocker, client)
 def test_techs_event_registration_generic_shop_tech_rejected(mocker, tech_client):
     """The generic shop tech login cannot register for events."""
     mocker.patch.object(tl, "am_neon_id", return_value=True)
-    register = mocker.patch.object(tl.eventbrite, "register_attendee")
+    mock_generate = mocker.patch.object(tl.eventbrite, "generate_discount_code")
 
     rep = tech_client.post(
         "/techs/event",
@@ -457,15 +672,12 @@ def test_techs_event_registration_generic_shop_tech_rejected(mocker, tech_client
     )
 
     assert rep.status_code == 400
-    register.assert_not_called()
+    mock_generate.assert_not_called()
 
 
 def test_techs_event_registration_eventbrite_free(mocker, tech_client):
-    """Shop techs can register for a free Eventbrite ticket"""
+    """Shop techs are redirected to a free Eventbrite ticket checkout"""
     event_id = "375402919237"
-    member = mocker.MagicMock(fname="First", lname="Last", email="a@b.com")
-    member.name = "First Last"
-    mocker.patch.object(tl.neon_base, "fetch_account", return_value=member)
     mocker.patch.object(
         tl.eauto,
         "fetch_event",
@@ -474,36 +686,22 @@ def test_techs_event_registration_eventbrite_free(mocker, tech_client):
             ticket_options=[{"id": "tc_free", "name": "General Admission", "price": 0}],
         ),
     )
-    mocker.patch.object(
-        tl.eventbrite, "register_attendee", return_value={"status": "ok"}
-    )
-    mocker.patch.object(tl, "_notify_registration")
+    mock_generate = mocker.patch.object(tl.eventbrite, "generate_discount_code")
+    mock_register = mocker.patch.object(tl.eventbrite, "register_attendee")
 
     rep = tech_client.post(
         "/techs/event",
         json={"event_id": event_id, "ticket_id": None, "action": "register"},
     )
 
-    assert rep.json == {"status": "ok"}
-    tl.eventbrite.register_attendee.assert_called_once_with(
-        event_id,
-        "tc_free",
-        "First",
-        "Last",
-        "a@b.com",
-        discount_code=None,
-    )
-    tl._notify_registration.assert_called_once_with(
-        "First Last", "First Last", event_id, "register"
-    )
+    assert rep.json == {"redirect_url": f"https://www.eventbrite.com/e/{event_id}/"}
+    mock_generate.assert_not_called()
+    mock_register.assert_not_called()
 
 
 def test_techs_event_registration_eventbrite_paid_applies_discount(mocker, tech_client):
-    """Paid Eventbrite tickets get a 100% discount before creating the order"""
+    """Paid Eventbrite tickets get a short-lived 100% discount and checkout URL"""
     event_id = "375402919237"
-    member = mocker.MagicMock(fname="First", lname="Last", email="a@b.com")
-    member.name = "First Last"
-    mocker.patch.object(tl.neon_base, "fetch_account", return_value=member)
     mocker.patch.object(
         tl.eauto,
         "fetch_event",
@@ -515,134 +713,20 @@ def test_techs_event_registration_eventbrite_paid_applies_discount(mocker, tech_
         ),
     )
     mocker.patch.object(tl.eventbrite, "generate_discount_code", return_value="FREE100")
-    mocker.patch.object(
-        tl.eventbrite, "register_attendee", return_value={"status": "ok"}
-    )
-    mocker.patch.object(tl, "_notify_registration")
+    mock_register = mocker.patch.object(tl.eventbrite, "register_attendee")
 
     rep = tech_client.post(
         "/techs/event",
         json={"event_id": event_id, "ticket_id": None, "action": "register"},
     )
 
-    assert rep.json == {"status": "ok"}
+    assert rep.json == {
+        "redirect_url": f"https://www.eventbrite.com/e/{event_id}/?discount=FREE100"
+    }
     tl.eventbrite.generate_discount_code.assert_called_once_with(
-        event_id, percent_off=100
+        event_id, percent_off=100, expiration_hours=4
     )
-    tl.eventbrite.register_attendee.assert_called_once_with(
-        event_id,
-        "tc_paid",
-        "First",
-        "Last",
-        "a@b.com",
-        discount_code="FREE100",
-    )
-
-
-def test_techs_event_registration_eventbrite_unregister(mocker, tech_client):
-    """Shop techs can unregister themselves from an Eventbrite event by email"""
-    event_id = "375402919237"
-    member = mocker.MagicMock(fname="First", lname="Last", email="a@b.com")
-    member.name = "First Last"
-    mocker.patch.object(tl.neon_base, "fetch_account", return_value=member)
-    mocker.patch.object(
-        tl.eventbrite, "cancel_attendee_order", return_value={"status": "ok"}
-    )
-    mocker.patch.object(tl, "_notify_registration")
-
-    rep = tech_client.post(
-        "/techs/event",
-        json={"event_id": event_id, "ticket_id": None, "action": "unregister"},
-    )
-
-    assert rep.json == {"status": "ok"}
-    tl.eventbrite.cancel_attendee_order.assert_called_once_with(event_id, "a@b.com")
-    tl._notify_registration.assert_called_once_with(
-        "First Last", "First Last", event_id, "unregister"
-    )
-
-
-def test_techs_event_registration_admin_unregister_by_email(mocker, lead_client):
-    """Admins can de-register Eventbrite attendees by email after tech verification"""
-    event_id = "375402919237"
-    target = Member.from_neon_search(
-        {
-            "First Name": "Target",
-            "Last Name": "Tech",
-            "API server role": "Shop Tech",
-        }
-    )
-    mocker.patch.object(tl.neon, "search_members_by_email", return_value=[target])
-    actor = mocker.MagicMock()
-    actor.name = "Admin Name"
-    mocker.patch.object(tl.neon_base, "fetch_account", return_value=actor)
-    mocker.patch.object(
-        tl.eventbrite, "cancel_attendee_order", return_value={"status": "ok"}
-    )
-    mocker.patch.object(tl, "_notify_registration")
-
-    rep = lead_client.post(
-        "/techs/event",
-        json={
-            "event_id": event_id,
-            "ticket_id": None,
-            "action": "unregister",
-            "attendee_email": " Tech@Example.com ",
-        },
-    )
-
-    assert rep.json == {"status": "ok"}
-    tl.neon.search_members_by_email.assert_called_once_with("tech@example.com")
-    tl.eventbrite.cancel_attendee_order.assert_called_once_with(
-        event_id, "tech@example.com"
-    )
-    tl._notify_registration.assert_called_once_with(
-        "Admin Name", "Target Tech", event_id, "unregister"
-    )
-
-
-def test_techs_event_registration_admin_unregister_rejects_non_tech(
-    mocker, lead_client
-):
-    """Admins cannot de-register an email that does not resolve to a tech"""
-    target = Member.from_neon_search({"First Name": "Public", "Last Name": "Attendee"})
-    mocker.patch.object(tl.neon, "search_members_by_email", return_value=[target])
-    cancel = mocker.patch.object(tl.eventbrite, "cancel_attendee_order")
-    notify = mocker.patch.object(tl, "_notify_registration")
-
-    rep = lead_client.post(
-        "/techs/event",
-        json={
-            "event_id": "375402919237",
-            "ticket_id": None,
-            "action": "unregister",
-            "attendee_email": "public@example.com",
-        },
-    )
-
-    assert rep.status_code == 400
-    cancel.assert_not_called()
-    notify.assert_not_called()
-
-
-def test_techs_event_registration_admin_unregister_requires_lead(mocker, tech_client):
-    """Non-lead techs cannot use the admin de-registration by email path"""
-    search = mocker.patch.object(tl.neon, "search_members_by_email")
-    cancel = mocker.patch.object(tl.eventbrite, "cancel_attendee_order")
-
-    rep = tech_client.post(
-        "/techs/event",
-        json={
-            "event_id": "375402919237",
-            "ticket_id": None,
-            "action": "unregister",
-            "attendee_email": "tech@example.com",
-        },
-    )
-
-    assert rep.status_code == 403
-    search.assert_not_called()
-    cancel.assert_not_called()
+    mock_register.assert_not_called()
 
 
 def test_techs_area_leads(mocker, tech_client):
@@ -757,7 +841,7 @@ def test_new_tech_event(mocker, lead_client):
     assert response.status_code == 401
     assert response.data.decode() == MatchStr("must be set to a valid date")
 
-    # Test invalid start time (outside business hours)
+    # Test start time outside business hours is allowed
     response = lead_client.post(
         "/techs/new_event",
         json={
@@ -767,8 +851,15 @@ def test_new_tech_event(mocker, lead_client):
             "capacity": 10,
         },
     )
-    assert response.status_code == 401
-    assert response.data.decode() == MatchStr("must be set to a valid date")
+    assert response.status_code == 200
+    assert mock_create_event.call_count == 2
+    mock_create_event.assert_called_with(
+        name=f"{tl.TECH_ONLY_PREFIX} Test Event",
+        sessions=[(d(0, 8), d(0, 10))],
+        summary="Tech-only event; created via api.protohaven.org/techs dashboard",
+        max_attendees=10,
+        published=False,
+    )
     # Test invalid capacity (negative)
     response = lead_client.post(
         "/techs/new_event",
@@ -890,7 +981,16 @@ def test_techs_members(mocker, tech_client):
 
 
 def test_techs_tool_state(mocker, client):
-    """Test fetching tool states"""
+    """Test fetching tool states with clearance code and reservable flags"""
+    mocker.patch.object(
+        tl.airtable,
+        "get_clearance_codes",
+        return_value=[
+            {"id": "cc1", "code": "3D", "name": "3D Printer"},
+            {"id": "cc2", "code": "MDP", "name": "Metal Drill Press"},
+            {"id": "cc3", "code": None, "name": "Blank"},
+        ],
+    )
     mocker.patch.object(
         tl.airtable,
         "get_tools",
@@ -898,24 +998,82 @@ def test_techs_tool_state(mocker, client):
             {
                 "fields": {
                     "Tool Name": "Tool1",
-                    "Name (from Shop Area)": "Area1",
-                    "Tool Code": "T1",
+                    "Name (from Shop Area)": ["Area1"],
+                    "Tool Code": " 3d1 ",
+                    "Reservable": True,
                 }
-            }
+            },
+            {
+                "fields": {
+                    "Tool Name": "Tool2",
+                    "Name (from Shop Area)": ["Area1"],
+                    "Tool Code": "MDP",
+                    "Reservable": False,
+                }
+            },
+            {
+                "fields": {
+                    "Tool Name": "Tool3",
+                    "Name (from Shop Area)": ["Area1"],
+                    "Tool Code": "HT1",
+                }
+            },
+            {
+                "fields": {
+                    "Tool Name": "Tool4",
+                    "Name (from Shop Area)": ["Area1"],
+                    "Tool Code": None,
+                }
+            },
         ],
     )
     response = client.get("/techs/tool_state")
     assert response.status_code == 200
     assert response.json == [
         {
-            "area": "Area1",
-            "code": "T1",
+            "area": ["Area1"],
+            "clearance_code": "3D",
+            "code": "3D1",
             "date": "",
             "message": "Unknown",
             "modified": 0,
             "name": "Tool1",
+            "reservable": True,
             "status": "Unknown",
-        }
+        },
+        {
+            "area": ["Area1"],
+            "clearance_code": "MDP",
+            "code": "MDP",
+            "date": "",
+            "message": "Unknown",
+            "modified": 0,
+            "name": "Tool2",
+            "reservable": False,
+            "status": "Unknown",
+        },
+        {
+            "area": ["Area1"],
+            "clearance_code": None,
+            "code": "HT1",
+            "date": "",
+            "message": "Unknown",
+            "modified": 0,
+            "name": "Tool3",
+            "reservable": False,
+            "status": "Unknown",
+        },
+        {
+            "area": ["Area1"],
+            "clearance_code": None,
+            "code": None,
+            "date": "",
+            "message": "Unknown",
+            "modified": 0,
+            "name": "Tool4",
+            "reservable": False,
+            "status": "Unknown",
+        },
     ]
 
 
@@ -980,8 +1138,21 @@ def test_techs_storage_subscriptions(mocker):
     )
     ws = mocker.MagicMock()
     tl.storage_sub_sock(ws)
-    resp = [json.loads(c.args[0]) for c in ws.send.mock_calls]
-    resp = [r for r in resp if "log_info" not in r]
+    messages = [json.loads(c.args[0]) for c in ws.send.mock_calls]
+    log_infos = [r["log_info"] for r in messages if "log_info" in r]
+    for expected in [
+        "Starting storage subscription fetch",
+        "Loaded Square subscription plans",
+        "Loaded Square customer directory",
+        "Loaded Square unpaid invoices",
+        "Loaded Airtable storage agreements",
+        "Fetched 1 plans, 1 customers, 1 unpaid invoices, and 0 Airtable agreements",
+        "Fetching Square subscriptions",
+        "Loaded 2 Square subscriptions",
+        "Done",
+    ]:
+        assert expected in log_infos
+    resp = [r for r in messages if "log_info" not in r]
     assert resp == [
         {
             "id": "111",
@@ -1281,6 +1452,79 @@ def test_techs_storage_subscriptions_airtable_agreement(mocker):
             "unpaid": [],
         }
     ]
+
+
+def test_techs_storage_subscriptions_airtable_agreement_missing_dates(mocker):
+    """Airtable agreements without dates are shown with Unknown dates"""
+    mocker.patch.object(tl, "am_lead_role", return_value=True)
+    mocker.patch.object(tl.sales, "get_subscription_plan_map", return_value={})
+    mocker.patch.object(tl.sales, "get_customer_name_map", return_value={})
+    mocker.patch.object(tl.sales, "get_unpaid_invoices_by_id", return_value=[])
+    mocker.patch.object(tl.sales, "get_subscriptions", return_value=[])
+    mocker.patch.object(
+        tl.airtable,
+        "get_storage_agreements",
+        return_value=[
+            {
+                "id": "ag1",
+                "Start Date": None,
+                "End Date": None,
+                "Name": "Storage Agreement",
+                "Email": "sa@example.com",
+                "Storage ID": "S1",
+                "Type": "Cage",
+                "Details": "top row",
+            }
+        ],
+    )
+
+    ws = mocker.MagicMock()
+    tl.storage_sub_sock(ws)
+    resp = [json.loads(c.args[0]) for c in ws.send.mock_calls]
+    resp = [r for r in resp if "log_info" not in r]
+    assert resp == [
+        {
+            "id": "ag1",
+            "status": "ACTIVE",
+            "created_at": "",
+            "start_date": "Unknown",
+            "charged_through_date": "Unknown",
+            "monthly_billing_anchor_date": "unknown",
+            "customer": "Storage Agreement",
+            "email": "sa@example.com",
+            "plan": "Non-Square Agreement",
+            "price": 0,
+            "membership_status": "N/A",
+            "note": json.dumps(
+                {
+                    "storage_id": "S1",
+                    "storage_type": "Cage",
+                    "storage_detail": "top row",
+                }
+            ),
+            "unpaid": [],
+        }
+    ]
+
+
+def test_techs_storage_subscriptions_fetch_error(mocker):
+    """Storage subscription fetch errors are sent to the websocket client"""
+    mocker.patch.object(tl, "am_lead_role", return_value=True)
+    mocker.patch.object(
+        tl.sales,
+        "get_subscription_plan_map",
+        side_effect=RuntimeError("boom"),
+    )
+    mocker.patch.object(tl.sales, "get_customer_name_map", return_value={})
+    mocker.patch.object(tl.sales, "get_unpaid_invoices_by_id", return_value=[])
+    mocker.patch.object(tl.airtable, "get_storage_agreements", return_value=[])
+
+    ws = mocker.MagicMock()
+    with pytest.raises(RuntimeError, match="boom"):
+        tl.storage_sub_sock(ws)
+    messages = [json.loads(c.args[0]) for c in ws.send.mock_calls]
+    assert {"log_info": "Failed loading Square subscription plans"} in messages
+    assert {"error": "Square subscription plans: boom"} in messages
 
 
 def test_techs_storage_subscriptions_unauthorized(mocker):

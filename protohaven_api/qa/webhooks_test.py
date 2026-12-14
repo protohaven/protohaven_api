@@ -141,20 +141,3 @@ def test_new_member_webhook(ctx, mocker):
     webhooks.neon_base.fetch_account.assert_called_once_with(  # pylint: disable=no-member
         acct.neon_id, required=True, fetch_memberships=True
     )
-
-
-def test_maintenance_webhook(ctx, mocker):
-    mocker.patch.object(
-        webhooks.airtable,
-        "get_tools",
-        return_value=[{"fields": {"Tool Code": " SBL "}}],
-    )
-    ctx.request = mocker.Mock(
-        return_value=FakeResponse(json_data={"history": [], "active_tasks": []})
-    )
-    webhooks.test_maintenance_webhook(ctx)
-    ctx.request.assert_called_once_with(
-        "GET",
-        "/admin/get_maintenance_data",
-        params={"tool_code": "SBL"},
-    )

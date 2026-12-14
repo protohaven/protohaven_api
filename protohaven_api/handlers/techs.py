@@ -1,9 +1,13 @@
 """Site for tech leads to manage shop techs"""
 
+# pylint: disable=too-many-lines
+
 import datetime
 import json
 import logging
 import re
+import threading
+import time
 from collections import defaultdict
 from concurrent import futures
 from functools import lru_cache
@@ -20,7 +24,6 @@ from protohaven_api.integrations import (
     comms,
     eventbrite,
     neon,
-    neon_base,
     sales,
     wiki,
     wyze,
@@ -83,29 +86,54 @@ EXCLUDED_AREAS = [
 ]
 
 
+def _neon_info_for_attendee(attendee: Any) -> dict[str, Any]:
+    """Best-effort join of Neon membership status and roles for an Eventbrite attendee."""
+    return neon.cached_membership_and_roles(attendee.email)
+
+
+def _clearance_for_tool(code: str | None, clearance_codes: set[str]) -> str | None:
+    """Resolve a tool code to its matching Clearance Codes entry, or None."""
+    if not code:
+        return None
+    canonical = code.rstrip("0123456789")
+    if canonical in clearance_codes:
+        return canonical
+    return code if code in clearance_codes else None
+
+
 def _fetch_tool_states(now):
     tool_states = []
     now = now.astimezone(tz)
+    clearance_codes = {
+        str(row["code"]).strip().upper()
+        for row in airtable.get_clearance_codes()
+        if row.get("code") and str(row["code"]).strip()
+    }
     for t in airtable.get_tools():
-        status = t["fields"].get("Current Status") or "Unknown"
-        msg = t["fields"].get("Status Message") or "Unknown"
-        modified = t["fields"].get("Status last modified")
+        fields = t["fields"]
+        status = fields.get("Current Status") or "Unknown"
+        msg = fields.get("Status Message") or "Unknown"
+        modified = fields.get("Status last modified")
         date = modified or ""
         if modified:
             modified = (now - safe_parse_datetime(modified)).days
             date = safe_parse_datetime(date).strftime("%Y-%m-%d")
         else:
             modified = 0
+        raw_code = fields.get("Tool Code")
+        code = (
+            str(raw_code).strip().upper()
+            if raw_code and str(raw_code).strip()
+            else None
+        )
         tool_states.append(
             {
                 "status": status,
-                "name": t["fields"]["Tool Name"],
-                "area": t["fields"]["Name (from Shop Area)"],
-                "code": (
-                    t["fields"]["Tool Code"].strip().upper()
-                    if t["fields"]["Tool Code"]
-                    else None
-                ),
+                "name": fields["Tool Name"],
+                "area": fields["Name (from Shop Area)"],
+                "code": code,
+                "clearance_code": _clearance_for_tool(code, clearance_codes),
+                "reservable": bool(fields.get("Reservable", False)),
                 "modified": modified,
                 "message": msg,
                 "date": date,
@@ -202,6 +230,42 @@ def techs_area_leads():
 
 
 DEFAULT_FORECAST_LEN = 14
+MAX_FORECAST_LEN = 60
+FORECAST_CACHE_TTL_SEC = 600
+
+
+class _ForecastCache:
+    """Small thread-safe TTL cache for forecast responses."""
+
+    def __init__(self, ttl_sec: float):
+        self.ttl_sec = ttl_sec
+        self.data: dict[Any, tuple[Any, float]] = {}
+        self.lock = threading.Lock()
+
+    def get(self, key):
+        """Return a cached value, or None when missing/expired."""
+        with self.lock:
+            entry = self.data.get(key)
+            if entry is None:
+                return None
+            value, expires = entry
+            if time.monotonic() < expires:
+                return value
+            self.data.pop(key, None)
+            return None
+
+    def set(self, key, value):
+        """Store a value with the configured TTL."""
+        with self.lock:
+            self.data[key] = (value, time.monotonic() + self.ttl_sec)
+
+    def clear(self):
+        """Clear all cached values."""
+        with self.lock:
+            self.data.clear()
+
+
+_forecast_cache = _ForecastCache(FORECAST_CACHE_TTL_SEC)
 
 
 @page.route("/techs/forecast")
@@ -216,8 +280,22 @@ def techs_forecast():
     forecast_len = int(request.args.get("days", DEFAULT_FORECAST_LEN))
     if forecast_len <= 0:
         return Response("Nonzero days required for forecast", status=400)
+    if forecast_len > MAX_FORECAST_LEN:
+        return Response(
+            f"Forecast length must not exceed {MAX_FORECAST_LEN} days", status=400
+        )
+
+    include_pii = am_role(Role.SHOP_TECH) or am_lead_role()
+    cache_key = (date.strftime("%Y-%m-%d"), forecast_len, include_pii)
+    cached = _forecast_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     result = tauto.generate(
-        date, forecast_len, include_pii=am_role(Role.SHOP_TECH) or am_lead_role()
+        date,
+        forecast_len,
+        include_pii=include_pii,
+        include_contact_info=False,
     )
     # Extract names from Member class objects
     for d in result["calendar_view"]:
@@ -225,6 +303,7 @@ def techs_forecast():
             d[ap]["people"] = [p.name for p in d[ap]["people"]]
             if "ovr" in d[ap]:
                 d[ap]["ovr"]["orig"] = [p.name for p in d[ap]["ovr"]["orig"]]
+    _forecast_cache.set(cache_key, result)
     return result
 
 
@@ -245,9 +324,44 @@ def _notify_override(name, shift, techs):
     comms.send_discord_message(msg, "#techs", blocking=False)
 
 
+def _override_conflict(  # pylint: disable=too-many-return-statements
+    date, ap, expected_id, received_at
+):
+    """Return a 409 response if the shift override changed since the client loaded it."""
+    current = airtable.get_forecast_override(date, ap)
+    if current is None:
+        if expected_id is not None:
+            return Response(
+                "This shift override was changed by someone else. Please refresh and try again.",
+                status=409,
+            )
+        return None
+
+    current_id, current_modified = current
+    if expected_id is None or current_id != expected_id:
+        return Response(
+            "This shift override was changed by someone else. Please refresh and try again.",
+            status=409,
+        )
+
+    if not current_modified or not received_at:
+        return None
+    try:
+        current_time = safe_parse_datetime(current_modified)
+        received_time = safe_parse_datetime(received_at)
+    except (TypeError, ValueError):
+        return Response("Invalid modification timestamp", status=400)
+    if current_time > received_time:
+        return Response(
+            "This shift override was changed by someone else. Please refresh and try again.",
+            status=409,
+        )
+    return None
+
+
 @page.route("/techs/forecast/override", methods=["POST", "DELETE"])
 @require_login_role(*TECH_ROLES, redirect_to_login=False)
-def techs_forecast_override():
+def techs_forecast_override():  # pylint: disable=too-many-return-statements
     """Update/remove forecast overrides on shop tech forecast"""
     # We want to know who's modifying the schedule, not just the generic shop tech user
     if am_neon_id(get_config("general/shop_tech_neon_id")):
@@ -264,6 +378,14 @@ def techs_forecast_override():
     ap = data.get("ap")
     techs = data.get("techs")
     orig = data.get("orig")
+    received_at = data.get("received_at")
+    if not received_at:
+        return Response("Missing received_at timestamp", status=400)
+
+    conflict = _override_conflict(date, ap, _id, received_at)
+    if conflict:
+        return conflict
+
     if request.method == "POST":
         status, content = airtable.set_forecast_override(
             _id,
@@ -276,10 +398,12 @@ def techs_forecast_override():
         )
         if status != 200:
             return Response(content, status=status)
+        _forecast_cache.clear()
         _notify_override(fullname, f"{date} {ap}", techs)
         return content
     if request.method == "DELETE":
         ret = airtable.delete_forecast_override(data["id"])
+        _forecast_cache.clear()
         if ret:
             _notify_override(fullname, f"{date} {ap}", orig)
         return ret
@@ -378,9 +502,9 @@ def new_tech_event():
     d = safe_parse_datetime(data["start"]).replace(tzinfo=tz)
     hours = int(data["hours"])
     log.info(f"Parsed {d}, hours {hours}")
-    if not d or d < tznow() or d.hour < 10 or d.hour + hours > 22:
+    if not d or d < tznow():
         return Response(
-            "start must be set to a valid date in the future and within business hours (10AM-10PM)",
+            "start must be set to a valid date in the future",
             status=401,
         )
     log.info("checking capacity")
@@ -480,13 +604,14 @@ def techs_backfill_events():
             attendee_details = []
             for attendee in evt.attendees:
                 if attendee.valid:
-                    attendee_details.append(
-                        {
-                            "name": attendee.name,
-                            "email": attendee.email,
-                            "phone": attendee.phone,
-                        }
-                    )
+                    detail = {
+                        "name": attendee.name,
+                        "email": attendee.email,
+                        "phone": attendee.phone,
+                    }
+                    if is_admin:
+                        detail.update(_neon_info_for_attendee(attendee))
+                    attendee_details.append(detail)
 
             for_techs.append(
                 {
@@ -516,28 +641,10 @@ def techs_backfill_events():
     }
 
 
-def _notify_registration(actor_name, target_name, event_id, action):
-    """Sends notification of state of class to the techs and instructors channels
-    when a tech (un)registers to backfill a class."""
-    evt = eauto.fetch_event(event_id, attendees=True)
-    verb = "registered"
-    if action != "register":
-        verb = "unregistered"
-    msg = (
-        f"{actor_name} {verb} {target_name} via [/techs](https://api.protohaven.org/techs#events): "
-        f"{evt.name} on {evt.start_date.strftime('%a %b %d %-I:%M %p')} "
-        f"; {evt.capacity - evt.attendee_count} seat(s) remain"
-    )
-    # Tech-only classes shouldn't bother instructors
-    if not evt.name.startswith(TECH_ONLY_PREFIX):
-        comms.send_discord_message(msg, "#instructors", blocking=False)
-    comms.send_discord_message(msg, "#techs", blocking=False)
-
-
 @page.route("/techs/event", methods=["POST"])
 @require_login_role(*TECH_ROLES, redirect_to_login=False)
-def techs_event_registration():  # pylint: disable=too-many-return-statements,too-many-branches,too-many-locals
-    """Register/unregister a shop tech for an event, or admin de-register any attendee"""
+def techs_event_registration():  # pylint: disable=too-many-return-statements,too-many-branches,too-many-locals,too-many-statements
+    """Register a shop tech for an event"""
     # We want to know who's modifying the schedule, not just the generic shop tech user
     if am_neon_id(get_config("general/shop_tech_neon_id")):
         return Response(
@@ -551,122 +658,38 @@ def techs_event_registration():  # pylint: disable=too-many-return-statements,to
     event_id = data.get("event_id")
     ticket_id = data.get("ticket_id")
     action = data.get("action")
-    attendee_email = data.get("attendee_email")
 
-    log.info(f"Attempt to (un)register for event: {account_id} {data}")
+    log.info(f"Attempt to register for event: {account_id} {data}")
     if not account_id:
         return Response("Not logged in", status=401)
     if not event_id:
         return Response("event_id required", status=400)
+    if action != "register":
+        return Response("action must be 'register'", status=400)
 
-    # Handle regular register/unregister actions
-    if action in ("register", "unregister"):
-        # Note: free classes have no ticket ID
-        # if not ticket_id and action == "register":
-        #    return Response("ticket_id required for register action", status=400)
-
-        if action == "unregister" and attendee_email is not None:
-            # Admin de-registration by email. Eventbrite attendees do not have
-            # Neon IDs, so resolve the email back to a Neon account and verify
-            # it belongs to a tech before allowing a lead/admin to remove them.
-            if not am_lead_role():
-                return Response(
-                    "Admin privileges required for admin unregister action", status=403
-                )
-            target_email = str(attendee_email).strip().lower()
-            if not target_email:
-                return Response("attendee_email required", status=400)
-            target = next(
-                (
-                    m
-                    for m in neon.search_members_by_email(target_email)
-                    if m.is_volunteer()
-                ),
-                None,
-            )
-            if target is None:
-                return Response(
-                    f"No tech account found for email {target_email}",
-                    status=400,
-                )
-
-            ret = eventbrite.cancel_attendee_order(event_id, target_email)
-            if ret is None:
-                return Response(
-                    f"Registration not found for email {target_email} "
-                    f"in event {event_id}",
-                    status=404,
-                )
-            actor = neon_base.fetch_account(account_id, required=True)
-            _notify_registration(actor.name, target.name, event_id, action)
-            return ret
-
-        # Self-service register/unregister (and legacy admin register by Neon ID)
-        attendee_neon_id_raw = data.get("attendee_neon_id")
-        attendee_neon_id = (
-            str(attendee_neon_id_raw).strip()
-            if attendee_neon_id_raw is not None
-            else account_id
-        )
-        if attendee_neon_id != account_id and not am_lead_role():
-            return Response(
-                "Admin privileges required for admin unregister action", status=403
-            )
-
-        member = neon_base.fetch_account(attendee_neon_id, required=True)
-        if action == "register":
-            evt = eauto.fetch_event(event_id, tickets=True)
-            eb_ticket_id = ticket_id or evt.single_registration_ticket_id
-            if not eb_ticket_id:
-                return Response(
-                    "No Eventbrite ticket class found for registration",
-                    status=400,
-                )
-            ticket = next(
-                (t for t in evt.ticket_options if str(t["id"]) == str(eb_ticket_id)),
-                None,
-            )
-            if ticket is None:
-                return Response(
-                    f"Ticket class {eb_ticket_id} not found for event {event_id}",
-                    status=400,
-                )
-            discount_code = None
-            if ticket["price"] > 0:
-                discount_code = eventbrite.generate_discount_code(
-                    event_id, percent_off=100
-                )
-            ret = eventbrite.register_attendee(
-                event_id,
-                eb_ticket_id,
-                member.fname,
-                member.lname,
-                member.email,
-                discount_code=discount_code,
-            )
-        else:
-            ret = eventbrite.cancel_attendee_order(event_id, member.email)
-            if ret is None:
-                return Response(
-                    f"Registration not found for account {attendee_neon_id} "
-                    f"in event {event_id}",
-                    status=404,
-                )
-        if ret:
-            actor_name = (
-                member.name
-                if attendee_neon_id == account_id
-                else neon_base.fetch_account(account_id, required=True).name
-            )
-            _notify_registration(actor_name, member.name, event_id, action)
-            return ret
-    else:
+    evt = eauto.fetch_event(event_id, tickets=True)
+    eb_ticket_id = ticket_id or evt.single_registration_ticket_id
+    if not eb_ticket_id:
         return Response(
-            "action must be one of 'register', 'unregister'",
+            "No Eventbrite ticket class found for registration",
             status=400,
         )
-
-    raise RuntimeError("Unknown error handling event registration state")
+    ticket = next(
+        (t for t in evt.ticket_options if str(t["id"]) == str(eb_ticket_id)),
+        None,
+    )
+    if ticket is None:
+        return Response(
+            f"Ticket class {eb_ticket_id} not found for event {event_id}",
+            status=400,
+        )
+    redirect_url = f"https://www.eventbrite.com/e/{event_id}/"
+    if ticket["price"] > 0:
+        discount_code = eventbrite.generate_discount_code(
+            event_id, percent_off=100, expiration_hours=4
+        )
+        redirect_url += f"?discount={discount_code}"
+    return {"redirect_url": redirect_url}
 
 
 def setup_sock_routes(app):
@@ -675,7 +698,7 @@ def setup_sock_routes(app):
     sock.route("/techs/storage_subscriptions")(storage_sub_sock)
 
 
-def storage_sub_sock(ws):  # pylint: disable=too-many-locals
+def storage_sub_sock(ws):  # pylint: disable=too-many-locals,too-many-statements
     """Fetch tabular data about storage subscriptions in Square
 
     This offers a more "storage forward" interface vs Square, which is only
@@ -691,45 +714,71 @@ def storage_sub_sock(ws):  # pylint: disable=too-many-locals
         log.info(s)
         ws.send(json.dumps({"log_info": s}))
 
-    _ws_log("Async fetching subscription data")
+    _ws_log("Starting storage subscription fetch")
     all_fetches = []
+    pending: dict[futures.Future[Any], str] = {}
     with futures.ThreadPoolExecutor() as executor:
-        all_fetches.append(executor.submit(sales.get_subscription_plan_map))
-        # We need the email despite PII limitations in order to lookup membership info
-        all_fetches.append(
-            executor.submit(
-                sales.get_customer_name_map, include_pii=True, include_email=True
-            )
-        )
-        all_fetches.append(executor.submit(sales.get_unpaid_invoices_by_id))
-        all_fetches.append(executor.submit(airtable.get_storage_agreements))
 
-    not_done: set[futures.Future[Any]] = set(all_fetches)
-    while True:
-        _, not_done = futures.wait(not_done)
-        if len(not_done) <= 0:
-            break
-        _ws_log(f"Awaiting {len(not_done)} data fetches")
+        def _submit(name, fn, *args, **kwargs):
+            fut = executor.submit(fn, *args, **kwargs)
+            all_fetches.append(fut)
+            pending[fut] = name
+
+        _submit("Square subscription plans", sales.get_subscription_plan_map)
+        # We need the email despite PII limitations in order to lookup membership info
+        _submit(
+            "Square customer directory",
+            sales.get_customer_name_map,
+            include_pii=True,
+            include_email=True,
+        )
+
+        def _get_unpaid_invoices():
+            return dict(sales.get_unpaid_invoices_by_id())
+
+        def _get_storage_agreements():
+            return list(airtable.get_storage_agreements())
+
+        _submit("Square unpaid invoices", _get_unpaid_invoices)
+        _submit("Airtable storage agreements", _get_storage_agreements)
+
+        while pending:
+            done, _ = futures.wait(pending, timeout=1)
+            for fut in done:
+                name = pending.pop(fut)
+                try:
+                    fut.result()
+                except Exception as e:
+                    _ws_log(f"Failed loading {name}")
+                    ws.send(json.dumps({"error": f"{name}: {e}"}))
+                    raise
+                _ws_log(f"Loaded {name}")
+            if pending:
+                _ws_log(f"Still loading {', '.join(pending.values())}")
 
     sub_plan_map, cust_map, unpaid_invoices, storage_agreements = [
         f.result() for f in all_fetches
     ]
-    storage_agreements = list(storage_agreements)
-    unpaid_invoices = dict(unpaid_invoices)
-    _ws_log("Data fetches complete, parsing")
-    log.info(f"Fetched map of {len(sub_plan_map)} subscriptions")
-    log.info(f"Fetched {len(cust_map)} customers")
-    log.info(f"Fetched {len(unpaid_invoices)} unpaid invoices")
-    log.info(f"Fetched {len(storage_agreements)} storage agreements")
+    _ws_log(
+        f"Fetched {len(sub_plan_map)} plans, {len(cust_map)} customers, "
+        f"{len(unpaid_invoices)} unpaid invoices, and "
+        f"{len(storage_agreements)} Airtable agreements"
+    )
     for a in storage_agreements:
+        start_date = a["Start Date"]
+        end_date = a["End Date"]
         ws.send(
             json.dumps(
                 {
                     "id": a["id"],
                     "status": "ACTIVE",
-                    "created_at": a["Start Date"].isoformat(),
-                    "start_date": a["Start Date"].strftime("%Y-%m-%d"),
-                    "charged_through_date": a["End Date"].strftime("%Y-%m-%d"),
+                    "created_at": start_date.isoformat() if start_date else "",
+                    "start_date": (
+                        start_date.strftime("%Y-%m-%d") if start_date else "Unknown"
+                    ),
+                    "charged_through_date": (
+                        end_date.strftime("%Y-%m-%d") if end_date else "Unknown"
+                    ),
                     "monthly_billing_anchor_date": "unknown",
                     "customer": a.get("Name") or "N/A",
                     "email": (
@@ -750,6 +799,8 @@ def storage_sub_sock(ws):  # pylint: disable=too-many-locals
             )
         )
     log.info("Fetching and looping through subscriptions")
+    _ws_log("Fetching Square subscriptions")
+    n_loaded = 0
     for sub in sales.get_subscriptions():
         unpaid = [i for i in (sub.get("invoice_ids") or []) if i in unpaid_invoices]
 
@@ -805,6 +856,11 @@ def storage_sub_sock(ws):  # pylint: disable=too-many-locals
                 }
             )
         )
+        n_loaded += 1
+        if n_loaded % 10 == 0:
+            _ws_log(f"Loaded {n_loaded} Square subscriptions")
+    if n_loaded:
+        _ws_log(f"Loaded {n_loaded} Square subscriptions")
     _ws_log("Done")
     ws.close()
 

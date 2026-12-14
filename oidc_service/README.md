@@ -50,7 +50,22 @@ values are used:
 | `oidc/token_rate_limit_per_min` | Allowed `/token` requests per IP per minute (default 30) |
 | `oidc/auth_failure_lockout_threshold` | Failed auth attempts before a temporary lockout (default 10) |
 | `oidc/auth_failure_lockout_sec` | Lockout duration in seconds (default 900) |
-| `oidc/clients` | List of OIDC clients with `client_id`, `client_secret`, and `redirect_uris` |
+
+OIDC clients are not part of `config.yaml`. They are listed in a separate
+`oidc_config.yaml` (override the path with `$OIDC_CONFIG`) under a top-level
+`clients` key:
+
+```yaml
+clients:
+  - client_id: ${OIDC_BOOKSTACK_CLIENT_ID}
+    client_secret: ${OIDC_BOOKSTACK_CLIENT_SECRET}
+    redirect_uris:
+      - ${OIDC_BOOKSTACK_REDIRECT_URI}
+```
+
+Each client requires `client_id`, `client_secret`, and at least one
+`redirect_uris` entry. The file uses the same `${ENV_VAR}` substitution as
+`config.yaml`.
 
 For production, set `OIDC_ISSUER` to the externally reachable URL and configure
 a persistent `OIDC_RSA_PRIVATE_KEY` (use `\n` for line breaks in env files) and
@@ -73,8 +88,9 @@ export OIDC_ISSUER=http://127.0.0.1:5002
 venv/bin/python -m oidc_service.main
 ```
 
-Then configure a test OIDC client in `config.yaml` (or environment overrides)
-and point it at `http://127.0.0.1:5002/.well-known/openid-configuration`.
+Then configure a test OIDC client in `oidc_config.yaml` (or point `OIDC_CONFIG`
+at another file) and point it at
+`http://127.0.0.1:5002/.well-known/openid-configuration`.
 
 ## Operational notes
 
@@ -97,6 +113,10 @@ for authorization purposes:
 - `roles` - Neon "API server role" custom field values
 - `clearances` - Neon "Clearances" custom field values
 - `member` - whether the Neon account currently has Active membership
+- `groups` - `["active_members"]` for active members, otherwise `[]`
+
+This lets OIDC clients such as Headscale use `allowed_groups: ["active_members"]`
+to grant access only to active members.
 
 `name` and `preferred_username` are included when the client requests the
 `profile` scope. `email` is included when the client requests the `email` scope.
