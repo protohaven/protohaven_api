@@ -40,6 +40,7 @@ function mountTechsList(overrides: Record<string, unknown> = {}) {
 		}
 	});
 	cy.wait('@techs');
+	cy.contains('.card .card-title', 'Ada Lovelace').should('be.visible');
 }
 
 function cardTitles() {

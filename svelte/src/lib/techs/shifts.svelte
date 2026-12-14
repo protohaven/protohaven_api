@@ -184,6 +184,7 @@
 		persist_range();
 		schedule_refresh();
 	}
+
 	$: {
 		if (visible && !loaded) {
 			refresh();

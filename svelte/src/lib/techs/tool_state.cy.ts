@@ -66,6 +66,7 @@ function mountToolState(
 	});
 	cy.wait('@toolState');
 	cy.wait('@docsState');
+	cy.get('table.tool-state-table tbody tr').should('have.length.greaterThan', 0);
 }
 
 function toolHeaders() {

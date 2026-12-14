@@ -23,8 +23,9 @@ from protohaven_api.integrations.cronicle import Progress
 from protohaven_api.integrations.data.connector import Connector
 from protohaven_api.integrations.data.connector import init as init_connector
 from protohaven_api.integrations.data.dev_connector import DevConnector
+from protohaven_api.logging_setup import configure_logging
 
-logging.basicConfig(level=get_config("general/log_level").upper())
+configure_logging()
 log = logging.getLogger("cli")
 server_mode = get_config("general/server_mode").lower()
 log.info(f"Mode is {server_mode}\n")
