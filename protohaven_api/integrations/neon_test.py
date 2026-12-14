@@ -350,6 +350,28 @@ def test_account_cache_indexes_discord_user(mocker):
     assert c.get_by_discord_user("nobody") == {}
 
 
+def test_account_cache_indexes_neon_id(mocker):
+    """AccountCache.update should index accounts by Neon ID for cache-only lookup."""
+    want = mocker.MagicMock(
+        email="asdf",
+        fname="foo",
+        lname="bar",
+        neon_id=123,
+        account_current_membership_status="Active",
+    )
+    mocker.patch.object(
+        n,
+        "search_members_by_email",
+        side_effect=AssertionError("should never be called"),
+    )
+    c = n.AccountCache()
+    c.update(want)
+
+    assert c.get_by_neon_id("123") == want
+    assert c.get_by_neon_id(123) == want
+    assert c.get_by_neon_id("nobody") is None
+
+
 def test_cached_get_by_discord_user_local(mocker):
     """cached_get_by_discord_user uses local cache when cache server is disabled."""
     mocker.patch.object(n, "get_config", return_value=False)
@@ -380,6 +402,46 @@ def test_cached_get_by_discord_user_cache_server(mocker):
     )
     assert set(result) == {"123"}
     assert result["123"].neon_raw_data == {}
+
+
+def test_cached_get_by_neon_id_local(mocker):
+    """cached_get_by_neon_id uses the local cache when cache server is disabled."""
+    mocker.patch.object(n, "get_config", return_value=False)
+    cache = mocker.patch.object(n, "cache")
+    cache.get_by_neon_id.return_value = "member"
+
+    assert n.cached_get_by_neon_id("123") == "member"
+    cache.get_by_neon_id.assert_called_once_with("123")
+
+
+def test_cached_get_by_neon_id_cache_server(mocker):
+    """cached_get_by_neon_id uses the cache server when enabled."""
+    mocker.patch.object(n, "get_config", return_value=True)
+    connector = mocker.patch.object(n, "get_connector")
+    connector.return_value.cache_server_request.return_value = {
+        "member": {
+            "neon_raw_data": {},
+            "neon_search_data": {"Account ID": "123"},
+            "neon_membership_data": None,
+            "airtable_bio_data": {},
+        }
+    }
+
+    result = n.cached_get_by_neon_id("123")
+
+    connector.return_value.cache_server_request.assert_called_once_with(
+        "/get_by_neon_id", {"neon_id": "123"}
+    )
+    assert result.neon_id == "123"
+
+
+def test_cached_get_by_neon_id_cache_server_miss(mocker):
+    """cached_get_by_neon_id returns None when the cache server has no match."""
+    mocker.patch.object(n, "get_config", return_value=True)
+    connector = mocker.patch.object(n, "get_connector")
+    connector.return_value.cache_server_request.return_value = {"member": None}
+
+    assert n.cached_get_by_neon_id("missing") is None
 
 
 def test_cached_get_fetch_if_missing_disabled(mocker):

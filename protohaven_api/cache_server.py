@@ -8,6 +8,7 @@ Endpoints:
   GET /find_best_match?search=...&top_n=10&score_cutoff=65
   GET /neon_id_from_booked_id?booked_id=<int>
   GET /get?key=<email>
+  GET /get_by_neon_id?neon_id=<id>
   GET /get_by_discord_user?discord_user=<username>
   GET /set_sign_in_recommendations?key=<email>&neon_id=<id>&value=<value>
 
@@ -128,6 +129,22 @@ def create_app() -> Flask:
             result[neon_id] = _serialize_member(member)
 
         return jsonify(result)
+
+    @fapp.route("/get_by_neon_id")
+    def get_member_by_neon_id() -> tuple[Response, int] | Response:
+        """Look up a single member by Neon ID without Neon API fallback.
+
+        Query params:
+            neon_id: The Neon account ID to look up (required)
+        """
+        neon_id: str = str(request.args.get("neon_id", ""))
+        if not neon_id:
+            return jsonify({"error": "neon_id parameter is required"}), 400
+
+        member: Member | None = neon.cache.get_by_neon_id(neon_id)
+        if member is None:
+            return jsonify({"member": None})
+        return jsonify({"member": _serialize_member(member)})
 
     @fapp.route("/get_by_discord_user")
     def get_member_by_discord_user() -> tuple[Response, int] | Response:

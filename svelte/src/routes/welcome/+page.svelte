@@ -175,9 +175,14 @@
 				if (state === 'signin_ok') {
 					restart_flow();
 				}
-				// Auto-trigger sign-in with the email
-				console.log('Setting email to', data.data.email);
-				email = data.data.email;
+				// Prefer Neon ID when the reader provides it; the server falls
+				// back to email if that ID cannot be resolved.
+				neon_id =
+					data.data?.neon_id !== undefined && data.data?.neon_id !== null
+						? String(data.data.neon_id)
+						: '';
+				email = data.data?.email ?? null;
+				console.log('Setting neon_id/email to', neon_id, email);
 				person = 'member';
 				feedback = null;
 				setTimeout(submit, 0); // Delay submission to allow for repaint
@@ -223,6 +228,7 @@
 		// We capture the data at the time of invocation to prevent data from getting cleared asynchronously
 		let capture = JSON.stringify({
 			email,
+			neon_id,
 			person,
 			waiver_ack,
 			member_agreement_accepted,
@@ -230,8 +236,18 @@
 			referrer,
 			testing
 		});
-		return new Promise<WelcomeResponse>((resolve) => {
+		return new Promise<WelcomeResponse>((resolve, reject) => {
 			const socket = open_ws('/welcome/ws');
+			let settled = false;
+			let timer: ReturnType<typeof setTimeout>;
+			const fail = () => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				socket.close();
+				reject(new Error('Sign-in connection lost'));
+			};
+			timer = setTimeout(fail, 15000);
 			socket.addEventListener('open', () => {
 				socket.send(capture);
 			});
@@ -240,11 +256,22 @@
 				if (data.pct !== undefined) {
 					progress = data;
 				} else {
+					settled = true;
+					clearTimeout(timer);
 					progress = null;
 					resolve(data as WelcomeResponse);
 				}
 			});
+			socket.addEventListener('error', fail);
+			socket.addEventListener('close', fail);
 		});
+	}
+
+	function disable_nfc() {
+		const url = new URL(window.location.href);
+		url.searchParams.delete('nfc');
+		url.searchParams.delete('enroll');
+		window.location.assign(url.toString());
 	}
 
 	function restart_flow() {
@@ -289,7 +316,15 @@
 
 	async function submit() {
 		checking = true;
-		let result = await do_post();
+		let result: WelcomeResponse;
+		try {
+			result = await do_post();
+		} catch (err) {
+			console.error('Sign-in request failed', err);
+			checking = false;
+			feedback = 'Connection lost. Please try again or see staff for help.';
+			return;
+		}
 		checking = false;
 		if (result.notfound) {
 			feedback =
@@ -434,6 +469,7 @@
 		client_ws_connected={neon_ws_connected}
 		{server_mqtt_connected}
 		{nfc_heartbeat_age_sec}
+		on_disable_nfc={disable_nfc}
 	/>
 {/if}
 

@@ -547,6 +547,17 @@ def test_user_enroll_nfc_no_mqtt(mocker, client):
     assert rep.status_code == 503
 
 
+def test_user_enroll_nfc_mqtt_disconnected(mocker, client):
+    """Test enroll_nfc returns 503 when the MQTT client is disconnected"""
+    mock_mqtt = mocker.MagicMock()
+    mock_mqtt.c.is_connected.return_value = False
+    mocker.patch.object(index.mqtt, "get", return_value=mock_mqtt)
+
+    rep = client.post("/member/enroll_nfc", json={"neon_id": "123", "email": "a@b.com"})
+    assert rep.status_code == 503
+    mock_mqtt.c.publish.assert_not_called()
+
+
 def test_recommendations_opt_out_by_neon_id(mocker, client):
     """Opt-out writes the Neon field and refreshes the local cache."""
     mocker.patch.object(index, "tznow", return_value=d(0))
@@ -786,3 +797,35 @@ def test_welcome_neon_ws_registers_handles_and_unregisters(mocker):
         mqtt_client.unregister_topic_callback.call_args_list[3].kwargs["as_group"]
         is False
     )
+
+
+def test_welcome_neon_ws_sends_nfc_enroll_error_when_neon_update_fails(mocker):
+    """NFC writes that cannot be saved to Neon surface an error to the client"""
+    topics = {
+        "mqtt/neon_signin_topic": "signin",
+        "mqtt/neon_toast_topic": "toast",
+        "mqtt/nfc_heartbeat_topic": "heartbeat",
+        "mqtt/nfc_written_topic": "written",
+    }
+    mocker.patch.object(index, "get_config", side_effect=lambda k: topics[k])
+    mocker.patch.object(index, "_store_nfc_write_info", return_value=False)
+
+    mqtt_client = mocker.MagicMock()
+    mqtt_client.c.is_connected.return_value = True
+    mocker.patch.object(index.mqtt, "get", return_value=mqtt_client)
+
+    ws = mocker.MagicMock()
+    ws.receive.side_effect = [None, RuntimeError("stop")]
+
+    with pytest.raises(RuntimeError):
+        index.welcome_neon_ws(ws)
+
+    written_cb = next(
+        call.args[1]
+        for call in mqtt_client.register_topic_callback.call_args_list
+        if call.args[0] == "written"
+    )
+    written_cb("written", {"neon_id": "123", "timestamp": "bad", "nfc_id": ""})
+
+    sent = [json.loads(call.args[0]) for call in ws.send.call_args_list]
+    assert any(msg.get("type") == "nfc_enroll_error" for msg in sent)

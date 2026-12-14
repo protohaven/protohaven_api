@@ -602,6 +602,7 @@ class AccountCache(WarmDict):
         super().__init__()
         self.by_booked_id = {}  # 1:1 mapping of user IDs in booked to users in Neon
         self.by_discord_user = {}  # Discord username -> dict of Neon accounts
+        self.by_neon_id = {}  # Neon ID -> Member, cache-only lookup
         self.fuzzy = {}
 
     def _value_has_active_membership(self, v):
@@ -664,6 +665,7 @@ class AccountCache(WarmDict):
         self.fuzzy[a.email] = rapidfuzz.utils.default_process(
             f"{a.fname} {a.lname} {a.email}"
         )
+        self.by_neon_id[str(a.neon_id)] = a
         if a.booked_id:
             self.by_booked_id[a.booked_id] = a
 
@@ -692,6 +694,15 @@ class AccountCache(WarmDict):
     def neon_id_from_booked_id(self, booked_id: int) -> str:
         """Fetches the Neon ID associated with a Booked user ID"""
         return self.by_booked_id[booked_id].neon_id
+
+    def get_by_neon_id(self, neon_id: str) -> Member | None:
+        """Return a cached member by Neon ID, or None on cache miss.
+
+        This is intentionally cache-only: it does not fall back to the Neon
+        API. Callers that need API fallback should use the email cache path.
+        """
+        with self.mu:
+            return self.by_neon_id.get(str(neon_id))
 
     def get_by_discord_user(self, discord_user: str) -> dict[str, Member]:
         """Fetches Neon accounts associated with a Discord username"""
@@ -784,6 +795,30 @@ def cached_neon_id_from_booked_id(booked_id: int) -> str:
         {"booked_id": booked_id},
     )
     return str(data["neon_id"])
+
+
+def cached_get_by_neon_id(neon_id: str) -> Member | None:
+    """Return a cached member by Neon ID, or None on cache miss.
+
+    Unlike other cached getters, this is intentionally cache-only: it never
+    calls through to the Neon API. NFC sign-in falls back to email when this
+    returns None.
+    """
+    if not get_config("cache_server/enabled", False, as_bool=True):
+        return cache.get_by_neon_id(neon_id)
+
+    try:
+        data = get_connector().cache_server_request(
+            "/get_by_neon_id", {"neon_id": str(neon_id)}
+        )
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.warning("Failed to fetch Neon ID %s from cache server", neon_id)
+        return None
+
+    member_data = data.get("member")
+    if not member_data:
+        return None
+    return Member(**member_data)
 
 
 def cached_get_by_discord_user(discord_user: str) -> dict[str, Member]:

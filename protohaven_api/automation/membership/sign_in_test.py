@@ -1305,3 +1305,87 @@ def test_as_member_notify_board_and_staff(mocker, status):
         mocker.MagicMock(),
     )
     s.notify_async.assert_any_call(MatchStr("immediate followup with this member"))
+
+
+def test_get_member_and_activation_state_prefers_neon_id(mocker):
+    """Neon ID sign-in resolves the member directly and skips email lookup."""
+    member = mocker.MagicMock(
+        neon_id="nid",
+        company_id="other",
+        membership_level="General Membership",
+        income_based_rate=None,
+        account_automation_ran="",
+        account_current_membership_status="Active",
+    )
+    fetch = mocker.patch.object(s.neon, "cached_get_by_neon_id", return_value=member)
+    mocker.patch.object(s, "is_membership_deferred", return_value=False)
+    cached_get = mocker.patch.object(s.neon, "cached_get")
+
+    got, deferred = s.get_member_and_activation_state("a@b.com", "nid")
+
+    assert got == member
+    assert deferred is False
+    fetch.assert_called_once_with("nid")
+    cached_get.assert_not_called()
+
+
+def test_get_member_and_activation_state_falls_back_to_email(mocker):
+    """If a Neon ID cannot be resolved, sign-in falls back to email lookup."""
+    member = mocker.MagicMock(
+        neon_id="from_email",
+        company_id="other",
+        membership_level="General Membership",
+        income_based_rate=None,
+        account_automation_ran="",
+        account_current_membership_status="Active",
+    )
+    mocker.patch.object(s.neon, "cached_get_by_neon_id", return_value=None)
+    cached_get = mocker.patch.object(
+        s.neon, "cached_get", return_value={"from_email": member}
+    )
+
+    got, deferred = s.get_member_and_activation_state("a@b.com", "missing")
+
+    assert got == member
+    assert deferred is False
+    cached_get.assert_called_once_with("a@b.com")
+
+
+def test_as_member_neon_id_only_signin(mocker):
+    """A Neon-ID-only sign-in request resolves the member and fills in email."""
+    mocker.patch.object(s, "_apply_async")
+    mocker.patch.object(s, "notify_async")
+    member = mocker.MagicMock(
+        neon_id="123",
+        company_id="other",
+        fname="First",
+        lname="Last",
+        email="member@example.com",
+        account_current_membership_status="Active",
+        account_automation_ran="",
+        roles=[],
+        clearances=[],
+        waiver_accepted=(None, None),
+        member_agreement_accepted=(None, None),
+        announcements_acknowledged=None,
+        notify_board_and_staff="",
+        nfc_token_ids=[],
+        event_discount_pct=mocker.MagicMock(return_value=0),
+    )
+    mocker.patch.object(
+        s, "get_member_and_activation_state", return_value=(member, False)
+    )
+    mocker.patch.object(s.airtable.cache, "announcements_after", return_value=[])
+    mocker.patch.object(s.airtable.cache, "violations_for", return_value=[])
+    mocker.patch.object(s.booked.cache, "get_next_24h_reservations", return_value=[])
+    mocker.patch.object(s, "handle_recommendations", return_value=[])
+    mocker.patch.object(s, "handle_waiver", return_value=True)
+    mocker.patch.object(s, "handle_member_agreement", return_value=True)
+    mocker.patch.object(s, "log_sign_in")
+
+    data = {"person": "member", "neon_id": "123", "waiver_ack": True}
+    rep = s.as_member(data, mocker.MagicMock())
+
+    assert rep["neon_id"] == "123"
+    assert rep["firstname"] == "First"
+    assert data["email"] == "member@example.com"
