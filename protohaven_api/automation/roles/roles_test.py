@@ -442,6 +442,9 @@ def test_sync_delayed_intents_toggling_apply(mocker):
 def test_setup_discord_user_not_associated(mocker):
     """If user isn't associated with neon, return association request"""
     mocker.patch.object(r.neon, "search_members_with_discord_id", return_value=[])
+    mocker.patch.object(
+        r.neon, "search_members_with_discord_association", return_value=[]
+    )
     mocker.patch.object(r.airtable, "log_comms")
     got = list(r.setup_discord_user(("a", "a", None, [])))
     assert len(got) == 1
@@ -451,6 +454,28 @@ def test_setup_discord_user_not_associated(mocker):
     assert "**Action Requested - Associate Your Discord User:**" in content
     assert "https://api.protohaven.org/member?discord_id=a" in content
     r.airtable.log_comms.assert_called()
+
+
+def test_setup_discord_user_matches_case_insensitive(mocker):
+    """A case-insensitive Discord ID match is accepted during setup."""
+    m = mocker.MagicMock(
+        neon_id="123",
+        account_current_membership_status="Active",
+        roles=[],
+        discord_user="Usr1",
+    )
+    m.name = "a"
+    mocker.patch.object(r.neon, "search_members_with_discord_id", return_value=[])
+    mocker.patch.object(
+        r.neon,
+        "search_members_with_discord_association",
+        return_value=[m],
+    )
+    mocker.patch.object(r.airtable, "log_comms")
+
+    got = list(r.setup_discord_user(("usr1", "a", None, [])))
+
+    assert ("grant_role", "usr1", "Members") in got
 
 
 def test_setup_discord_nonmember_nodiffs(mocker):

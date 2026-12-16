@@ -585,18 +585,24 @@ def setup_discord_user(discord_details):  # pylint: disable=too-many-locals
     # Now we need to fetch the neon roles and membership state.
     # At this point we may bail out and ask them to associate.
     rev_roles = {v: k for k, v in SYNC_ROLES.items()}
+    fields = [
+        "Preferred Name",
+        neon.CustomField.PRONOUNS,
+        neon.CustomField.API_SERVER_ROLE,
+        "Account Current Membership Status",
+    ]
     log.info(f"Setting up discord user '{discord_id}'; checking for Neon assoc")
-    mm = list(
-        neon.search_members_with_discord_id(
-            discord_id,
-            [
-                "Preferred Name",
-                neon.CustomField.PRONOUNS,
-                neon.CustomField.API_SERVER_ROLE,
-                "Account Current Membership Status",
-            ],
-        )
-    )
+    mm = list(neon.search_members_with_discord_id(discord_id, fields))
+    if len(mm) == 0:
+        # Setup handles one Discord member at a time, so an explicit
+        # case-insensitive fallback is safe here. Keep it out of the low-level
+        # Neon search function, which could otherwise be called in a loop.
+        target = str(discord_id or "").strip().lower()
+        mm = [
+            m
+            for m in neon.search_members_with_discord_association(fields)
+            if str(m.discord_user or "").strip().lower() == target
+        ]
     if len(mm) == 0:
         log.info("Neon user not found; issuing association request")
         msg = Msg.tmpl("not_associated", target=f"@{discord_id}", discord_id=discord_id)

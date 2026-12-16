@@ -440,33 +440,12 @@ def search_members_with_discord_association(
 def search_members_with_discord_id(
     discord_id, fields=None, fetch_memberships=False
 ) -> Iterable[Member]:
-    """Fetch all members with a specific Discord ID.
-
-    Neon's EQUAL search is case-sensitive. If there are no exact matches,
-    fall back to a case-insensitive filter over all Discord-associated
-    accounts.
-    """
-    exact = list(
-        _search_members_internal(
-            [(str(CustomField.DISCORD_USER), "EQUAL", discord_id)],
-            fields,
-            fetch_memberships,
-        )
-    )
-    if exact:
-        yield from exact
-        return
-
-    target = str(discord_id or "").strip().lower()
-    if not target:
-        return
-    for member in _search_members_internal(
-        [(str(CustomField.DISCORD_USER), "NOT_BLANK", None)],
+    """Fetch all members with a specific Discord ID"""
+    yield from _search_members_internal(
+        [(str(CustomField.DISCORD_USER), "EQUAL", discord_id)],
         fields,
         fetch_memberships,
-    ):
-        if str(member.discord_user or "").strip().lower() == target:
-            yield member
+    )
 
 
 def create_member(name: str, email: str, last_name: str | None = None) -> NeonID:

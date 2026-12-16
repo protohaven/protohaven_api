@@ -40,20 +40,6 @@ def test_patch_member_role(mocker):
     )
 
 
-def test_search_members_with_discord_id_case_insensitive_fallback(mocker):
-    """Discord ID lookup falls back to case-insensitive matching when exact fails."""
-    ci_match = mocker.MagicMock(discord_user="Usr")
-
-    def fake_search(params, fields, fetch_memberships=False):
-        if params[0][1] == "EQUAL":
-            return iter([])
-        return iter([ci_match])
-
-    mocker.patch.object(n, "_search_members_internal", side_effect=fake_search)
-
-    assert list(n.search_members_with_discord_id("usr")) == [ci_match]
-
-
 def test_patch_member_role_empty(mocker):
     """Member role patch adds to existing roles"""
     mocker.patch.object(
