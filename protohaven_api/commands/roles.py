@@ -193,11 +193,15 @@ class Commands:  # pylint: disable=too-few-public-methods
         if args.filter:
             log.info(f"Applying filter {args.filter}")
             ff = {f.strip() for f in args.filter.split(",")}
-            user_nick = {k: v for k, v in user_nick.items() if k in ff}
+            user_nick = {
+                k: v for k, v in user_nick.items() if roles.discord_user_in(k, ff)
+            }
         if args.exclude:
             log.info(f"Applying exclusions {args.exclude}")
             ee = {e.strip() for e in args.exclude.split(",")}
-            user_nick = {k: v for k, v in user_nick.items() if k not in ee}
+            user_nick = {
+                k: v for k, v in user_nick.items() if not roles.discord_user_in(k, ee)
+            }
 
         if not args.apply:
             log.warning(
@@ -219,15 +223,15 @@ class Commands:  # pylint: disable=too-few-public-methods
                     "Email 1",
                 ]
             )
-            if m.discord_user in user_nick
+            if roles.match_discord_user_key(m.discord_user, user_nick) is not None
         ]
         neon_members, dedup = roles.deduplicate_discord_users(
             neon_members, discord_members, apply=args.apply
         )
         not_associated = set(user_nick.keys())
         for m in neon_members:
-            discord_id = m.discord_user
-            if discord_id == "":
+            discord_id = roles.match_discord_user_key(m.discord_user, user_nick)
+            if discord_id is None or discord_id == "":
                 continue
             if (
                 discord_id in not_associated

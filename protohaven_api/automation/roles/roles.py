@@ -185,6 +185,43 @@ def recently_inactive(m: Member, grace_period_days=2):
     )
 
 
+def _normalize_discord_user(value):
+    """Normalize a Discord username for case-insensitive comparison."""
+    return str(value or "").strip().lower()
+
+
+def match_discord_user_key(value, keys):
+    """Return the key in ``keys`` matching ``value``.
+
+    Prefers an exact, case-sensitive match. If none exists and exactly one
+    key matches case-insensitively, that key is returned. Returns ``None``
+    when there is no match or the case-insensitive match is ambiguous.
+    """
+    value = str(value)
+    if value in keys:
+        return value
+
+    target = _normalize_discord_user(value)
+    matches = [k for k in keys if _normalize_discord_user(k) == target]
+    if len(matches) == 1:
+        return matches[0]
+    return None
+
+
+def discord_user_in(value, values):
+    """Return True if ``value`` appears in ``values``.
+
+    Prefers exact, case-sensitive membership then falls back to
+    case-insensitive matching.
+    """
+    value = str(value)
+    if value in values:
+        return True
+
+    target = _normalize_discord_user(value)
+    return any(_normalize_discord_user(v) == target for v in values)
+
+
 def _discord_user_match_score(member, discord_id, nickname):
     """Score how closely a Neon member matches a Discord member's name."""
     member_name = f"{member.fname or ''} {member.lname or ''}".strip()
@@ -203,7 +240,9 @@ def _discord_account_label(member):
     return f"{member.name} ({email})" if email else member.name
 
 
-def deduplicate_discord_users(members, discord_members, apply=False):
+def deduplicate_discord_users(  # pylint: disable=too-many-locals
+    members, discord_members, apply=False
+):
     """Resolve Neon accounts that reference the same Discord user.
 
     Returns ``(members, summary)``. The Neon account that best matches the
@@ -211,21 +250,33 @@ def deduplicate_discord_users(members, discord_members, apply=False):
     is true, the Discord User custom field is cleared on the other Neon
     account(s) so they can no longer fight over the same Discord member.
     """
+    discord_lookup = {str(d[0]): d for d in discord_members}
+
+    # Discord usernames are case-insensitive. Group accounts whose stored
+    # Discord User values differ only by case so duplicates are resolved even
+    # when Neon and Discord disagree about capitalization.
     by_discord_user = defaultdict(list)
     for member in members:
         discord_user = member.discord_user
         if discord_user:
-            by_discord_user[discord_user].append(member)
+            by_discord_user[_normalize_discord_user(discord_user)].append(member)
 
-    discord_lookup = {str(d[0]): d for d in discord_members}
     keep = set()
     summary = []
-    for discord_user, group in by_discord_user.items():
+    for discord_user_key, group in by_discord_user.items():
         if len(group) == 1:
             keep.add(id(group[0]))
             continue
 
-        existing = discord_lookup.get(str(discord_user))
+        existing = None
+        for member in group:
+            matched_key = match_discord_user_key(member.discord_user, discord_lookup)
+            if matched_key is not None:
+                existing = discord_lookup[matched_key]
+                # Exact case matches are preferred over case-insensitive ones.
+                if str(member.discord_user) == str(matched_key):
+                    break
+
         if existing is None:
             preferred = group[0]
         else:
@@ -236,12 +287,13 @@ def deduplicate_discord_users(members, discord_members, apply=False):
             preferred = max(group, key=score)
         keep.add(id(preferred))
 
+        summary_user = preferred.discord_user or discord_user_key
         for member in group:
             if id(member) == id(preferred):
                 continue
             action = "cleared" if apply else "would clear"
             summary.append(
-                f"Duplicate Discord user '{discord_user}': kept "
+                f"Duplicate Discord user '{summary_user}': kept "
                 f"{_discord_account_label(preferred)}; {action} "
                 f"{_discord_account_label(member)}"
             )
@@ -289,10 +341,12 @@ def gen_role_intents(  # pylint: disable=too-many-statements,too-many-arguments
 
     if user_filter is not None:
         log.warning(f"Filtering to provided user list: {user_filter}")
-        members = [m for m in members if m.discord_user in user_filter]
+        members = [m for m in members if discord_user_in(m.discord_user, user_filter)]
     if exclude_users is not None:
         log.warning(f"Ignoring excluded users: {exclude_users}")
-        members = [m for m in members if m.discord_user not in exclude_users]
+        members = [
+            m for m in members if not discord_user_in(m.discord_user, exclude_users)
+        ]
 
     members, dedup_messages = deduplicate_discord_users(
         members, discord_members, apply=apply_discord_users
@@ -306,16 +360,17 @@ def gen_role_intents(  # pylint: disable=too-many-statements,too-many-arguments
     revocations: set[str] = set()  # for early cutoff on `max_users_removed`
 
     for discord_id, nickname, _, assigned_roles in discord_members:
-        if exclude_users and discord_id in exclude_users:
+        if exclude_users and discord_user_in(discord_id, exclude_users):
             log.debug(f"Skipping {discord_id} (excluded)")
             continue  # Don't enforce ourselves
-        if user_filter and discord_id not in user_filter:
+        if user_filter and not discord_user_in(discord_id, user_filter):
             log.debug(f"Skipping {discord_id} (not in filter)")
             continue
         intent = DiscordIntent(discord_id=discord_id, discord_nick=nickname)
         neon_roleset = set()
         neon_member = "NOT_FOUND"
-        m = state.get(discord_id)
+        matched_key = match_discord_user_key(discord_id, state)
+        m = state.get(matched_key) if matched_key is not None else None
         if m:
             intent.neon_id = m.neon_id
             intent.name = f"{m.fname} {m.lname}"
@@ -530,18 +585,24 @@ def setup_discord_user(discord_details):  # pylint: disable=too-many-locals
     # Now we need to fetch the neon roles and membership state.
     # At this point we may bail out and ask them to associate.
     rev_roles = {v: k for k, v in SYNC_ROLES.items()}
+    fields = [
+        "Preferred Name",
+        neon.CustomField.PRONOUNS,
+        neon.CustomField.API_SERVER_ROLE,
+        "Account Current Membership Status",
+    ]
     log.info(f"Setting up discord user '{discord_id}'; checking for Neon assoc")
-    mm = list(
-        neon.search_members_with_discord_id(
-            discord_id,
-            [
-                "Preferred Name",
-                neon.CustomField.PRONOUNS,
-                neon.CustomField.API_SERVER_ROLE,
-                "Account Current Membership Status",
-            ],
-        )
-    )
+    mm = list(neon.search_members_with_discord_id(discord_id, fields))
+    if len(mm) == 0:
+        # Setup handles one Discord member at a time, so an explicit
+        # case-insensitive fallback is safe here. Keep it out of the low-level
+        # Neon search function, which could otherwise be called in a loop.
+        target = str(discord_id or "").strip().lower()
+        mm = [
+            m
+            for m in neon.search_members_with_discord_association(fields)
+            if str(m.discord_user or "").strip().lower() == target
+        ]
     if len(mm) == 0:
         log.info("Neon user not found; issuing association request")
         msg = Msg.tmpl("not_associated", target=f"@{discord_id}", discord_id=discord_id)
