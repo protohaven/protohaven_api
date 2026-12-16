@@ -139,6 +139,35 @@ def test_deduplicate_discord_users_clears_other(mocker):
     assert "Duplicate Discord user 'usr1'" in summary[0]
 
 
+def test_deduplicate_discord_users_matches_case_insensitive(mocker):
+    """Discord User fields that differ only by case are deduplicated."""
+    mocker.patch.object(r.neon, "set_discord_user")
+
+    preferred = mocker.MagicMock()
+    preferred.discord_user = "Usr1"
+    preferred.neon_id = "n1"
+    preferred.name = "A X"
+    preferred.fname = "A"
+    preferred.lname = "X"
+    preferred.email = "a@x.com"
+
+    other = mocker.MagicMock()
+    other.discord_user = "usr1"
+    other.neon_id = "n2"
+    other.name = "B Y"
+    other.fname = "B"
+    other.lname = "Y"
+    other.email = "b@x.com"
+
+    got, summary = r.deduplicate_discord_users(
+        [preferred, other], [("usr1", "A X", d(0), [])], apply=True
+    )
+
+    assert got == [preferred]
+    r.neon.set_discord_user.assert_called_once_with("n2", "")
+    assert "Duplicate Discord user 'Usr1'" in summary[0]
+
+
 def test_deduplicate_discord_users_dry_run_does_not_clear(mocker):
     """Duplicate Discord User fields are only planned when apply is false."""
     mocker.patch.object(r.neon, "set_discord_user")
@@ -249,6 +278,58 @@ def test_gen_role_intents_match(mocker):
                 email="a@b.com",
                 account_current_membership_status="Active",
                 discord_user="discord_id",
+                roles=[{"name": "Instructor"}],
+            )
+        ]
+
+    mocker.patch.object(
+        r.neon, "search_members_with_discord_association", side_effect=mock_fetcher
+    )
+    mocker.patch.object(
+        r.comms,
+        "get_all_members",
+        return_value=[
+            ("discord_id", "nickname", d(0), [("Techs", "techid")]),
+        ],
+    )
+    got = list(r.gen_role_intents(None, None, True, 10, 10))
+    want_base = r.DiscordIntent(
+        neon_id=123,
+        name="A B",
+        email="a@b.com",
+        discord_id="discord_id",
+        discord_nick="nickname",
+    )
+    want = [
+        replace(
+            want_base, action="REVOKE", role="Techs", reason="not indicated by Neon CRM"
+        ),
+        replace(
+            want_base, action="ADD", role="Instructors", reason="indicated by Neon CRM"
+        ),
+        replace(
+            want_base, action="ADD", role="Members", reason="indicated by Neon CRM"
+        ),
+    ]
+
+    got.sort(key=lambda g: g.role)
+    want.sort(key=lambda w: w.role)
+    assert got == want
+
+
+def test_gen_role_intents_matches_case_insensitive(mocker):
+    """Neon Discord User values match Discord IDs case-insensitively."""
+
+    def mock_fetcher(_):
+        return [
+            mocker.MagicMock(
+                neon_id=123,
+                fname="A",
+                lname="B",
+                name="A B",
+                email="a@b.com",
+                account_current_membership_status="Active",
+                discord_user="Discord_ID",
                 roles=[{"name": "Instructor"}],
             )
         ]
