@@ -1,4 +1,5 @@
 <script type="typescript" lang="ts">
+	import { onMount } from 'svelte';
 	import {
 		Dropdown,
 		DropdownMenu,
@@ -23,6 +24,7 @@
 		ClassTemplate,
 		InstructorOption,
 		ProposalPayload,
+		SchedulerInitial,
 		SelectedClass,
 		Templates,
 		ValidationResult
@@ -47,6 +49,7 @@
 		errors: ['Save is not configured']
 	});
 	export let on_scheduled: () => void = () => {};
+	export let initial: SchedulerInitial | null = null;
 
 	function as_promise(value: Templates): Promise<Record<string, ClassTemplate>> {
 		return value instanceof Promise ? value : Promise.resolve(value);
@@ -96,17 +99,56 @@
 	}
 
 	let running = false;
+
+	function default_starts(hours: number[]) {
+		return Array.from({ length: hours.length || 1 }, (_, i) => {
+			const date = new Date();
+			date.setDate(date.getDate() + 14 + i);
+			return [date.toISOString().split('T')[0].slice(0, 10), '18:00'] as [string, string];
+		});
+	}
+
+	async function prefill(init: SchedulerInitial) {
+		reset();
+		const tt = await template_promise;
+		const tmpl = tt[init.cls_id];
+		if (!tmpl) {
+			validation_result = {
+				valid: false,
+				errors: [`Class template not found: ${init.cls_id}`]
+			};
+			return;
+		}
+
+		selected_instructor = instructors.find((inst) => inst.neon_id === init.instructor_id) || null;
+		const n = tmpl.hours.length || init.sessions.length || 1;
+		const starts = default_starts(tmpl.hours).slice(0, n);
+		init.sessions.forEach(([date, time], i) => {
+			if (i < n) {
+				starts[i] = [date, time];
+			}
+		});
+		selected = {
+			id: init.cls_id,
+			tmpl,
+			starts
+		};
+		do_validate();
+	}
+
+	onMount(() => {
+		if (initial) {
+			prefill(initial);
+		}
+	});
+
 	async function select(cls_id: string) {
 		const tt = await template_promise;
 		const tmpl = tt[cls_id];
 		selected = {
 			id: cls_id,
 			tmpl,
-			starts: Array.from({ length: tmpl.hours.length || 1 }, (_, i) => {
-				const date = new Date();
-				date.setDate(date.getDate() + 14 + i);
-				return [date.toISOString().split('T')[0].slice(0, 10), '18:00'] as [string, string];
-			})
+			starts: default_starts(tmpl.hours)
 		};
 		do_validate();
 	}

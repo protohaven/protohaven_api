@@ -1125,7 +1125,10 @@ def test_edu_lead_validate_skips_teachability(lead_client, mocker):
             )
         ],
     )
-    assert validate.call_args[1] == {"require_teachable": False}
+    assert validate.call_args[1] == {
+        "require_teachable": False,
+        "exclude_schedule_id": None,
+    }
 
 
 def test_edu_lead_push_class(lead_client, mocker):
@@ -1159,6 +1162,151 @@ def test_edu_lead_push_class(lead_client, mocker):
             )
         ],
     )
+
+
+def test_edu_lead_update_class(lead_client, mocker):
+    """Edu lead update edits a pending Schedule row and excludes it from validation."""
+    mocker.patch.object(
+        instructor.airtable,
+        "get_scheduled_class",
+        return_value=mocker.MagicMock(event_id=None),
+    )
+    validate = mocker.patch.object(instructor.scheduler, "validate", return_value=[])
+    acct = mocker.MagicMock()
+    acct.name = "Test Instructor"
+    acct.email = "a@b.com"
+    mocker.patch.object(instructor.neon_base, "fetch_account", return_value=acct)
+    update = mocker.patch.object(
+        instructor.airtable, "update_class_automation_schedule_from_template"
+    )
+    mocker.patch.object(instructor, "tznow", return_value=d(0))
+
+    rep = lead_client.post(
+        "/edu_lead/update_class",
+        json={
+            "schedule_id": "sched_1",
+            "cls_id": "123",
+            "instructor_id": "abc",
+            "sessions": [("2026-01-05", "18:00", 3)],
+        },
+    )
+
+    assert rep.status_code == 200
+    assert rep.json == {"valid": True, "errors": [], "success": True}
+    assert validate.call_args[0][:3] == (
+        "abc",
+        "123",
+        [
+            (
+                safe_parse_datetime("2026-01-05T18:00"),
+                safe_parse_datetime("2026-01-05T21:00"),
+            )
+        ],
+    )
+    assert validate.call_args[1] == {
+        "require_teachable": False,
+        "exclude_schedule_id": "sched_1",
+    }
+    update.assert_called_once_with(
+        "sched_1",
+        "123",
+        {
+            "Instructor": "Test Instructor",
+            "Instructor ID": "abc",
+            "Email": "a@b.com",
+            "Sessions": safe_parse_datetime("2026-01-05T18:00").isoformat(),
+            "Confirmed": d(0).isoformat(),
+        },
+    )
+
+
+def test_edu_lead_update_class_validation_error(lead_client, mocker):
+    """Edu lead update returns validation errors without writing to Airtable."""
+    mocker.patch.object(
+        instructor.airtable,
+        "get_scheduled_class",
+        return_value=mocker.MagicMock(event_id=None),
+    )
+    mocker.patch.object(instructor.scheduler, "validate", return_value=["err1"])
+    mocker.patch.object(
+        instructor.neon_base,
+        "fetch_account",
+        return_value=mocker.MagicMock(name="Test Instructor", email="a@b.com"),
+    )
+    update = mocker.patch.object(
+        instructor.airtable, "update_class_automation_schedule_from_template"
+    )
+
+    rep = lead_client.post(
+        "/edu_lead/update_class",
+        json={
+            "schedule_id": "sched_1",
+            "cls_id": "123",
+            "instructor_id": "abc",
+            "sessions": [("2026-01-05", "18:00", 3)],
+        },
+    )
+
+    assert rep.status_code == 200
+    assert rep.json == {"valid": False, "errors": ["err1"]}
+    update.assert_not_called()
+
+
+def test_edu_lead_update_class_rejects_posted_class(lead_client, mocker):
+    """Edu lead update refuses to edit a class that was already posted."""
+    posted = mocker.MagicMock()
+    posted.event_id = "evt_1"
+    mocker.patch.object(instructor.airtable, "get_scheduled_class", return_value=posted)
+    validate = mocker.patch.object(instructor.scheduler, "validate")
+
+    rep = lead_client.post(
+        "/edu_lead/update_class",
+        json={
+            "schedule_id": "sched_1",
+            "cls_id": "123",
+            "instructor_id": "abc",
+            "sessions": [("2026-01-05", "18:00", 3)],
+        },
+    )
+
+    assert rep.status_code == 409
+    assert rep.data == b"Class already posted as #evt_1"
+    validate.assert_not_called()
+
+
+def test_edu_lead_cancel_class(lead_client, mocker):
+    """Edu lead cancel marks a pending Schedule row as rejected."""
+    pending = mocker.MagicMock()
+    pending.event_id = None
+    pending.name = "Pending Class"
+    mocker.patch.object(
+        instructor.airtable, "get_scheduled_class", return_value=pending
+    )
+    respond = mocker.patch.object(
+        instructor.airtable, "respond_class_automation_schedule"
+    )
+
+    rep = lead_client.post("/edu_lead/cancel_class", json={"schedule_id": "sched_1"})
+
+    assert rep.status_code == 200
+    assert rep.json == {"success": True}
+    respond.assert_called_once_with("sched_1", pub=False)
+
+
+def test_edu_lead_cancel_class_rejects_posted_class(lead_client, mocker):
+    """Edu lead cancel refuses to cancel a class that was already posted."""
+    posted = mocker.MagicMock()
+    posted.event_id = "evt_1"
+    mocker.patch.object(instructor.airtable, "get_scheduled_class", return_value=posted)
+    respond = mocker.patch.object(
+        instructor.airtable, "respond_class_automation_schedule"
+    )
+
+    rep = lead_client.post("/edu_lead/cancel_class", json={"schedule_id": "sched_1"})
+
+    assert rep.status_code == 409
+    assert rep.data == b"Class already posted as #evt_1"
+    respond.assert_not_called()
 
 
 def test_edu_lead_custom_event_options(lead_client, mocker):

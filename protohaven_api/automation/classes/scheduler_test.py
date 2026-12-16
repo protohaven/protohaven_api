@@ -92,6 +92,42 @@ def test_gen_class_and_area_stats_exclusions(mocker):
     ]
 
 
+def test_gen_class_and_area_stats_excludes_schedule_id(mocker):
+    """A class being edited is not counted against itself during validation."""
+    mocker.patch.object(s, "get_config", return_value=7)
+    kept = mocker.MagicMock(
+        schedule_id="kept",
+        sessions=[(d(60, 18), d(60, 21))],
+        class_id="r1",
+        clearances=["C1"],
+        hours=3,
+        period=datetime.timedelta(days=30),
+        name="Class1",
+        areas=["Area1"],
+        instructor_name="Foo",
+    )
+    skipped = mocker.MagicMock(
+        schedule_id="skip",
+        sessions=[(d(30, 18), d(30, 21))],
+        class_id="r1",
+        clearances=["C1"],
+        hours=3,
+        period=datetime.timedelta(days=30),
+        name="Class1",
+        areas=["Area1"],
+        instructor_name="Foo",
+    )
+    mocker.patch.object(
+        s.airtable,
+        "get_class_automation_schedule",
+        return_value=[kept, skipped],
+    )
+    mocker.patch.object(s, "get_reserved_area_occupancy", return_value={})
+
+    env = s.gen_class_and_area_stats(d(20), d(70), exclude_schedule_id="skip")
+    assert [dd.main_date for dd in env.exclusions["r1"]] == [d(60, 18)]
+
+
 def test_validate_custom_event_skips_template_and_teachability_checks(mocker):
     """Custom events reuse the normal session validation without Class Templates."""
     from protohaven_api.automation.classes import validation as val
