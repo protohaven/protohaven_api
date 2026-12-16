@@ -1,4 +1,5 @@
 import Schedule from './schedule.svelte';
+import type { InstructorListData } from '$lib/instructor/types';
 
 const pending = [
 	{
@@ -30,6 +31,33 @@ function mountSchedule() {
 	cy.wait('@schedule');
 }
 
+function mountScheduleWithData() {
+	cy.intercept('GET', '**/edu_lead/schedule', { body: pending }).as('schedule');
+	cy.mount(Schedule, {
+		props: {
+			visible: true,
+			data: {
+				classes: [
+					{
+						class_id: 'cls-1',
+						name: 'Woodworking 101',
+						hours: [3],
+						capacity: 4,
+						price: 50,
+						period: 14,
+						areas: [],
+						clearances: [],
+						approved: true,
+						schedulable: true
+					}
+				],
+				capabilities: [{ neon_id: '123', name: 'Ada Lovelace', email: 'ada@example.com' }]
+			} as unknown as InstructorListData
+		}
+	});
+	cy.wait('@schedule');
+}
+
 describe('education lead schedule', () => {
 	it('links the posted Eventbrite class in the success banner', () => {
 		mountSchedule();
@@ -41,6 +69,34 @@ describe('education lead schedule', () => {
 			.should('have.attr', 'href', 'https://www.eventbrite.com/e/2006023772103/')
 			.and('have.attr', 'target', '_blank');
 		cy.contains('was posted to Eventbrite.').should('be.visible');
+	});
+
+	it('opens the class scheduler prefilled when Edit is clicked', () => {
+		cy.intercept('POST', '**/edu_lead/validate*', {
+			body: { valid: true, errors: [] }
+		}).as('validate');
+		cy.intercept('POST', '**/edu_lead/update_class', {
+			body: { valid: true, errors: [], success: true }
+		}).as('updateClass');
+		mountScheduleWithData();
+
+		cy.contains('button', 'Edit').click();
+		cy.wait('@validate').its('request.body').should('include', { schedule_id: 'sched-1' });
+		cy.contains('Education Lead Class Scheduler').should('be.visible');
+		cy.contains('button', 'Save').click();
+		cy.wait('@updateClass').its('request.body').should('include', { schedule_id: 'sched-1' });
+	});
+
+	it('cancels a pending class after confirmation', () => {
+		cy.intercept('POST', '**/edu_lead/cancel_class', {
+			body: { success: true }
+		}).as('cancelClass');
+		cy.stub(window, 'confirm').returns(true);
+		mountScheduleWithData();
+
+		cy.contains('button', 'Cancel').click();
+		cy.wait('@cancelClass').its('request.body').should('deep.equal', { schedule_id: 'sched-1' });
+		cy.contains('Woodworking 101 was cancelled.').should('be.visible');
 	});
 
 	it('links the Cronicle job when post_classes is started', () => {

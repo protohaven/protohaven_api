@@ -33,6 +33,13 @@ export interface ProposalPayload {
 	sessions: [string, string, number][];
 	skip_validation: boolean;
 	instructor_id?: string;
+	schedule_id?: string;
+}
+
+export interface SchedulerInitial {
+	cls_id: string;
+	instructor_id?: string;
+	sessions: [string, string, number][];
 }
 
 export type Templates = Promise<Record<string, ClassTemplate>> | Record<string, ClassTemplate>;
