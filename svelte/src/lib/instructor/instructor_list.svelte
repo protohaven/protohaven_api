@@ -74,6 +74,7 @@
 	let enrollment_map: Record<string, string> = {};
 	let without_capabilities: string[] = [];
 	let without_enrollment: InstructorCapability[] = [];
+	let instructor_name_filter = '';
 	let private_instruction_filter = '';
 	let private_instruction_options: string[] = [];
 	let visible_capabilities: InstructorCapability[] = [];
@@ -140,11 +141,21 @@
 		) {
 			private_instruction_filter = '';
 		}
-		visible_capabilities = private_instruction_filter
-			? capabilities.filter((inst) =>
+
+		const name_filter = instructor_name_filter.trim().toLowerCase();
+		visible_capabilities = capabilities
+			.filter(
+				(inst) =>
+					!private_instruction_filter ||
 					(inst.private_instruction_names || []).includes(private_instruction_filter)
-				)
-			: capabilities;
+			)
+			.filter((inst) => !name_filter || inst.name.toLowerCase().includes(name_filter))
+			.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+	}
+
+	function clear_filters() {
+		instructor_name_filter = '';
+		private_instruction_filter = '';
 	}
 
 	function search_neon_accounts() {
@@ -472,92 +483,123 @@
 				</p>
 			</div>
 
-			<div class="my-3 d-flex align-items-center">
-				<label class="me-2" for="private-instruction-filter">Filter by private instruction:</label>
-				<Input
-					id="private-instruction-filter"
-					type="select"
-					class="w-auto"
-					bind:value={private_instruction_filter}
-					aria-label="Filter by private instruction clearance"
-				>
-					<option value="">All clearances</option>
-					{#each private_instruction_options as name}
-						<option value={name}>{name}</option>
-					{/each}
-				</Input>
+			<div class="row g-2 my-3 align-items-end">
+				<div class="col-12 col-md-6 col-xl-5">
+					<label class="form-label" for="instructor-name-filter">Instructor name</label>
+					<Input
+						id="instructor-name-filter"
+						type="text"
+						placeholder="Start typing a name..."
+						bind:value={instructor_name_filter}
+						aria-label="Filter by instructor name"
+					/>
+				</div>
+				<div class="col-12 col-md-6 col-xl-4">
+					<label class="form-label" for="private-instruction-filter"
+						>Private instruction capability</label
+					>
+					<Input
+						id="private-instruction-filter"
+						type="select"
+						bind:value={private_instruction_filter}
+						aria-label="Filter by private instruction clearance"
+					>
+						<option value="">All capabilities</option>
+						{#each private_instruction_options as name}
+							<option value={name}>{name}</option>
+						{/each}
+					</Input>
+				</div>
+				{#if instructor_name_filter || private_instruction_filter}
+					<div class="col-12 col-md-auto">
+						<Button color="outline-secondary" size="sm" on:click={clear_filters}
+							>Clear filters</Button
+						>
+					</div>
+				{/if}
 			</div>
 
-			<Table responsive striped hover>
+			<Table striped hover class="instructor-roster-table mt-2">
 				<thead>
 					<tr>
-						<th>Name</th>
-						<th>Email</th>
-						<th>Enrolled</th>
-						<th>Active</th>
-						<th>Paperwork</th>
-						<th>Classes</th>
-						<th>Private Instruction</th>
-						<th>Notes</th>
-						<th>Actions</th>
-						<th></th>
+						<th class="inst-name-col">Name</th>
+						<th class="inst-email-col">Email</th>
+						<th class="inst-enrolled-col">Enrolled</th>
+						<th class="inst-active-col">Active</th>
+						<th class="inst-paperwork-col">Paperwork</th>
+						<th class="inst-classes-col">Classes</th>
+						<th class="inst-private-col">Private Instruction</th>
+						<th class="inst-notes-col">Notes</th>
+						<th class="inst-actions-col">Actions</th>
 					</tr>
 				</thead>
 				<tbody>
+					{#if visible_capabilities.length === 0}
+						<tr>
+							<td colspan="9" class="inst-empty-cell text-muted"
+								>No instructors match the current filters.</td
+							>
+						</tr>
+					{/if}
 					{#each visible_capabilities as inst}
 						<tr class:table-warning={!is_enrolled(inst.neon_id)}>
-							<td>
+							<td class="inst-name-cell" data-label="Name">
 								{inst.name}
 							</td>
-							<td>{inst.email}</td>
-							<td>
+							<td class="inst-email-cell" data-label="Email">{inst.email}</td>
+							<td class="inst-enrolled-cell" data-label="Enrolled">
 								{#if is_enrolled(inst.neon_id)}
 									<Badge color="success">Yes</Badge>
 								{:else}
 									<Badge color="danger">No</Badge>
 								{/if}
 							</td>
-							<td>
+							<td class="inst-active-cell" data-label="Active">
 								{#if inst.active}
 									<Badge color="success">Active</Badge>
 								{:else}
 									<Badge color="secondary">Inactive</Badge>
 								{/if}
 							</td>
-							<td>
-								{#if !inst.w9}
-									<Badge color="warning">No W9</Badge>
-								{/if}
-								{#if !inst.direct_deposit}
-									<Badge color="warning">No DD</Badge>
-								{/if}
-								{#if !inst.bio || !inst.profile_pic}
-									<Badge color="warning">No pic/bio</Badge>
-								{/if}
+							<td class="inst-paperwork-cell" data-label="Paperwork">
+								<div class="d-flex flex-wrap gap-1">
+									{#if !inst.w9}
+										<Badge color="warning">No W9</Badge>
+									{/if}
+									{#if !inst.direct_deposit}
+										<Badge color="warning">No DD</Badge>
+									{/if}
+									{#if !inst.bio || !inst.profile_pic}
+										<Badge color="warning">No pic/bio</Badge>
+									{/if}
+									{#if inst.w9 && inst.direct_deposit && inst.bio && inst.profile_pic}
+										<span class="text-muted">—</span>
+									{/if}
+								</div>
 							</td>
-							<td>
+							<td class="inst-classes-cell" data-label="Classes">
 								{#if Object.keys(inst.classes).length > 0}
-									<div style="display: flex; flex-wrap: wrap; gap: 4px;">
+									<div class="d-flex flex-wrap gap-1">
 										{#each Object.entries(inst.classes) as [, name]}
 											<Badge color="primary" pill>{name}</Badge>
 										{/each}
 									</div>
 								{:else}
-									—
+									<span class="text-muted">—</span>
 								{/if}
 							</td>
-							<td>
+							<td class="inst-private-cell" data-label="Private Instruction">
 								{#if (inst.private_instruction_names || []).length > 0}
-									<div style="display: flex; flex-wrap: wrap; gap: 4px;">
+									<div class="d-flex flex-wrap gap-1">
 										{#each inst.private_instruction_names || [] as name}
 											<Badge color="info" pill>{name}</Badge>
 										{/each}
 									</div>
 								{:else}
-									—
+									<span class="text-muted">—</span>
 								{/if}
 							</td>
-							<td style="max-width: 240px;">
+							<td class="inst-notes-cell" data-label="Notes">
 								{#if editing_notes_for === inst.id}
 									<div class="d-flex flex-column">
 										<Input
@@ -589,7 +631,7 @@
 										</div>
 									</div>
 								{:else}
-									<div style="white-space: pre-wrap;">{inst.notes || '—'}</div>
+									<div class="instructor-notes-text">{inst.notes || '—'}</div>
 									{#if admin}
 										<Button
 											color="link"
@@ -603,19 +645,20 @@
 									{/if}
 								{/if}
 							</td>
-							<td>
-								<a
-									href={'/instructor?email=' + encodeURIComponent(inst.email)}
-									target="_blank"
-									class="btn btn-sm btn-primary"
-								>
-									View Page
-								</a>
-							</td><td>
-								<a
-									href={'https://protohaven.app.neoncrm.com/admin/accounts/' + inst.neon_id}
-									class="btn btn-sm btn-primary">Neon CRM</a
-								>
+							<td class="inst-actions-cell" data-label="Actions">
+								<div class="d-grid gap-1">
+									<a
+										href={'/instructor?email=' + encodeURIComponent(inst.email)}
+										target="_blank"
+										class="btn btn-sm btn-primary"
+									>
+										View Page
+									</a>
+									<a
+										href={'https://protohaven.app.neoncrm.com/admin/accounts/' + inst.neon_id}
+										class="btn btn-sm btn-outline-primary">Neon CRM</a
+									>
+								</div>
 							</td>
 						</tr>
 					{/each}
@@ -624,3 +667,112 @@
 		</CardBody>
 	</Card>
 {/if}
+
+<style>
+	:global(.instructor-roster-table) {
+		width: 100%;
+		table-layout: fixed;
+	}
+
+	:global(.instructor-roster-table th),
+	:global(.instructor-roster-table td) {
+		overflow-wrap: anywhere;
+	}
+
+	:global(.instructor-roster-table .badge) {
+		white-space: normal;
+		text-align: left;
+	}
+
+	:global(.instructor-roster-table .inst-actions-cell .btn) {
+		white-space: normal;
+	}
+
+	:global(.instructor-roster-table .instructor-notes-text) {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
+	:global(.instructor-roster-table .inst-name-col) {
+		width: 12%;
+	}
+
+	:global(.instructor-roster-table .inst-email-col) {
+		width: 15%;
+	}
+
+	:global(.instructor-roster-table .inst-enrolled-col) {
+		width: 8%;
+	}
+
+	:global(.instructor-roster-table .inst-active-col) {
+		width: 7%;
+	}
+
+	:global(.instructor-roster-table .inst-paperwork-col) {
+		width: 12%;
+	}
+
+	:global(.instructor-roster-table .inst-classes-col) {
+		width: 11%;
+	}
+
+	:global(.instructor-roster-table .inst-private-col) {
+		width: 12%;
+	}
+
+	:global(.instructor-roster-table .inst-notes-col) {
+		width: 11%;
+	}
+
+	:global(.instructor-roster-table .inst-actions-col) {
+		width: 12%;
+	}
+
+	@media (max-width: 767.98px) {
+		:global(.instructor-roster-table) {
+			table-layout: auto;
+		}
+
+		:global(.instructor-roster-table thead) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			padding: 0;
+			margin: -1px;
+			overflow: hidden;
+			clip: rect(0, 0, 0, 0);
+			white-space: nowrap;
+			border: 0;
+		}
+
+		:global(.instructor-roster-table tbody),
+		:global(.instructor-roster-table tr),
+		:global(.instructor-roster-table td) {
+			display: block;
+			width: 100%;
+		}
+
+		:global(.instructor-roster-table tbody tr) {
+			border: 1px solid var(--bs-border-color);
+			border-radius: var(--bs-border-radius);
+			margin-bottom: 1rem;
+			padding: 0.75rem;
+		}
+
+		:global(.instructor-roster-table tbody td) {
+			border: 0;
+			padding: 0.5rem 0;
+			white-space: normal;
+		}
+
+		:global(.instructor-roster-table tbody td::before) {
+			content: attr(data-label);
+			display: block;
+			margin-bottom: 0.25rem;
+			color: var(--bs-secondary-color);
+			font-size: 0.875rem;
+			font-weight: 600;
+		}
+	}
+</style>
