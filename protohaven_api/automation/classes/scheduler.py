@@ -55,6 +55,7 @@ def get_reserved_area_occupancy(
 def gen_class_and_area_stats(  # pylint: disable=too-many-locals
     start_date: datetime.datetime,
     end_date: datetime.datetime,
+    exclude_schedule_id: str | None = None,
 ) -> ClassAreaEnv:
     """Build a map of when each class in the current schedule was last run, plus
     a list of times where areas are occupied, within the bounds of start_date and end_date
@@ -65,6 +66,8 @@ def gen_class_and_area_stats(  # pylint: disable=too-many-locals
     )
 
     for c in airtable.get_class_automation_schedule(include_rejected=False):
+        if exclude_schedule_id and c.schedule_id == exclude_schedule_id:
+            continue
         if not c.period:
             log.warning(f"Class missing template info: {c}")
             continue
@@ -142,6 +145,7 @@ def validate_class(  # pylint: disable=too-many-branches, too-many-locals
     c: airtable.Class,
     sessions: list[val.Interval],
     require_teachable: bool = True,
+    exclude_schedule_id: str | None = None,
 ) -> list[str]:
     """Validate sessions for a specific class definition.
 
@@ -163,7 +167,9 @@ def validate_class(  # pylint: disable=too-many-branches, too-many-locals
     # Time boundary for searching for reservations etc.
     start_date = min(t for tt in sessions for t in tt)
     end_date = max(t for tt in sessions for t in tt)
-    env: ClassAreaEnv = gen_class_and_area_stats(start_date, end_date)
+    env: ClassAreaEnv = gen_class_and_area_stats(
+        start_date, end_date, exclude_schedule_id=exclude_schedule_id
+    )
 
     # ============ Validate timing of the class ==============
     errors = []
@@ -204,6 +210,7 @@ def validate(  # pylint: disable=too-many-branches, too-many-locals
     cls_id: RecordID,
     sessions: list[val.Interval],
     require_teachable: bool = True,
+    exclude_schedule_id: str | None = None,
 ) -> list[str]:
     """Validates a given class template to make sure it doesn't conflict with anything.
 
@@ -214,7 +221,13 @@ def validate(  # pylint: disable=too-many-branches, too-many-locals
     c = airtable.get_class_template(cls_id)
     if not c:
         return [f"Class not found ({cls_id})"]
-    return validate_class(inst_id, c, sessions, require_teachable)
+    return validate_class(
+        inst_id,
+        c,
+        sessions,
+        require_teachable,
+        exclude_schedule_id=exclude_schedule_id,
+    )
 
 
 def validate_custom_event(

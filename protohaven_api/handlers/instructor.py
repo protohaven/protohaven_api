@@ -921,11 +921,18 @@ def edu_lead_validate_class():
     cls_id, sessions, inst_id, rep, _ = _resolve_edu_lead_class_proposal_params()
     if rep:
         return rep
+    schedule_id = str((request.json or {}).get("schedule_id") or "") or None
     log.info(
         f"Validating edu lead class schedule for instructor {inst_id}: "
-        f"{cls_id}: {sessions}"
+        f"{cls_id}: {sessions} (schedule_id={schedule_id})"
     )
-    errors = scheduler.validate(inst_id, cls_id, sessions, require_teachable=False)
+    errors = scheduler.validate(
+        inst_id,
+        cls_id,
+        sessions,
+        require_teachable=False,
+        exclude_schedule_id=schedule_id,
+    )
     log.info(f"Result: {errors}")
     return {"valid": len(errors) == 0, "errors": errors}
 
@@ -978,6 +985,116 @@ def edu_lead_push_class():
 
     scheduler.push_class_to_schedule(inst_id, cls_id, sessions)
     return {"valid": True, "errors": [], "success": True}
+
+
+@page.route("/edu_lead/update_class", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_update_class():
+    """Update a pending class proposed from the Edu Lead console.
+
+    The class must not yet have been posted to Eventbrite. Validation uses
+    the same education-lead rules as ``push_class`` but excludes the row
+    being edited so a class does not conflict with itself.
+    """
+    data = request.json or {}
+    schedule_id = str(data.get("schedule_id") or "")
+    if not schedule_id:
+        return Response("`schedule_id` required in JSON body", status=400)
+
+    try:
+        existing = airtable.get_scheduled_class(schedule_id)
+    except RuntimeError:
+        return Response("Not found", status=404)
+    if existing.event_id:
+        return Response(f"Class already posted as #{existing.event_id}", status=409)
+
+    cls_id, sessions, inst_id, rep, skip_validation = (
+        _resolve_edu_lead_class_proposal_params()
+    )
+    if rep:
+        return rep
+
+    instructor_acct = neon_base.fetch_account(inst_id)
+    if not instructor_acct:
+        raise RuntimeError(f"Failed to fetch details of Neon account #{inst_id}")
+
+    log.info(
+        f"Validating edu lead update for {schedule_id} by instructor {inst_id}: "
+        f"{cls_id}: {sessions}"
+    )
+    errors = scheduler.validate(
+        inst_id,
+        cls_id,
+        sessions,
+        require_teachable=False,
+        exclude_schedule_id=schedule_id,
+    )
+    log.info(f"Result: {errors}")
+    if len(errors) > 0:
+        if not skip_validation:
+            return {"valid": len(errors) == 0, "errors": errors}
+
+        template = airtable.get_class_template(cls_id)
+        if not template:
+            raise RuntimeError(f"Failed to fetch class template {cls_id}")
+        errors_text = "\n* ".join(errors)
+        comms.send_discord_message(
+            f"{user_fullname()} used the **Education Lead console** to bypass "
+            "validation errors and update pending class:\n\n"
+            f"* Instructor: {instructor_acct.name} ({instructor_acct.email})\n"
+            f"* Class: {template.name} ($"
+            + f"{template.price}, {template.capacity} students)\n"
+            f"* Sessions: {', '.join([s[0].strftime('%Y-%m-%d %-I:%M %p') for s in sessions])}\n\n"
+            f"Errors bypassed:\n\n* {errors_text}",
+            "#education-leads",
+            blocking=False,
+        )
+
+    airtable.update_class_automation_schedule_from_template(
+        schedule_id,
+        cls_id,
+        {
+            "Instructor": instructor_acct.name,
+            "Instructor ID": inst_id,
+            "Email": instructor_acct.email,
+            "Sessions": ",".join([ss[0].isoformat() for ss in sessions]),
+            "Confirmed": tznow().isoformat(),
+        },
+    )
+    return {"valid": True, "errors": [], "success": True}
+
+
+@page.route("/edu_lead/cancel_class", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def edu_lead_cancel_class():
+    """Cancel a pending class by marking its Schedule row as rejected."""
+    data = request.json or {}
+    schedule_id = str(data.get("schedule_id") or "")
+    if not schedule_id:
+        return Response("`schedule_id` required in JSON body", status=400)
+
+    try:
+        pending = airtable.get_scheduled_class(schedule_id)
+    except RuntimeError:
+        return Response("Not found", status=404)
+    if pending.event_id:
+        return Response(f"Class already posted as #{pending.event_id}", status=409)
+
+    log.warning(f"Cancelling pending class {schedule_id}: {pending.name}")
+    airtable.respond_class_automation_schedule(schedule_id, pub=False)
+    return {"success": True}
 
 
 @page.route("/edu_lead/force_schedule", methods=["POST"])

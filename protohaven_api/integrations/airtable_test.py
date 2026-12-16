@@ -1012,6 +1012,49 @@ def test_apply_violation_accrual(mocker):
     )
 
 
+def test_update_class_automation_schedule(mocker):
+    """Schedule row updates return the refreshed class."""
+    update = mocker.patch.object(a, "update_record", return_value=(200, "ok"))
+    get = mocker.patch.object(a, "get_scheduled_class", return_value="SC")
+    assert (
+        a.update_class_automation_schedule(
+            "rec", {"Sessions": "2026-01-05T18:00:00-05:00"}
+        )
+        == "SC"
+    )
+    update.assert_called_once_with(
+        {"Sessions": "2026-01-05T18:00:00-05:00"},
+        "class_automation",
+        "schedule",
+        "rec",
+    )
+    get.assert_called_once_with("rec")
+
+
+def test_update_class_automation_schedule_from_template(mocker):
+    """Template-backed schedule updates re-copy fields from the Class Template."""
+    schedule_payload = mocker.patch.object(
+        a, "_schedule_payload", return_value={"Name": "Woodshop 101"}
+    )
+    update = mocker.patch.object(
+        a, "update_class_automation_schedule", return_value="SC"
+    )
+
+    assert (
+        a.update_class_automation_schedule_from_template(
+            "rec", "cls1", {"Instructor": "Ada Lovelace"}
+        )
+        == "SC"
+    )
+    schedule_payload.assert_called_once_with(
+        {
+            "Instructor": "Ada Lovelace",
+            a.CLASS_TEMPLATE_REF_KEY: ["cls1"],
+        }
+    )
+    update.assert_called_once_with("rec", {"Name": "Woodshop 101"})
+
+
 def test_mark_schedule_supply_request_and_volunteer(mocker):
     """Supply and volunteer schedule updates return the refreshed class"""
     update = mocker.patch.object(a, "update_record", return_value=(200, "ok"))

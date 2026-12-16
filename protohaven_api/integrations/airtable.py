@@ -705,6 +705,27 @@ def set_booked_resource_id(airtable_id, resource_id):
     )
 
 
+def update_class_automation_schedule(eid: RecordID, data: dict) -> ScheduledClass:
+    """Update fields on a row in the Schedule table of class automation."""
+    status, result = update_record(data, "class_automation", "schedule", eid)
+    if status != 200:
+        raise RuntimeError(f"Error updating class schedule row {eid}: {result}")
+    return get_scheduled_class(eid)
+
+
+def update_class_automation_schedule_from_template(
+    eid: RecordID, cls_id: RecordID, data: dict
+) -> ScheduledClass:
+    """Update a Schedule row and re-copy class template fields onto it.
+
+    Schedule rows are unlinked from Class Templates, so editing a proposal
+    through the scheduler must refresh the copied template fields in addition
+    to the updated scheduling fields.
+    """
+    data = {**data, CLASS_TEMPLATE_REF_KEY: [cls_id]}
+    return update_class_automation_schedule(eid, _schedule_payload(data))
+
+
 def mark_schedule_supply_request(eid: RecordID, state) -> ScheduledClass:
     """Mark a Scheduled class as needing supplies or fully supplied"""
     status, result = update_record(
