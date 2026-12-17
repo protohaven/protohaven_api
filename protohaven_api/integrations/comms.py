@@ -130,6 +130,126 @@ DISCORD_RETRYABLE_STATUSES = (429, 500, 502, 503, 504)
 DISCORD_MAX_ATTEMPTS = 3
 
 
+def _masked_link_spans(content: str) -> List[Tuple[int, int]]:
+    """Return spans for Discord masked links, tolerating parentheses in URLs."""
+    spans: List[Tuple[int, int]] = []
+    start = 0
+    while start < len(content):
+        open_bracket = content.find("[", start)
+        if open_bracket == -1:
+            break
+        url_open = content.find("](", open_bracket + 1)
+        if url_open == -1 or "\n" in content[open_bracket + 1 : url_open]:
+            start = open_bracket + 1
+            continue
+        url_start = url_open + 2
+        depth = 1
+        end = None
+        for pos in range(url_start, len(content)):
+            char = content[pos]
+            if char == "\n":
+                break
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    end = pos + 1
+                    break
+        if end is None:
+            start = open_bracket + 1
+        else:
+            spans.append((open_bracket, end))
+            start = end
+    return spans
+
+
+def _discord_protected_spans(content: str) -> List[Tuple[int, int]]:
+    """Return character spans that Discord markdown needs to keep intact.
+
+    Split positions inside these spans are unsafe because they would break
+    the associated formatting (bold, italics, masked links, quotes, etc.).
+    """
+    spans = _masked_link_spans(content)
+    patterns = (
+        (r"```.*?```", re.DOTALL),
+        (r"(?<!`)`[^`\n]+`(?!`)", 0),
+        (r"<[^<>\n]+>", 0),
+        (r"\*\*\*.+?\*\*\*", re.DOTALL),
+        (r"\*\*.+?\*\*", re.DOTALL),
+        (r"__[^_\n]+__", 0),
+        (r"~~[^~\n]+~~", 0),
+        (r"\|\|[^|\n]+\|\|", 0),
+        (r"(?<!\*)\*[^*\n]+\*(?!\*)", 0),
+        (r"(?<!_)_[^_\n]+_(?!_)", 0),
+        (r"(?m)^[ \t]*>+[ \t]?[^\n]*", 0),
+    )
+    for pattern, flags in patterns:
+        spans.extend(m.span() for m in re.finditer(pattern, content, flags))
+    return spans
+
+
+def _merge_spans(spans: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    """Merge overlapping spans into disjoint ranges for fast containment checks."""
+    if not spans:
+        return []
+    ordered = sorted(spans)
+    merged: List[List[int]] = [list(ordered[0])]
+    for start, end in ordered[1:]:
+        if start < merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return [(span[0], span[1]) for span in merged]
+
+
+def _span_at(pos: int, spans: List[Tuple[int, int]]) -> Tuple[int, int] | None:
+    """Return the merged span containing ``pos``, if any."""
+    lo, hi = 0, len(spans)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        start, end = spans[mid]
+        if pos <= start:
+            hi = mid
+        elif pos >= end:
+            lo = mid + 1
+        else:
+            return start, end
+    return None
+
+
+def split_discord_message(content: str, limit: int = DISCORD_CHAR_LIMIT) -> List[str]:
+    """Split a Discord message at ``limit`` while preserving markdown syntax.
+
+    When the hard split falls inside a markdown span (bold, italics, link
+    masking, quote line, code block, etc.), the split is moved back to the
+    start of that span if the span can fit in a single message. When it cannot,
+    we fall back to the previous hard-split behavior.
+    """
+    if len(content) <= limit:
+        return [content]
+
+    spans = _merge_spans(_discord_protected_spans(content))
+    chunks: List[str] = []
+    start = 0
+    while start < len(content):
+        hard_end = min(start + limit, len(content))
+        if hard_end == len(content):
+            chunks.append(content[start:])
+            break
+
+        split_at = hard_end
+        span = _span_at(hard_end, spans)
+        if span is not None:
+            span_start, span_end = span
+            if span_end - span_start <= limit and span_start > start:
+                split_at = span_start
+
+        chunks.append(content[start:split_at])
+        start = split_at
+    return chunks
+
+
 def _discord_webhook_with_retry(channel, content):
     """POST to a Discord webhook, retrying transient HTTP failures.
 
@@ -170,7 +290,10 @@ def send_discord_message(content, channel=None, blocking=True):
     cfg = get_config("comms")
     target = resolve_discord_target(channel)
     if target.startswith("@"):
-        result = get_connector().discord_bot_fn("send_dm", target[1:], content)
+        result = None
+        for chunk in split_discord_message(content):
+            log.info(f"Sending msg ({len(chunk)}/{len(content)} chars)")
+            result = get_connector().discord_bot_fn("send_dm", target[1:], chunk)
         log.info("Sent to Discord %s:", target)
         return result
     if target.startswith("#"):
@@ -244,8 +367,7 @@ def send_discord_message(content, channel=None, blocking=True):
         r"(?<!\w)@[\w\._]{2,}", sub_roles_and_users, content, flags=re.MULTILINE
     )
 
-    for i in range(0, len(content), DISCORD_CHAR_LIMIT):
-        chunk = content[i : i + DISCORD_CHAR_LIMIT]
+    for chunk in split_discord_message(content):
         log.info(f"Sending msg ({len(chunk)}/{len(content)} chars)")
         result = _discord_webhook_with_retry(channel, chunk)
         if blocking:

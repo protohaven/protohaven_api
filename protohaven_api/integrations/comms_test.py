@@ -132,6 +132,98 @@ def test_send_discord_message_retry_returns_last_failure(mocker):
     assert result.status_code == 503
 
 
+def test_split_discord_message_short_message_unchanged():
+    """Messages within the limit are returned as a single chunk."""
+    assert c.split_discord_message("short", limit=10) == ["short"]
+
+
+def test_split_discord_message_splits_unformatted_text():
+    """Unformatted text falls back to the original hard-split behavior."""
+    assert c.split_discord_message("abcdefghijklmnopqrstuvwxyz", limit=10) == [
+        "abcdefghij",
+        "klmnopqrst",
+        "uvwxyz",
+    ]
+
+
+def test_split_discord_message_preserves_bold_span():
+    """A split inside bold markdown is moved back before the span."""
+    assert c.split_discord_message("1234**abcdef**", limit=10) == [
+        "1234",
+        "**abcdef**",
+    ]
+
+
+def test_split_discord_message_preserves_italic_span():
+    """A split inside italic markdown is moved back before the span."""
+    assert c.split_discord_message("1234*abcdef*", limit=10) == [
+        "1234",
+        "*abcdef*",
+    ]
+
+
+def test_split_discord_message_preserves_masked_link():
+    """A split inside a masked link is moved back before the link."""
+    assert c.split_discord_message("12345[x](y)", limit=10) == [
+        "12345",
+        "[x](y)",
+    ]
+
+
+def test_split_discord_message_preserves_link_with_parentheses():
+    """Masked links with parentheses in the URL are still kept intact."""
+    assert c.split_discord_message("12345[label](http://x/a_(b))", limit=25) == [
+        "12345",
+        "[label](http://x/a_(b))",
+    ]
+
+
+def test_split_discord_message_preserves_code_block():
+    """A split inside a fenced code block is moved back before the block."""
+    assert c.split_discord_message("12345```\nabc\n```", limit=12) == [
+        "12345",
+        "```\nabc\n```",
+    ]
+
+
+def test_split_discord_message_preserves_quote_line():
+    """A split inside a quote line is moved back to the start of that line."""
+    assert c.split_discord_message("123456789\n> abc", limit=11) == [
+        "123456789\n",
+        "> abc",
+    ]
+
+
+def test_split_discord_message_falls_back_when_span_too_long():
+    """When a markdown span cannot fit in one chunk, use the hard split."""
+    content = "**" + ("a" * 12) + "**"
+    chunks = c.split_discord_message(content, limit=10)
+    assert "".join(chunks) == content
+    assert chunks == ["**aaaaaaaa", "aaaa**"]
+
+
+def test_send_discord_message_splits_long_messages_preserving_markdown(mocker):
+    """Long Discord messages are split into multiple webhook sends."""
+    mocker.patch.object(
+        c,
+        "get_config",
+        return_value={
+            "webhooks": {"test_channel": "https://test_webhook"},
+            "discord_roles": {},
+        },
+    )
+    conn = mocker.patch.object(c, "get_connector").return_value
+    conn.discord_webhook.return_value = mocker.Mock(status_code=204)
+
+    content = ("a" * 1945) + ("**" + ("b" * 20) + "**")
+    c.send_discord_message(content, "#test_channel")
+
+    assert conn.discord_webhook.call_count == 2
+    calls = conn.discord_webhook.call_args_list
+    assert calls[0].args[1] == "a" * 1945
+    assert calls[1].args[1] == "**" + ("b" * 20) + "**"
+
+
 def test_send_email_honors_email_override(mocker):
     """Recipients are redirected when EMAIL_OVERRIDE is set."""
     mocker.patch.dict(
