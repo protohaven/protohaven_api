@@ -1,0 +1,48 @@
+{% if subject %}
+Tailnet Automation Summary
+{% else %}
+**Tailnet Automation Summary**
+
+{% if warnings|length > 0 %}
+Emails sent:
+{% for w in warnings %}
+* {{ w.email }} ({{ w.stage }}): {{ w.nodes|join(', ') }}
+{% endfor %}
+{% else %}
+No warning emails sent.
+{% endif %}
+
+{% if deletions|length > 0 %}
+Deletions:
+{% for d in deletions %}
+* {{ d.email }}: {{ d.nodes|join(', ') }}
+{% endfor %}
+{% else %}
+No nodes deleted.
+{% endif %}
+
+{% if dry_run_planned|length > 0 %}
+Dry-run deletions planned:
+{% for d in dry_run_planned %}
+* {{ d.email }}: {{ d.node }}
+{% endfor %}
+{% endif %}
+
+{% if unresolved|length > 0 %}
+Unresolved nodes:
+{% for node in unresolved %}
+* {{ node }}
+{% endfor %}
+{% endif %}
+
+{% if errors|length > 0 %}
+Errors:
+{% for e in errors %}
+* {{ e }}
+{% endfor %}
+{% endif %}
+
+{% if footer is defined %}
+{{ footer }}
+{% endif %}
+{% endif %}

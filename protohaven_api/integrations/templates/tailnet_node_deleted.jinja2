@@ -1,0 +1,17 @@
+{% if subject %}
+Your Protohaven tailnet nodes were removed
+{% else %}
+Hello{% if first_name %} {{ first_name }}{% endif %},
+
+The following Protohaven tailnet node(s) have been removed because they were not associated with an active Neon membership:
+
+{% for node in nodes %}
+* {{ node }}
+{% endfor %}
+
+If this is unexpected, please contact staff to get this resolved.
+
+{% if footer is defined %}
+{{ footer }}
+{% endif %}
+{% endif %}

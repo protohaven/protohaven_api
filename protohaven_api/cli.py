@@ -11,6 +11,7 @@ from protohaven_api.commands import (
     cronicle,
     finances,
     forwarding,
+    headscale,
     maintenance,
     qa,
     reservations,
@@ -55,6 +56,7 @@ class ProtohavenCLI(  # pylint: disable=too-many-ancestors
     roles.Commands,
     maintenance.Commands,
     clearances.Commands,
+    headscale.Commands,
     cronicle.Commands,
     qa.Commands,
 ):

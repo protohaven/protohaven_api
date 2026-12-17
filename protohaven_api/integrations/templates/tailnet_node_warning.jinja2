@@ -1,0 +1,21 @@
+{% if subject %}
+Your Protohaven tailnet nodes need attention
+{% else %}
+Hello{% if first_name %} {{ first_name }}{% endif %},
+
+Our records show that the Neon membership associated with your Protohaven tailnet is no longer active. Tailnet nodes are removed about {{ grace_days }} days after membership expiration.
+
+The following node(s) are affected:
+
+{% for node in nodes %}
+* {{ node }}
+{% endfor %}
+
+These nodes are scheduled for removal on {{ deletion_date }} ({{ days_until_deletion }} day(s) from now).
+
+If you have renewed your membership and this doesn't look right, please reply to this email or contact staff. Otherwise, please back up anything you need from these nodes before the removal date.
+
+{% if footer is defined %}
+{{ footer }}
+{% endif %}
+{% endif %}

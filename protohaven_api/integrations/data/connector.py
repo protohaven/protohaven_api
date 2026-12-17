@@ -330,6 +330,30 @@ class Connector:  # pylint: disable=too-many-public-methods
         except requests.exceptions.JSONDecodeError:
             return r.content
 
+    def headscale_request(self, mode, api_suffix, *args, **kwargs):
+        """Make a request to the adjacent Headscale control plane."""
+        url = urljoin(get_config("headscale/base_url"), api_suffix.lstrip("/"))
+        headers = {"Authorization": f"Bearer {get_config('headscale/api_key')}"}
+        headers.update(kwargs.pop("headers", {}))
+        r = requests.request(
+            mode,
+            url,
+            *args,
+            headers=headers,
+            timeout=self.timeout,
+            **kwargs,
+        )
+        if r.status_code not in (200, 204):
+            raise RuntimeError(
+                f"headscale_request(mode={mode}, url={url}, args={args}, "
+                f"kwargs={kwargs}) returned {r.status_code}: "
+                f"{_fmt_content(r.content)}"
+            )
+        try:
+            return r.json()
+        except requests.exceptions.JSONDecodeError:
+            return r.content
+
     def _bookstack_auth_headers(self):
         """Return auth headers for BookStack theme and REST API endpoints."""
         api_key = get_config("bookstack/api_key")
