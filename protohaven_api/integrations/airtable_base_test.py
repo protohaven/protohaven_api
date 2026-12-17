@@ -18,6 +18,15 @@ def test_get_airtable_schema(mocker):
     }
 
 
+def test_get_nocodb_schema(mocker):
+    mocker.patch.object(a, "get_connector")
+    a.get_connector().nocodb_meta_request.return_value = (
+        200,
+        {"list": [{"id": "tbl1", "fields": []}]},
+    )
+    assert a.get_nocodb_schema("test_base") == {"list": [{"id": "tbl1", "fields": []}]}
+
+
 def test_get_all_records_airtable(mocker):
     mocker.patch.object(a, "get_connector")
     a.get_connector().db_format.return_value = "airtable"
@@ -37,6 +46,23 @@ def test_get_all_records_airtable(mocker):
 
     _, args, kwargs = a.get_connector().db_request.mock_calls[1]
     assert kwargs["params"]["a"] == "test_param"
+
+
+def test_get_all_records_forced_nocodb(mocker):
+    """A forced format override backs up NocoDB tables regardless of routing."""
+    mocker.patch.object(a, "get_connector")
+    a.get_connector().db_request.side_effect = [
+        (200, {"records": ["foo"], "next": "?page=1&pageSize=5"}),
+        (200, {"records": ["bar"]}),
+    ]
+    assert a.get_all_records("test_base", "test_tbl", fmt="nocodb") == [
+        "foo",
+        "bar",
+    ]
+    a.get_connector().db_format.assert_not_called()
+    _, _, kwargs = a.get_connector().db_request.mock_calls[0]
+    assert kwargs["params"]["pageSize"] == a.NOCODB_PAGE_SIZE
+    assert kwargs["fmt"] == "nocodb"
 
 
 def test_get_all_records_airtable_has_no_page_limit(mocker):

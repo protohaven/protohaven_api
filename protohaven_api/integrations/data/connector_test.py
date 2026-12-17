@@ -116,6 +116,64 @@ def test_airtable_meta_request(mocker, c):
     )
 
 
+def test_db_request_fmt_override_routes_to_nocodb(mocker, c):
+    """A fmt override routes a DB request to NocoDB regardless of db_format."""
+    mocker.patch.object(
+        con,
+        "get_config",
+        return_value={
+            "requests": {
+                "url": "http://nocodb",
+                "token": "test-token",  # pragma: allowlist secret
+            },
+            "data": {
+                "tools_and_equipment": {
+                    "base_id": "pnooicpn486i8zt",
+                    "tools": "m70mnnu12pnc5fx",
+                }
+            },
+        },
+    )
+    con.requests.request.return_value = mocker.Mock(
+        status_code=200, content=b'{"records": []}'
+    )
+
+    status, content = c.db_request("GET", "tools_and_equipment", "tools", fmt="nocodb")
+    assert status == 200
+    assert content == {"records": []}
+    call = con.requests.request.call_args  # pylint: disable=no-member
+    assert call.args[1].startswith(
+        "http://nocodb/api/v3/data/pnooicpn486i8zt/m70mnnu12pnc5fx/records"
+    )
+
+
+def test_nocodb_meta_request(mocker, c):
+    """NocoDB schema metadata is fetched from the v3 meta endpoint"""
+    mocker.patch.object(
+        con,
+        "get_config",
+        return_value={
+            "requests": {
+                "url": "http://nocodb",
+                "token": "test-token",  # pragma: allowlist secret
+            },
+            "data": {
+                "tools_and_equipment": {
+                    "base_id": "pnooicpn486i8zt",
+                }
+            },
+        },
+    )
+    con.requests.request.return_value = mocker.Mock(
+        status_code=200, content=b'{"list": []}'
+    )
+
+    assert c.nocodb_meta_request("tools_and_equipment") == (200, {"list": []})
+    assert con.requests.request.call_args.args[1].endswith(  # pylint: disable=no-member
+        "/api/v3/meta/bases/pnooicpn486i8zt/tables"
+    )
+
+
 def test_neon_request_ok(mocker, c):
     """A successful Neon request is returned directly"""
     con.requests.request.return_value = mocker.Mock(

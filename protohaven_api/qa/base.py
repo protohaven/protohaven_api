@@ -7,8 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Deque
 
 from protohaven_api.integrations import comms
-from protohaven_api.integrations.cronicle import CronicleClient
-from protohaven_api.integrations.cronicle import JobResult as CronicleJobResult
+from protohaven_api.integrations.cronicle import CronicleClient, JobResult
 
 log = logging.getLogger("qa.base")
 
@@ -67,7 +66,7 @@ class QAContext:
     run_id: str = field(default_factory=lambda: secrets.token_hex(4))
     cleanup: CleanupStack = field(default_factory=CleanupStack)
     drive_folder_id: str | None = None
-    last_result: CronicleJobResult | None = None
+    last_result: JobResult | None = None
 
     def __post_init__(self) -> None:
         self._schedule: dict[str, dict[str, Any]] | None = None
@@ -128,20 +127,6 @@ class QAContext:
         result = self.client.run_and_fetch_logs(event_id, self.image, p)
         self.last_result = result
         return result
-
-
-@dataclass
-class JobResult:
-    """Result of a Cronicle QA job run."""
-
-    code: int
-    job_ids: list[str]
-    logs: dict[str, str]
-
-    @property
-    def text(self) -> str:
-        """Combined log text for assertions."""
-        return "\n".join(self.logs.values())
 
 
 def assert_log_contains(log_text: str, substrings: list[str]) -> None:
