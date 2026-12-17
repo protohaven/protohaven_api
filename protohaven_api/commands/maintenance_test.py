@@ -509,3 +509,17 @@ def test_backup_airtable(mocker, cli):
     airtable_backup.assert_called_once()
     assert mock_do_backup.call_count == 1
     assert "test_parent_id" in got[0]["body"]
+
+
+def test_backup_nocodb(mocker, cli):
+    """Test backing up NocoDB data"""
+    mocker.patch.object(m, "tznow", return_value=d(0))
+    nocodb_backup = mocker.patch.object(
+        m.nocodb, "fetch_nocodb_backup", return_value=1024
+    )
+    mock_do_backup = mocker.patch.object(m.drive, "upload_file", return_value="fileid")
+
+    got = cli("backup_nocodb", ["--parent_id=test_parent_id", "--apply"])
+    nocodb_backup.assert_called_once()
+    assert mock_do_backup.call_count == 1
+    assert "test_parent_id" in got[0]["body"]
