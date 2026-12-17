@@ -42,6 +42,10 @@ cronicle:
   base_url: "https://cron.protohaven.org"
   api_key: "${CRONICLE_API_KEY}"
   post_classes_event_id: "elzk399t7ph"
+headscale:
+  base_url: "${HEADSCALE_BASE_URL}"
+  api_key: "${HEADSCALE_API_KEY}"
+  removal_grace_days: 14
 openai:
   api_key: ${OPENAI_API_KEY}
 neon:
@@ -110,6 +114,7 @@ comms:
     supply-automation: ${WEBHOOK_SUPPLY_AUTOMATION}
     donation-automation: ${WEBHOOK_DONATION_AUTOMATION}
     staff: ${WEBHOOK_STAFF}
+    net-automation: ${WEBHOOK_NET_AUTOMATION}
   discord_roles:
     Staff: 1130895854769807520
     Techs: 801513013710422056

@@ -639,6 +639,35 @@ TESTED_TEMPLATES = [
             "parent_id": "PAR",
         },
     ),
+    (
+        "tailnet_node_warning",
+        {
+            "first_name": "First",
+            "nodes": ["node1 (100.64.0.1)"],
+            "deletion_date": "Monday Jan 13, 2025",
+            "days_until_deletion": 13,
+            "grace_days": 14,
+            "stage": "initial",
+        },
+    ),
+    (
+        "tailnet_node_deleted",
+        {
+            "first_name": "First",
+            "nodes": ["node1 (100.64.0.1)"],
+        },
+    ),
+    (
+        "tailnet_automation_summary",
+        {
+            "warnings": [{"email": "a@b.com", "stage": "initial", "nodes": ["node1"]}],
+            "deletions": [{"email": "c@d.com", "nodes": ["node2"]}],
+            "dry_run_planned": [],
+            "errors": ["error 1"],
+            "unresolved": ["node3"],
+            "target": "#net-automation",
+        },
+    ),
 ]
 
 HASHES = {
@@ -703,6 +732,9 @@ HASHES = {
     "violation_started": "12527581a8fbdd2d",  # pragma: allowlist secret
     "volunteer_refresh_summary": "a2858fc78352ea01",  # pragma: allowlist secret
     "wiki_backup_summary": "453ee303bc5f3a02",  # pragma: allowlist secret
+    "tailnet_node_warning": "90714f16f26cf0ef",  # pragma: allowlist secret
+    "tailnet_node_deleted": "b4d12fc782bd0894",  # pragma: allowlist secret
+    "tailnet_automation_summary": "2f55606ada700d15",  # pragma: allowlist secret
 }
 
 

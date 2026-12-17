@@ -184,3 +184,42 @@ def test_send_comms(mocker, tc, cli):
             fn.assert_has_calls([tcall])
         else:
             fn.assert_not_called()
+
+
+def test_handle_comms_event_delete_headscale_node(mocker):
+    """Headscale node deletions run as side effects after email delivery."""
+    mocker.patch.object(c.comms, "send_email", return_value={"id": "email-1"})
+    mocker.patch.object(c.airtable, "log_comms")
+    mocker.patch.object(c.headscale, "delete_node")
+
+    c.Commands()._handle_comms_event(
+        {
+            "target": "a@a.com",
+            "subject": "Subject",
+            "body": "Body",
+            "id": "tailnet_deleted_n1,tailnet_deleted_n2",
+            "side_effect": {"delete_headscale_node": ["n1", "n2"]},
+        },
+        True,
+    )
+
+    c.headscale.delete_node.assert_has_calls([call("n1"), call("n2")])
+
+
+def test_handle_comms_event_delete_headscale_node_dry_run(mocker):
+    """Headscale deletions are not executed when send_comms is not applying."""
+    mocker.patch.object(c.comms, "send_email")
+    mocker.patch.object(c.airtable, "log_comms")
+    mocker.patch.object(c.headscale, "delete_node")
+
+    c.Commands()._handle_comms_event(
+        {
+            "target": "a@a.com",
+            "subject": "Subject",
+            "body": "Body",
+            "side_effect": {"delete_headscale_node": ["n1"]},
+        },
+        False,
+    )
+
+    c.headscale.delete_node.assert_not_called()
