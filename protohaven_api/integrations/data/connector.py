@@ -93,10 +93,15 @@ class Connector:  # pylint: disable=too-many-public-methods
         """Create a new session using the requests lib"""
         return requests.Session()
 
-    def _construct_db_request_url_and_headers(
-        self, base: str, tbl: str, rec: str | None, params: dict[str, Any] | None
+    def _construct_db_request_url_and_headers(  # pylint: disable=too-many-arguments
+        self,
+        base: str,
+        tbl: str,
+        rec: str | None,
+        params: dict[str, Any] | None,
+        fmt: str | None = None,
     ):
-        fmt = self.db_format(base, tbl)
+        fmt = fmt or self.db_format(base, tbl)
         if fmt == "airtable":
             cfg = get_config("airtable")
             path = f"{cfg['data'][base]['base_id']}/{cfg['data'][base][tbl]}"
@@ -136,7 +141,15 @@ class Connector:  # pylint: disable=too-many-public-methods
         return get_config("general/db_mode") or "airtable"
 
     def db_request(  # pylint: disable=too-many-arguments
-        self, mode, base, tbl, rec=None, params=None, data=None, retry_timeouts=False
+        self,
+        mode,
+        base,
+        tbl,
+        rec=None,
+        params=None,
+        data=None,
+        retry_timeouts=False,
+        fmt=None,
     ):
         """Make a DB request using the requests module.
 
@@ -146,7 +159,7 @@ class Connector:  # pylint: disable=too-many-public-methods
         preferable to dropping the write (e.g. sign-in logging).
         """
         url, headers = self._construct_db_request_url_and_headers(
-            base, tbl, rec, params
+            base, tbl, rec, params, fmt
         )
         if data is not None:
             data = json.dumps(data)
@@ -214,6 +227,31 @@ class Connector:  # pylint: disable=too-many-public-methods
                     raise rt
                 log.warning(
                     f"ReadTimeout on Airtable metadata request for base {base}, "
+                    f"retry #{i+1}"
+                )
+                time.sleep(int(random.random() * self.max_retry_delay_sec))
+        return None, None
+
+    def nocodb_meta_request(self, base):
+        """Fetch schema metadata (tables and fields) for a NocoDB base."""
+        cfg = get_config("nocodb")
+        path = f"/api/v3/meta/bases/{cfg['data'][base]['base_id']}/tables"
+        url = urljoin(cfg["requests"]["url"], path)
+        headers = {
+            "xc-token": cfg["requests"]["token"],
+            "Content-Type": "application/json",
+        }
+        for i in range(self.max_attempts):
+            try:
+                rep = requests.request(
+                    "GET", url, headers=headers, timeout=self.timeout
+                )
+                return rep.status_code, json.loads(rep.content) if rep.content else None
+            except requests.exceptions.ReadTimeout as rt:
+                if i == self.max_attempts - 1:
+                    raise rt
+                log.warning(
+                    f"ReadTimeout on NocoDB metadata request for base {base}, "
                     f"retry #{i+1}"
                 )
                 time.sleep(int(random.random() * self.max_retry_delay_sec))

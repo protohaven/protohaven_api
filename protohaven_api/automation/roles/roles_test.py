@@ -139,6 +139,35 @@ def test_deduplicate_discord_users_clears_other(mocker):
     assert "Duplicate Discord user 'usr1'" in summary[0]
 
 
+def test_deduplicate_discord_users_matches_case_insensitive(mocker):
+    """Discord User fields that differ only by case are deduplicated."""
+    mocker.patch.object(r.neon, "set_discord_user")
+
+    preferred = mocker.MagicMock()
+    preferred.discord_user = "Usr1"
+    preferred.neon_id = "n1"
+    preferred.name = "A X"
+    preferred.fname = "A"
+    preferred.lname = "X"
+    preferred.email = "a@x.com"
+
+    other = mocker.MagicMock()
+    other.discord_user = "usr1"
+    other.neon_id = "n2"
+    other.name = "B Y"
+    other.fname = "B"
+    other.lname = "Y"
+    other.email = "b@x.com"
+
+    got, summary = r.deduplicate_discord_users(
+        [preferred, other], [("usr1", "A X", d(0), [])], apply=True
+    )
+
+    assert got == [preferred]
+    r.neon.set_discord_user.assert_called_once_with("n2", "")
+    assert "Duplicate Discord user 'Usr1'" in summary[0]
+
+
 def test_deduplicate_discord_users_dry_run_does_not_clear(mocker):
     """Duplicate Discord User fields are only planned when apply is false."""
     mocker.patch.object(r.neon, "set_discord_user")
@@ -288,6 +317,58 @@ def test_gen_role_intents_match(mocker):
     assert got == want
 
 
+def test_gen_role_intents_matches_case_insensitive(mocker):
+    """Neon Discord User values match Discord IDs case-insensitively."""
+
+    def mock_fetcher(_):
+        return [
+            mocker.MagicMock(
+                neon_id=123,
+                fname="A",
+                lname="B",
+                name="A B",
+                email="a@b.com",
+                account_current_membership_status="Active",
+                discord_user="Discord_ID",
+                roles=[{"name": "Instructor"}],
+            )
+        ]
+
+    mocker.patch.object(
+        r.neon, "search_members_with_discord_association", side_effect=mock_fetcher
+    )
+    mocker.patch.object(
+        r.comms,
+        "get_all_members",
+        return_value=[
+            ("discord_id", "nickname", d(0), [("Techs", "techid")]),
+        ],
+    )
+    got = list(r.gen_role_intents(None, None, True, 10, 10))
+    want_base = r.DiscordIntent(
+        neon_id=123,
+        name="A B",
+        email="a@b.com",
+        discord_id="discord_id",
+        discord_nick="nickname",
+    )
+    want = [
+        replace(
+            want_base, action="REVOKE", role="Techs", reason="not indicated by Neon CRM"
+        ),
+        replace(
+            want_base, action="ADD", role="Instructors", reason="indicated by Neon CRM"
+        ),
+        replace(
+            want_base, action="ADD", role="Members", reason="indicated by Neon CRM"
+        ),
+    ]
+
+    got.sort(key=lambda g: g.role)
+    want.sort(key=lambda w: w.role)
+    assert got == want
+
+
 def test_gen_role_intents_no_neon(mocker):
     """Test intent when discord member has no neon account"""
     mocker.patch.object(
@@ -361,6 +442,9 @@ def test_sync_delayed_intents_toggling_apply(mocker):
 def test_setup_discord_user_not_associated(mocker):
     """If user isn't associated with neon, return association request"""
     mocker.patch.object(r.neon, "search_members_with_discord_id", return_value=[])
+    mocker.patch.object(
+        r.neon, "search_members_with_discord_association", return_value=[]
+    )
     mocker.patch.object(r.airtable, "log_comms")
     got = list(r.setup_discord_user(("a", "a", None, [])))
     assert len(got) == 1
@@ -370,6 +454,28 @@ def test_setup_discord_user_not_associated(mocker):
     assert "**Action Requested - Associate Your Discord User:**" in content
     assert "https://api.protohaven.org/member?discord_id=a" in content
     r.airtable.log_comms.assert_called()
+
+
+def test_setup_discord_user_matches_case_insensitive(mocker):
+    """A case-insensitive Discord ID match is accepted during setup."""
+    m = mocker.MagicMock(
+        neon_id="123",
+        account_current_membership_status="Active",
+        roles=[],
+        discord_user="Usr1",
+    )
+    m.name = "a"
+    mocker.patch.object(r.neon, "search_members_with_discord_id", return_value=[])
+    mocker.patch.object(
+        r.neon,
+        "search_members_with_discord_association",
+        return_value=[m],
+    )
+    mocker.patch.object(r.airtable, "log_comms")
+
+    got = list(r.setup_discord_user(("usr1", "a", None, [])))
+
+    assert ("grant_role", "usr1", "Members") in got
 
 
 def test_setup_discord_nonmember_nodiffs(mocker):

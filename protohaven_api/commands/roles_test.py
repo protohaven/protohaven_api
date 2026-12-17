@@ -193,6 +193,38 @@ def test_enforce_discord_nicknames(mocker, cli):
     r.comms.set_discord_nickname.assert_called_once_with("usr1", "first last")
 
 
+def test_enforce_discord_nicknames_matches_case_insensitive(mocker, cli):
+    """Neon Discord User values match Discord IDs case-insensitively."""
+    mocker.patch.object(
+        r.comms,
+        "get_all_members",
+        return_value=[
+            ["usr1", "bad1", d(0)],
+        ],
+    )
+    mocker.patch.object(r.airtable, "get_notifications_after", return_value={})
+    mocker.patch.object(r.comms, "set_discord_nickname")
+
+    m0 = mocker.MagicMock(discord_user="Usr1")
+    m0.name = "first last"
+    mocker.patch.object(
+        r.neon,
+        "search_members_with_discord_association",
+        return_value=[m0],
+    )
+
+    got = cli(
+        "enforce_discord_nicknames",
+        ["--apply", "--no-warn_not_associated"],
+    )
+
+    r.comms.set_discord_nickname.assert_called_once_with("usr1", "first last")
+    assert any(
+        msg.get("target") == "@usr1" and "Nickname changed" in msg["subject"]
+        for msg in got
+    )
+
+
 def test_enforce_discord_nicknames_deduplicates_discord_user(mocker, cli):
     """Duplicate Discord User fields are cleared and reported in the summary."""
     mocker.patch.object(

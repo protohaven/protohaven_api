@@ -55,6 +55,14 @@ def get_airtable_schema(base):
     return content
 
 
+def get_nocodb_schema(base):
+    """Grabs schema metadata for all tables in a NocoDB base"""
+    status, content = get_connector().nocodb_meta_request(base)
+    if status != 200:
+        raise RuntimeError(f"NocoDB metadata fetch {base}", status, content)
+    return content
+
+
 NOCODB_PAGE_SIZE = 1000
 
 
@@ -76,7 +84,7 @@ def _apply_fields_param(
 
 
 def get_all_records(
-    base: str, tbl: str, params: dict = None
+    base: str, tbl: str, params: dict = None, fmt: str = None
 ) -> Iterable[dict[str, Any]]:
     """Get all records for a given named table (ID in config.yaml)
 
@@ -90,12 +98,13 @@ def get_all_records(
     records: list[dict[str, Any]] = []
     s = ""
     params = dict(params or {})
-    if get_connector().db_format(base, tbl) == "nocodb":
+    fmt = fmt or get_connector().db_format(base, tbl)
+    if fmt == "nocodb":
         params.setdefault("pageSize", NOCODB_PAGE_SIZE)
     prev_page = None
     while True:
         status, content = get_connector().db_request(
-            "GET", base, tbl, params=dict(params)
+            "GET", base, tbl, params=dict(params), fmt=fmt
         )
         if status == 404:
             raise TableNotFoundError(
@@ -110,7 +119,7 @@ def get_all_records(
                 content,
             )
         data = content
-        if get_connector().db_format(base, tbl) == "nocodb":
+        if fmt == "nocodb":
             records += data["records"]
             if "next" not in data:
                 break
