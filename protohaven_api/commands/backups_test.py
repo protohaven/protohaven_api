@@ -1,3 +1,5 @@
+"""Tests for backup CLI commands."""
+
 # pylint: disable=missing-function-docstring
 
 import pytest
