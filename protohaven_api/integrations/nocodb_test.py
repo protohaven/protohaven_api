@@ -54,4 +54,6 @@ def test_fetch_nocodb_backup(mocker, tmp_path):
         record_content = json.loads(tar.extractfile("base1/tbl1.json").read())
         assert record_content == [{"Id": 1, "fields": {"Name": "base1/tbl1"}}]
 
-    assert all(call.kwargs.get("fmt") == "nocodb" for call in get_all_records.mock_calls)
+    assert all(
+        call.kwargs.get("fmt") == "nocodb" for call in get_all_records.mock_calls
+    )

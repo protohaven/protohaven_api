@@ -5,10 +5,10 @@ import logging
 import sys
 
 from protohaven_api.commands import (
+    backups,
     classes,
     clearances,
     comms,
-    cronicle,
     finances,
     forwarding,
     maintenance,
@@ -55,7 +55,7 @@ class ProtohavenCLI(  # pylint: disable=too-many-ancestors
     roles.Commands,
     maintenance.Commands,
     clearances.Commands,
-    cronicle.Commands,
+    backups.Commands,
     qa.Commands,
 ):
     """argparser-based CLI for protohaven operations"""
