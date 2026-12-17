@@ -141,9 +141,8 @@ def test_db_request_fmt_override_routes_to_nocodb(mocker, c):
     status, content = c.db_request("GET", "tools_and_equipment", "tools", fmt="nocodb")
     assert status == 200
     assert content == {"records": []}
-    assert con.requests.request.call_args.args[
-        1
-    ].startswith(  # pylint: disable=no-member
+    call = con.requests.request.call_args  # pylint: disable=no-member
+    assert call.args[1].startswith(
         "http://nocodb/api/v3/data/pnooicpn486i8zt/m70mnnu12pnc5fx/records"
     )
 
