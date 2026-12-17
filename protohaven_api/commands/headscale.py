@@ -1,15 +1,14 @@
 """Commands for managing Protohaven's Headscale tailnet."""
 
-import argparse
 import datetime
 import logging
 import re
 from collections import defaultdict
 from typing import Any
 
-from protohaven_api.commands.decorator import arg, command
+from protohaven_api.commands.decorator import arg, command, print_yaml
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
-from protohaven_api.integrations import airtable, comms, headscale, neon
+from protohaven_api.integrations import airtable, headscale, neon
 from protohaven_api.integrations.comms import Msg
 
 log = logging.getLogger("cli.headscale")
@@ -129,15 +128,17 @@ def _notification_cache(
     """Fetch recent tailnet notification tags in one Airtable request."""
     result: dict[str, list[datetime.datetime]] = defaultdict(list)
     for row in airtable.get_all_records_after("class_automation", "email_log", since):
-        tag = str(row["fields"].get("Neon ID", "") or "").strip()
-        if not tag.startswith("tailnet_"):
-            continue
+        tags = str(row["fields"].get("Neon ID", "") or "").split(",")
         created_raw = row["fields"].get("Created")
         if not created_raw:
             continue
         created = safe_parse_datetime(created_raw)
-        if created is not None:
-            result[tag].append(created)
+        if created is None:
+            continue
+        for raw_tag in tags:
+            tag = raw_tag.strip()
+            if tag.startswith("tailnet_"):
+                result[tag].append(created)
     return result
 
 
@@ -210,22 +211,6 @@ def _first_name(state: dict[str, Any]) -> str | None:
     return None
 
 
-def _send_email(msg: Msg, apply: bool) -> bool:
-    """Send an email. Returns True when sent."""
-    if not apply:
-        log.info(f"DRY RUN email to {msg.target}: {msg.subject}")
-        return False
-    if comms.send_email(msg.subject, msg.body, [msg.target], msg.html):
-        log.info(f"Sent email to {msg.target}: {msg.subject}")
-        return True
-    log.error(f"Failed to send email to {msg.target}: {msg.subject}")
-    return False
-
-
-def _log_node_notification(node_id: str, stage: str, email: str, subject: str) -> None:
-    airtable.log_comms(_tag(node_id, stage), email, subject, "Sent")
-
-
 class Commands:  # pylint: disable=too-few-public-methods
     """Commands for managing the Headscale tailnet."""
 
@@ -237,22 +222,16 @@ class Commands:  # pylint: disable=too-few-public-methods
             type=int,
             default=3,
         ),
-        arg(
-            "--apply",
-            help="Actually send emails and delete tailnet nodes",
-            action=argparse.BooleanOptionalAction,
-            default=True,
-        ),
     )
     def check_tailnet(self, args, _):
-        """Remove tailnet nodes owned by lapsed Neon memberships.
+        """Generate tailnet cleanup emails and Discord summary.
 
         Nodes are matched to Neon accounts via their tailnet user's email.
-        Users with no active Neon membership are warned immediately, again
-        seven days later, and once more on the day before their nodes become
-        eligible for deletion. Eligible nodes are deleted up to
-        ``--max-deletions`` per run, affected users are emailed, and a
-        summary is posted to #net-automation.
+        Users with no active Neon membership get warning emails on first
+        detection, seven days later, and on the day before their nodes become
+        eligible for deletion. Deletion emails carry a side effect that
+        removes up to ``--max-deletions`` nodes per run after the email is
+        sent successfully.
         """
         now = tznow()
         since = now - datetime.timedelta(days=DEDUPE_LOOKBACK_DAYS)
@@ -331,38 +310,37 @@ class Commands:  # pylint: disable=too-few-public-methods
         for item in warned:
             warned_by_key[(item["email"], item["stage"])].append(item)
 
-        warnings_sent: list[dict[str, Any]] = []
+        msgs: list[Msg] = []
+        warning_summary: list[dict[str, Any]] = []
         for (email, stage), items in warned_by_key.items():
             stage_nodes = [item["node"] for item in items]
             deletion_date = max(item["deletion_date"] for item in items)
             first_name = next(
                 (item["first_name"] for item in items if item["first_name"]), None
             )
-            msg = Msg.tmpl(
-                "tailnet_node_warning",
-                first_name=first_name,
-                nodes=[_node_label(n) for n in stage_nodes],
-                deletion_date=deletion_date.strftime("%A %b %-d, %Y"),
-                days_until_deletion=max(0, (deletion_date - now).days),
-                grace_days=grace_days,
-                stage=stage,
-                target=email,
-            )
-            if _send_email(msg, args.apply):
-                subject = msg.subject
-                for item in items:
-                    _log_node_notification(
-                        str(item["node"].get("id")), item["stage"], email, subject
-                    )
-                warnings_sent.append(
-                    {
-                        "email": email,
-                        "nodes": [_node_label(item["node"]) for item in items],
-                        "stage": stage,
-                    }
+            msgs.append(
+                Msg.tmpl(
+                    "tailnet_node_warning",
+                    first_name=first_name,
+                    nodes=[_node_label(n) for n in stage_nodes],
+                    deletion_date=deletion_date.strftime("%A %b %-d, %Y"),
+                    days_until_deletion=max(0, (deletion_date - now).days),
+                    grace_days=grace_days,
+                    stage=stage,
+                    id=",".join(
+                        _tag(str(item["node"].get("id")), item["stage"])
+                        for item in items
+                    ),
+                    target=email,
                 )
-            elif args.apply:
-                errors.append(f"{email}: failed to send {stage} warning email")
+            )
+            warning_summary.append(
+                {
+                    "email": email,
+                    "nodes": [_node_label(item["node"]) for item in items],
+                    "stage": stage,
+                }
+            )
 
         # Deletion is per-node and capped at --max-deletions.
         deletions_due.sort(
@@ -373,70 +351,51 @@ class Commands:  # pylint: disable=too-few-public-methods
             )
         )
 
-        deleted_by_email: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        deletion_attempts = []
-        for item in deletions_due[: args.max_deletions]:
-            node = item["node"]
-            node_id = str(node.get("id"))
-            label = _node_label(node)
-            deletion_attempts.append(item)
-            if args.apply:
-                try:
-                    headscale.delete_node(node_id)
-                    deleted_by_email[item["email"]].append(node)
-                    log.info(f"Deleted tailnet node {label}")
-                except Exception as exc:  # pylint: disable=broad-exception-caught
-                    errors.append(f"{label}: deletion failed: {exc}")
-                    log.exception("Failed to delete tailnet node %s", label)
-            else:
-                log.info(f"DRY RUN delete tailnet node {label}")
+        planned_deletions = deletions_due[: args.max_deletions]
+        planned_by_email: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for item in planned_deletions:
+            planned_by_email[item["email"]].append(item)
 
-        for email, deleted_nodes in deleted_by_email.items():
+        deletion_summary: list[dict[str, Any]] = []
+        for email, items in planned_by_email.items():
+            deleted_nodes = [item["node"] for item in items]
             first_name = next(
-                (
-                    item["first_name"]
-                    for item in deletions_due
-                    if item["email"] == email and item["first_name"]
-                ),
-                None,
+                (item["first_name"] for item in items if item["first_name"]), None
             )
-            msg = Msg.tmpl(
-                "tailnet_node_deleted",
-                first_name=first_name,
-                nodes=[_node_label(n) for n in deleted_nodes],
-                target=email,
+            node_ids = [str(node.get("id")) for node in deleted_nodes]
+            msgs.append(
+                Msg.tmpl(
+                    "tailnet_node_deleted",
+                    first_name=first_name,
+                    nodes=[_node_label(node) for node in deleted_nodes],
+                    id=",".join(_tag(node_id, "deleted") for node_id in node_ids),
+                    side_effect={"delete_headscale_node": node_ids},
+                    target=email,
+                )
             )
-            if _send_email(msg, args.apply):
-                subject = msg.subject
-                for node in deleted_nodes:
-                    _log_node_notification(
-                        str(node.get("id")), "deleted", email, subject
-                    )
-            else:
-                errors.append(f"{email}: failed to send deletion email")
+            deletion_summary.append(
+                {
+                    "email": email,
+                    "nodes": [_node_label(node) for node in deleted_nodes],
+                }
+            )
 
-        # Summarize actions in #net-automation. Only post when there is
-        # something actionable, and only when we are actually applying.
-        if args.apply and (warned or deletion_attempts or errors):
-            summary = Msg.tmpl(
-                "tailnet_automation_summary",
-                warnings=warnings_sent,
-                deletions=[
-                    {
-                        "email": email,
-                        "nodes": [_node_label(node) for node in deleted_nodes],
-                    }
-                    for email, deleted_nodes in deleted_by_email.items()
-                ],
-                dry_run_planned=[],  # Only populated for --no-apply runs.
-                errors=errors,
-                unresolved=[_node_label(node) for node in unresolved],
-                target="#net-automation",
+        if msgs or errors or unresolved:
+            msgs.append(
+                Msg.tmpl(
+                    "tailnet_automation_summary",
+                    warnings=warning_summary,
+                    deletions=deletion_summary,
+                    dry_run_planned=[],
+                    errors=errors,
+                    unresolved=[_node_label(node) for node in unresolved],
+                    target="#net-automation",
+                )
             )
-            comms.send_discord_message(summary.body, "#net-automation", blocking=True)
 
+        print_yaml(msgs)
         log.info(
-            f"Tailnet check complete: {len(warned)} warning(s), "
-            f"{len(deletion_attempts)} deletion attempt(s), "
+            f"Generated {len(msgs)} tailnet notification(s), "
+            f"{len(planned_deletions)} deletion(s), "
             f"{len(errors)} error(s)"
         )

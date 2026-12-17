@@ -15,6 +15,7 @@ from protohaven_api.commands.decorator import arg, command
 from protohaven_api.integrations import (  # pylint: disable=import-error
     airtable,
     comms,
+    headscale,
     tasks,
 )
 
@@ -70,6 +71,7 @@ class Commands:  # pylint: disable=too-few-public-methods
 
         return None
 
+    # pylint: disable=too-many-branches
     def _handle_comms_event(self, e, apply):
         """Handle a single entry in a comms YAML file"""
         if e["target"][0] in ("#", "@"):  # channels or users
@@ -97,6 +99,16 @@ class Commands:  # pylint: disable=too-few-public-methods
                 if apply:
                     tasks.complete(str(v))
                     log.info(f"marked complete: {v}")
+            elif k == "delete_headscale_node":
+                node_ids = v if isinstance(v, list) else str(v).split(",")
+                for node_id in node_ids:
+                    node_id = str(node_id).strip()
+                    if not node_id:
+                        continue
+                    log.info(f"Deleting Headscale node {node_id}")
+                    if apply:
+                        headscale.delete_node(node_id)
+                        log.info(f"deleted: {node_id}")
 
         airtable.log_comms(e.get("id", ""), ", ".join(target), e["subject"], "Sent")
         log.info("Logged to airtable")

@@ -107,11 +107,21 @@ def test_notification_cache(mocker):
                     "Created": d(-1).isoformat(),
                 }
             },
-            {"fields": {"Neon ID": "other_tag", "Created": d(-2).isoformat()}},
+            {
+                "fields": {
+                    "Neon ID": "tailnet_initial_n2,tailnet_initial_n3",
+                    "Created": d(-2).isoformat(),
+                }
+            },
+            {"fields": {"Neon ID": "other_tag", "Created": d(-3).isoformat()}},
             {"fields": {"Neon ID": "tailnet_initial_n1"}},
         ],
     )
-    assert C._notification_cache(d(-90)) == {"tailnet_initial_n1": [d(-1)]}
+    assert C._notification_cache(d(-90)) == {
+        "tailnet_initial_n1": [d(-1)],
+        "tailnet_initial_n2": [d(-2)],
+        "tailnet_initial_n3": [d(-2)],
+    }
 
 
 def test_due_warning_stage_first_detection():
@@ -150,16 +160,11 @@ def test_check_tailnet_active_membership_does_nothing(mocker, cli):
         return_value={"active": True, "expiration": None, "accounts": []},
     )
     mocker.patch.object(C.airtable, "get_all_records_after", return_value=[])
-    mocker.patch.object(C.comms, "send_email")
-    mocker.patch.object(C.headscale, "delete_node")
 
-    cli("check_tailnet", ["--apply"])
-
-    C.comms.send_email.assert_not_called()
-    C.headscale.delete_node.assert_not_called()
+    assert cli("check_tailnet", []) == []
 
 
-def test_check_tailnet_sends_initial_warning(mocker, cli):
+def test_check_tailnet_prints_initial_warning(mocker, cli):
     mocker.patch.object(C, "tznow", return_value=d(0))
     mocker.patch.object(C.headscale, "get_users", return_value=[])
     mocker.patch.object(C.headscale, "get_nodes", return_value=[_node("n1")])
@@ -169,24 +174,18 @@ def test_check_tailnet_sends_initial_warning(mocker, cli):
         return_value={"active": False, "expiration": d(-1), "accounts": []},
     )
     mocker.patch.object(C.airtable, "get_all_records_after", return_value=[])
-    mocker.patch.object(C.comms, "send_email", return_value={"id": "email-1"})
-    mocker.patch.object(C.airtable, "log_comms")
-    mocker.patch.object(C.comms, "send_discord_message")
 
-    cli("check_tailnet", ["--apply"])
+    got = cli("check_tailnet", [])
 
-    assert C.comms.send_email.call_count == 1
-    C.airtable.log_comms.assert_called_once_with(
-        "tailnet_initial_n1",
-        "user@example.com",
-        C.comms.send_email.call_args.args[0],
-        "Sent",
-    )
-    C.comms.send_discord_message.assert_called_once()
-    assert C.comms.send_discord_message.call_args.args[1] == "#net-automation"
+    assert len(got) == 2
+    assert got[0]["target"] == "user@example.com"
+    assert got[0]["id"] == "tailnet_initial_n1"
+    assert "node (100.64.0.1)" in got[0]["body"]
+    assert got[1]["target"] == "#net-automation"
+    assert "user@example.com" in got[1]["body"]
 
 
-def test_check_tailnet_deletes_lapsed_nodes(mocker, cli):
+def test_check_tailnet_prints_deletion_side_effect(mocker, cli):
     mocker.patch.object(C, "tznow", return_value=d(0))
     mocker.patch.object(C.headscale, "get_users", return_value=[])
     mocker.patch.object(
@@ -198,27 +197,15 @@ def test_check_tailnet_deletes_lapsed_nodes(mocker, cli):
         return_value={"active": False, "expiration": d(-14), "accounts": []},
     )
     mocker.patch.object(C.airtable, "get_all_records_after", return_value=[])
-    mocker.patch.object(C.comms, "send_email", return_value={"id": "email-1"})
-    mocker.patch.object(C.airtable, "log_comms")
-    mocker.patch.object(C.comms, "send_discord_message")
-    mocker.patch.object(C.headscale, "delete_node")
 
-    cli("check_tailnet", ["--apply"])
+    got = cli("check_tailnet", [])
 
-    assert C.headscale.delete_node.call_count == 2
-    assert C.comms.send_email.call_count == 1
-    C.airtable.log_comms.assert_any_call(
-        "tailnet_deleted_n1",
-        "user@example.com",
-        C.comms.send_email.call_args.args[0],
-        "Sent",
-    )
-    C.airtable.log_comms.assert_any_call(
-        "tailnet_deleted_n2",
-        "user@example.com",
-        C.comms.send_email.call_args.args[0],
-        "Sent",
-    )
+    assert len(got) == 2
+    deletion_msg = got[0]
+    assert deletion_msg["target"] == "user@example.com"
+    assert deletion_msg["id"] == "tailnet_deleted_n1,tailnet_deleted_n2"
+    assert deletion_msg["side_effect"] == {"delete_headscale_node": ["n1", "n2"]}
+    assert got[1]["target"] == "#net-automation"
 
 
 def test_check_tailnet_respects_max_deletions(mocker, cli):
@@ -237,14 +224,10 @@ def test_check_tailnet_respects_max_deletions(mocker, cli):
         return_value={"active": False, "expiration": d(-14), "accounts": []},
     )
     mocker.patch.object(C.airtable, "get_all_records_after", return_value=[])
-    mocker.patch.object(C.comms, "send_email", return_value={"id": "email-1"})
-    mocker.patch.object(C.airtable, "log_comms")
-    mocker.patch.object(C.comms, "send_discord_message")
-    mocker.patch.object(C.headscale, "delete_node")
 
-    cli("check_tailnet", ["--apply", "--max-deletions", "2"])
+    got = cli("check_tailnet", ["--max-deletions", "2"])
 
-    assert C.headscale.delete_node.call_count == 2
+    assert got[0]["side_effect"] == {"delete_headscale_node": ["n1", "n2"]}
 
 
 def test_check_tailnet_skips_unresolved_nodes(mocker, cli):
@@ -254,10 +237,9 @@ def test_check_tailnet_skips_unresolved_nodes(mocker, cli):
         C.headscale, "get_nodes", return_value=[_node("n1", user="not-an-email")]
     )
     mocker.patch.object(C.airtable, "get_all_records_after", return_value=[])
-    mocker.patch.object(C.comms, "send_email")
-    mocker.patch.object(C.headscale, "delete_node")
 
-    cli("check_tailnet", ["--apply"])
+    got = cli("check_tailnet", [])
 
-    C.comms.send_email.assert_not_called()
-    C.headscale.delete_node.assert_not_called()
+    assert len(got) == 1
+    assert got[0]["target"] == "#net-automation"
+    assert "node (100.64.0.1)" in got[0]["body"]
