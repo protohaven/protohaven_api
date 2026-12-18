@@ -621,9 +621,7 @@ def _tool_areas_by_code() -> dict[str, str]:
         code = _tool_code(fields.get("Tool Code") or fields.get("Tool_Code"))
         if not code:
             continue
-        area = _first_area(
-            fields.get("Name (from Shop Area)") or fields.get("Areas")
-        )
+        area = _first_area(fields.get("Name (from Shop Area)") or fields.get("Areas"))
         if area:
             result[code] = area
     return result
