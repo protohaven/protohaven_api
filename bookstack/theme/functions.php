@@ -17,6 +17,18 @@ function assert_equal($a, $b, $desc) {
   }
 }
 
+function assert_contains($haystack, $needle, $desc) {
+  if (strpos($haystack, $needle) === false) {
+    throw new AssertionError("$desc: '$needle' not found in '$haystack'");
+  }
+}
+
+function assert_not_contains($haystack, $needle, $desc) {
+  if (strpos($haystack, $needle) !== false) {
+    throw new AssertionError("$desc: '$needle' unexpectedly found in '$haystack'");
+  }
+}
+
 function isAPIKeyValid($request) {
   $env_key = getenv('PH_BOOKSTACK_API_KEY');
   $hdr_key = $request->header('Authorization');

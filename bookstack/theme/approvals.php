@@ -1,6 +1,7 @@
 <?php
 use BookStack\Entities\Queries\PageQueries;
 use BookStack\Entities\Models\Page;
+use BookStack\Entities\Tools\PageContent;
 use BookStack\Theming\ThemeEvents;
 use BookStack\Facades\Theme;
 use Illuminate\Routing\Router;
@@ -40,6 +41,14 @@ class Approval {
       $result["current_revision"] = $cur_rev->revision_number;
       $result['current_id'] = $cur_rev->id;
     }
+
+    # The most recent revision of the page, regardless of which revision was
+    # requested; used to tell whether the viewed content is out of date.
+    $latest_rev = $page->currentRevision()->get()->first();
+    if (!is_null($latest_rev)) {
+      $result["latest_revision"] = $latest_rev->revision_number;
+      $result["latest_id"] = $latest_rev->id;
+    }
     $result["thresh"] = $thresh;
 
     # A page "#1" revision could actually be .../revisions/4 in the URL, as it's by ID
@@ -64,6 +73,30 @@ class Approval {
     $a = strtolower($matches[1]);
     $r = (int)$matches[2];
     return ["action" => $a, "rev" => $r];
+  }
+
+  /**
+   * Decide which revision's content should be shown to someone viewing a page.
+   *
+   * Returns "approved" when the most recent approved revision is older than the
+   * page's latest revision (and the viewer hasn't asked for the latest
+   * revision), otherwise "latest".
+   */
+  public static function displayMode($state, $requested_latest) {
+    if ($requested_latest) {
+      return "latest";
+    }
+    $approved = $state["approved_revision"] ?? null;
+    if (is_null($approved) || $approved === "all") {
+      return "latest";
+    }
+    if (!isset($state["approved_id"], $state["latest_revision"])) {
+      return "latest";
+    }
+    if ($approved == $state["latest_revision"]) {
+      return "latest";
+    }
+    return "approved";
   }
 
   public static function resolveState($cc, $approvers, $thresh) {
@@ -112,12 +145,128 @@ function approvalThresh($page) {
       return 1; // Just one approval needed
     }
   }
-  $APPROVAL_RE = getenv("PAGE_APPROVAL_REGEXP", "/tools\\/*/");
+  // Note: getenv()'s second argument is $local_only, not a default value.
+  $APPROVAL_RE = getenv("PAGE_APPROVAL_REGEXP") ?: "/tools\\/*/";
   if (preg_match($APPROVAL_RE, $page->getUrl(), $matches)) {
     return Approval::DEFAULT_APPROVAL_THRESH;
   }
   return 0;
 }
+
+function bannerHTML($inner, $style) {
+  return "<div style=\"{$style}\">{$inner}</div>";
+}
+
+/**
+ * Build the notice shown above a page's content, describing the page's
+ * approval state and linking to any other revision worth looking at.
+ *
+ * $displayed is the content actually being rendered: "approved" if the most
+ * recent approved revision is shown, "latest" if the latest revision is shown.
+ * Returns an empty string when there's nothing to say.
+ */
+function approvalBanner($state, $page_url, $displayed) {
+  $approved = $state["approved_revision"] ?? null;
+  $latest = $state["latest_revision"] ?? null;
+  if ($approved === "all" || is_null($latest)) {
+    return "";
+  }
+  $url = htmlspecialchars($page_url, ENT_QUOTES);
+  $latest_url = htmlspecialchars("{$page_url}?latest=1", ENT_QUOTES);
+  $num_approvals = count($state["approvals"][$latest] ?? []);
+  $thresh = $state["thresh"] ?? 0;
+  $count = "<a href=\"/approvals\">{$num_approvals} of {$thresh} approvals given</a>";
+  $warning_style = "color:white; background-color:#D9381E; border-radius:3px; padding:10px 14px; margin-bottom:18px; font-weight:bold;";
+
+  if ($displayed === "approved") {
+    return bannerHTML(
+      "Showing <strong>revision #{$approved}</strong>, the most recent approved version of this page. " .
+        "Revision #{$latest} is pending approval ({$count}). " .
+        "<a href=\"{$latest_url}\">See the latest revision</a>.",
+      "background-color:#EEF4FA; border:1px solid #C4D4E4; border-radius:3px; padding:10px 14px; margin-bottom:18px; font-size:0.9em;"
+    );
+  }
+
+  if (is_null($approved)) {
+    return bannerHTML(
+      "This revision (#{$latest}) is pending approval ({$count}).",
+      $warning_style
+    );
+  }
+
+  if ($approved != $latest) {
+    // The latest revision is being viewed, but an older one is approved.
+    return bannerHTML(
+      "This revision (#{$latest}) is pending approval ({$count}). " .
+        "<a href=\"{$url}\">See revision #{$approved}</a> for the most recent approved content.",
+      $warning_style
+    );
+  }
+
+  $when = $state["approval_timestamp"] ?? null;
+  $label = $when ? "Approved " . date("M j, Y", (int) $when) : "Approved";
+  return bannerHTML(
+    "<em><a href=\"/approvals\">{$label}</a></em>",
+    "float:right; font-size:0.85em;"
+  );
+}
+
+/**
+ * Swap in the most recent approved revision's content (if there is one) for the
+ * standard page view, alongside a banner pointing at the latest revision.
+ */
+function approvalPageContent($html, $page) {
+  static $rendering = false;
+  if ($rendering) {
+    return null;
+  }
+  $req = request();
+  if (!$req || !$req->isMethod('GET')) {
+    return null;
+  }
+  // Only the standard page view is affected; revision, edit, draft and export
+  // views are left to BookStack.
+  if (!preg_match('#^books/[^/]+/page/[^/]+$#', trim($req->getPathInfo(), '/'))) {
+    return null;
+  }
+  $thresh = approvalThresh($page);
+  if ($thresh <= 0) {
+    return null;
+  }
+
+  $state = Approval::getPageState($page, 0, $thresh);
+  $mode = Approval::displayMode($state, $req->has('latest'));
+  $content = null;
+  if ($mode === "approved") {
+    $revision = $page->revisions()->where('id', $state['approved_id'])->get()->first();
+    if ($revision) {
+      $rendering = true;
+      try {
+        $approved_page = clone $page;
+        $approved_page->html = $revision->html;
+        $content = (new PageContent($approved_page))->render();
+      } finally {
+        $rendering = false;
+      }
+    }
+  }
+  if (is_null($content)) {
+    $content = $html;
+    $mode = "latest";
+  }
+  return approvalBanner($state, $page->getUrl(), $mode) . $content;
+}
+
+// Show the most recent approved revision of a page by default, with a banner
+// linking to the latest revision when unapproved changes are pending.
+Theme::listen(ThemeEvents::PAGE_CONTENT_POST_RENDER, function ($html, $page) {
+  try {
+    return approvalPageContent($html, $page);
+  } catch (Throwable $e) {
+    Log::info("approvalPageContent failed: " . $e->getMessage());
+    return null;
+  }
+});
 
 Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
   Log::info("Prefetching approver IDs");
@@ -152,7 +301,15 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
       $needed = $state['thresh'] - count($state['approvals'][$state['current_revision']] ?? []);
       $chapname = $page->chapter()->first()->name ?? '';
       $book = $page->book()->first();
-      $items[] = [$book, $chapname, $page, $needed, $state['approved_revision']];
+      $items[] = [
+        $book,
+        $chapname,
+        $page,
+        $needed,
+        $state['approved_revision'],
+        $state['approved_id'] ?? null,
+        $state['current_revision'],
+      ];
 
       foreach ($page->tags as $tag) {
           $uniqueTags["{$tag->name}=" . strtoupper($tag->value)] = true;
@@ -165,8 +322,9 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
       </head>
       <body>
     <h2>Page approvals process:</h2>
-    <p>The following pages need approvals and will display a disclaimer until approved. Approvals may be given by anyone with the "Wiki Approver" role.</p>
+    <p>The following pages need approvals; until they are approved, visitors see the last approved revision with a link to the newest one. Approvals may be given by anyone with the "Wiki Approver" role.</p>
     <p>To approve e.g. revision 3, comment "Approve #3" in the page comments. Approvers can also comment "Reject #3" to reset approvals.</p>
+    <p>Pages show their most recent approved revision by default; use the "See the latest revision" link on a page (or append <code>?latest=1</code> to its URL) to view and comment on unapproved changes.</p>
     <p>To exclude permanently: "Approve #forever".</p>
     <p>Only books/pages matching $PAGE_APPROVAL_REGEXP are enrolled; see <a href="https://github.com/protohaven/server_config/" target="_blank">server_config</a> for details.</p>
     <hr/>
@@ -177,14 +335,14 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
             <option value="<?= htmlentities($tagPair) ?>"><?= htmlentities($tagPair) ?></option>
         <?php endforeach; ?>
     </select>
-    <?php foreach ($items as [$book, $chapname, $page, $needed, $ar]): ?>
+    <?php foreach ($items as [$book, $chapname, $page, $needed, $ar, $approved_id, $cur_rev]): ?>
     <div class="item" style="padding:14px;margin:14px;border:1px grey solid;border-radius:3px;"
         <?php foreach($page->tags as $tag): ?>
         data-tag-<?= $tag->name ?>="<?= strtoupper($tag->value) ?>"
         <?php endforeach; ?>>
         <p><strong>
-            <a href="<?= $page->getUrl() ?>" target="blank">
-                <?= "$book->name / $chapname / $page->name (#$page->id) rev {$state['current_revision']}" ?>
+            <a href="<?= $page->getUrl() ?>?latest=1" target="blank">
+                <?= "$book->name / $chapname / $page->name (#$page->id) rev $cur_rev" ?>
             </a>
         </strong></p>
         <ul>
@@ -194,7 +352,7 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
         </ul>
         <p>Approvals needed: <?= $needed ?></p>
         <?php if($ar): ?>
-        <p>Last approved: <a href="<?= "{$page->getUrl()}/revisions/$ar" ?>" target="blank">rev <?= $ar ?></a></p>
+        <p>Last approved: <a href="<?= $approved_id ? "{$page->getUrl()}/revisions/$approved_id" : $page->getUrl() ?>" target="blank">rev <?= $ar ?></a></p>
         <?php endif; ?>
     </div>
     <?php endforeach; ?>

@@ -18,6 +18,7 @@ namespace BookStack\Theming {
         public const ROUTES_REGISTER_WEB = 'routes_register_web';
         public const AUTH_LOGIN = 'auth_login';
         public const OIDC_ID_TOKEN_PRE_VALIDATE = 'oidc_id_token_pre_validate';
+        public const PAGE_CONTENT_POST_RENDER = 'page_content_post_render';
     }
 }
 
@@ -34,6 +35,89 @@ namespace BookStack\Facades {
 namespace Illuminate\Routing {
     class Router
     {
+    }
+}
+
+namespace BookStack\Entities\Models {
+    /**
+     * Minimal stand-in for BookStack's Page model, supporting only the queries
+     * used by the approval display logic.
+     */
+    class Page
+    {
+        public $id = 7;
+        public $slug = 'bandsaw';
+        public $book_slug = 'tools';
+        public $html = '';
+        public $tags = [];
+        public $comments = [];
+        public $revisions = [];
+
+        public function comments()
+        {
+            return new \ProtohavenQuery($this->comments);
+        }
+
+        public function revisions()
+        {
+            return new \ProtohavenQuery($this->revisions);
+        }
+
+        public function currentRevision()
+        {
+            $latest = null;
+            foreach ($this->revisions as $revision) {
+                if (is_null($latest) || $revision->id > $latest->id) {
+                    $latest = $revision;
+                }
+            }
+
+            return new \ProtohavenQuery($latest ? [$latest] : []);
+        }
+
+        public function getUrl(string $path = ''): string
+        {
+            $url = "https://wiki.test/books/{$this->book_slug}/page/{$this->slug}";
+
+            return trim($url . '/' . trim($path, '/'), '/');
+        }
+    }
+}
+
+namespace BookStack\Entities\Tools {
+    class PageContent
+    {
+        public function __construct(protected $page)
+        {
+        }
+
+        public function render(): string
+        {
+            return $this->page->html;
+        }
+    }
+}
+
+namespace BookStack\Users\Models {
+    class Role
+    {
+        public static array $approver_ids = [];
+        public array $users = [];
+
+        public static function whereIn($column, $values)
+        {
+            $role = new self();
+            $role->users = array_map(function ($id) {
+                return (object) ['id' => $id];
+            }, self::$approver_ids);
+
+            return new \ProtohavenQuery([$role]);
+        }
+
+        public function users()
+        {
+            return new \ProtohavenQuery($this->users);
+        }
     }
 }
 
@@ -119,6 +203,121 @@ namespace {
     function response($content, $status = 200)
     {
         return new ProtohavenTestResponse($status);
+    }
+
+    /**
+     * Enough of Eloquent's query builder for the approval display logic.
+     */
+    class ProtohavenQuery
+    {
+        private array $filters = [];
+
+        public function __construct(private array $items)
+        {
+        }
+
+        public function where($column, $value)
+        {
+            $clone = clone $this;
+            $clone->filters[] = [$column, $value];
+
+            return $clone;
+        }
+
+        public function with($relation)
+        {
+            return $this;
+        }
+
+        public function get()
+        {
+            $items = array_values(array_filter($this->items, function ($item) {
+                foreach ($this->filters as [$column, $value]) {
+                    if (is_null($value) || ($item->{$column} ?? null) != $value) {
+                        return false;
+                    }
+                }
+
+                return true;
+            }));
+
+            return new ProtohavenCollection($items);
+        }
+    }
+
+    class ProtohavenCollection
+    {
+        public function __construct(private array $items)
+        {
+        }
+
+        public function all()
+        {
+            return $this->items;
+        }
+
+        public function first()
+        {
+            return $this->items[0] ?? null;
+        }
+    }
+
+    /**
+     * A page comment, which BookStack templates access as both property and array.
+     */
+    class ProtohavenComment implements ArrayAccess
+    {
+        public $updated_at;
+
+        public function __construct(public string $html, public $updated_by, int $timestamp)
+        {
+            $this->updated_at = (object) ['timestamp' => $timestamp];
+        }
+
+        public function offsetExists($offset): bool
+        {
+            return $offset === 'updated_by';
+        }
+
+        public function offsetGet($offset): mixed
+        {
+            return $offset === 'updated_by' ? $this->updated_by : null;
+        }
+
+        public function offsetSet($offset, $value): void
+        {
+        }
+
+        public function offsetUnset($offset): void
+        {
+        }
+    }
+
+    class ProtohavenRequest
+    {
+        public function __construct(private string $path = '/', private array $query = [])
+        {
+        }
+
+        public function isMethod($method)
+        {
+            return strtoupper($method) === 'GET';
+        }
+
+        public function getPathInfo()
+        {
+            return $this->path;
+        }
+
+        public function has($key)
+        {
+            return array_key_exists($key, $this->query);
+        }
+    }
+
+    function request()
+    {
+        return $GLOBALS['protohaven_request'] ?? null;
     }
 
     // The theme's functions.php uses bare relative require_once paths that
