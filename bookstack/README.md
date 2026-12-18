@@ -6,9 +6,22 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
 
 * `functions.php` is the entrypoint BookStack loads; it pulls in the rest.
 * `approvals.php` implements the wiki page approval process:
-  * Approvals are granted by "Wiki Approver" role members commenting
-    `Approve #<revision>` (or `Approve #forever`) on a page; `Reject #<revision>`
-    resets the approvals for that revision.
+  * Approvals are granted by "Wiki Approver" role members. Members with that role
+    get an **Approval Actions** drop-down menu on every enrolled page with
+    **Approve** (approve the latest revision), **Approve All** (approve all
+    current and future revisions) and **Unapprove** (remove their own approval
+    comments) buttons. The menu creates/deletes the approval comments on the
+    approver's behalf, so the data format below is unchanged.
+  * Approval comments remain plain page comments in the form
+    `Approve #<revision>` (or `Approve #forever`; `Reject #<revision>` resets the
+    approvals for that revision), so they can still be written by hand.
+  * Approve/Approve All act on the page's latest revision (the one needing
+    approval). Unapprove acts on the revision the viewer is currently looking at
+    (the approved revision when an older one is displayed, otherwise the latest)
+    and removes only the approver's own `Approve`/`Reject` comments for that
+    revision, plus their `Approve #forever` comment when that is what's approving
+    it. Approval comments for other revisions and discussion comments are left
+    alone, and nobody else's comments are ever deleted.
   * Only pages with a `maint_*` tag (1 approval needed) or whose URL matches
     `PAGE_APPROVAL_REGEXP` (default `/tools\/*/`, 2 approvals) are enrolled.
   * Navigating to a page (`/books/<book>/page/<page>`) shows the **most recent
@@ -16,6 +29,24 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
     links to the latest revision (`/books/<book>/page/<page>?latest=1`), which is
     where review comments (and thus approvals) are made.
   * Pages without any approved revision simply show their latest revision.
+  * Approvers see a persistent banner below the header with the number of pages
+    awaiting approval, the number of pages they've helped approve, and a link to
+    `/approvals` (`approvals_banner.blade.php`, rendered after
+    `layouts.parts.header`).
+  * `/approvals` (`approvals.blade.php`) lists pages awaiting approval using
+    BookStack's list styling, with pages the viewer created, edited or previously
+    approved grouped towards the top. The data behind it is cached for 60s and
+    invalidated whenever an approval action is taken.
+  * All users get a "Hide approval comments" checkbox (checked by default,
+    remembered in `localStorage`) above the comments list, injected by
+    `approvals_comments_toggle.blade.php` before `comments.comments`. It only
+    hides comments matching the approval command syntax.
+  * Approval actions POST to `/approvals/<book-slug>/<page-slug>` (requires the
+    Wiki Approver role and a CSRF token) and redirect back to the page. Approvers
+    don't need BookStack's general comment-create permission to use them.
+  * The cached /approvals data is also invalidated whenever pages, revisions or
+    comments change (via the `ACTIVITY_LOGGED` theme event), so hand-written
+    approval comments and page edits show up right away.
   * See https://wiki.protohaven.org/approvals for pages awaiting approval.
 * `run_tests.php` runs the theme's PHP unit tests outside of BookStack
   (`php bookstack/theme/run_tests.php`, also run by pre-commit).
