@@ -37,6 +37,25 @@ function testProtohavenComputeRoleChangesGrantsApprover() {
   assert_equal($got['attach'], ['Wiki Approver', 'Shop Tech Lead'], "leadership grants approver and syncs leadership role");
 }
 
+function testProtohavenComputeRoleChangesInstructorGrantsApprover() {
+  $roles = [
+    (object) ['id' => 'Wiki Approver', 'display_name' => 'Wiki Approver'],
+    (object) ['id' => 'Instructor', 'display_name' => 'Instructor'],
+  ];
+  $got = protohavenComputeRoleChanges(["Instructor"], [], $roles);
+  assert_equal($got['attach'], ['Wiki Approver', 'Instructor'], "instructor grants approver and syncs instructor role");
+}
+
+function testProtohavenComputeRoleChangesInstructorKeepsApprover() {
+  $roles = [
+    (object) ['id' => 'Wiki Approver', 'display_name' => 'Wiki Approver'],
+    (object) ['id' => 'Instructor', 'display_name' => 'Instructor'],
+  ];
+  $got = protohavenComputeRoleChanges(["Instructor"], ["Wiki Approver"], $roles);
+  assert_equal($got['attach'], ['Instructor'], "existing approver role is not re-attached");
+  assert_equal($got['detach'], [], "approver role is not revoked");
+}
+
 function testProtohavenComputeRoleChangesDoesNotRevokeApprover() {
   $roles = [
     (object) ['id' => 'Wiki Approver', 'display_name' => 'Wiki Approver'],
@@ -50,6 +69,8 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
     testProtohavenComputeRoleChanges();
     testProtohavenComputeRoleChangesNullEntries();
     testProtohavenComputeRoleChangesGrantsApprover();
+    testProtohavenComputeRoleChangesInstructorGrantsApprover();
+    testProtohavenComputeRoleChangesInstructorKeepsApprover();
     testProtohavenComputeRoleChangesDoesNotRevokeApprover();
     echo "ALL TESTS PASS";
   });
