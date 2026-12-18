@@ -1,17 +1,32 @@
 <?php
+use BookStack\Activity\CommentRepo;
+use BookStack\Activity\Models\Comment;
+use BookStack\Entities\Models\PageRevision;
 use BookStack\Entities\Queries\PageQueries;
 use BookStack\Entities\Models\Page;
 use BookStack\Entities\Tools\PageContent;
 use BookStack\Theming\ThemeEvents;
+use BookStack\Theming\ThemeViews;
 use BookStack\Facades\Theme;
+use Illuminate\Http\Request;
 use Illuminate\Routing\Router;
 use BookStack\Users\Models\Role;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use BookStack\Util\CspService;
 
-$approvers = array();
-function getApproverIDs() {
+const APPROVAL_OVERVIEW_CACHE_KEY = "ph_approval_overview";
+const APPROVAL_OVERVIEW_CACHE_TTL = 60;
+
+$approvers = null;
+function getApproverIDs($reset = false) {
   global $approvers;
+  if ($reset) {
+    $approvers = null;
+  }
+  if (is_array($approvers)) {
+    return $approvers;
+  }
   $approvers = array();
   // This could be cached in the future
   $roles = Role::whereIn('display_name', array("Wiki Approver"))->get()->all();
@@ -21,6 +36,22 @@ function getApproverIDs() {
     }
   }
   return $approvers;
+}
+
+function userIsApprover($user_id) {
+  $user_id = (int) $user_id;
+  if ($user_id <= 0) {
+    return false;
+  }
+  return array_key_exists($user_id, getApproverIDs());
+}
+
+function currentUserId() {
+  if (!function_exists('user')) {
+    return 0;
+  }
+  $u = user();
+  return $u ? (int) $u->id : 0;
 }
 
 class Approval {
@@ -153,6 +184,19 @@ function approvalThresh($page) {
   return 0;
 }
 
+function approvalIcon($name) {
+  // Render one of BookStack's SVG icons when available. Unit tests run without
+  // BookStack loaded, so icons are simply omitted there.
+  if (!class_exists('\\BookStack\\Util\\SvgIcon')) {
+    return "";
+  }
+  try {
+    return (new \BookStack\Util\SvgIcon($name))->toHtml();
+  } catch (Throwable $e) {
+    return "";
+  }
+}
+
 function bannerHTML($inner, $style) {
   return "<div style=\"{$style}\">{$inner}</div>";
 }
@@ -211,6 +255,379 @@ function approvalBanner($state, $page_url, $displayed) {
   );
 }
 
+/* ------------------------------------------------------------------
+ * Approval actions (Approve / Approve All / Unapprove)
+ * ------------------------------------------------------------------ */
+
+function approvalActionUrl($page) {
+  // book_slug isn't always stored on the page, so fall back to its book.
+  $book_slug = $page->book_slug ?? ($page->book->slug ?? "");
+  return "/approvals/" . rawurlencode($book_slug) . "/" . rawurlencode($page->slug);
+}
+
+/**
+ * The comment text used to record an approval action. This matches the
+ * existing comment-based approval format so that no data schema changes.
+ */
+function approvalActionComment($action, $rev) {
+  if ($action === "approve") {
+    return "Approve #" . (int) $rev;
+  }
+  if ($action === "approve_all") {
+    return "Approve #forever";
+  }
+  return null;
+}
+
+function approvalCommentHtml($comment) {
+  if (is_array($comment)) {
+    return (string) ($comment["html"] ?? "");
+  }
+  return (string) ($comment->html ?? "");
+}
+
+function approvalCommentAuthor($comment) {
+  if (is_array($comment)) {
+    return (int) ($comment["author"] ?? ($comment["updated_by"] ?? 0));
+  }
+  return (int) ($comment->updated_by ?? 0);
+}
+
+/**
+ * Decide what to create and/or delete for a requested approval action.
+ *
+ * Approvals are stored as comments ("Approve #<rev>", "Approve #forever" or
+ * "Reject #<rev>") authored by the approver; those are created by the action
+ * menu on behalf of the approver. "Unapprove" removes the approver's own
+ * approval comments from the page.
+ */
+function planApprovalAction($comments, $user_id, $action, $rev) {
+  $user_id = (int) $user_id;
+  $mine = [];
+  foreach ($comments as $c) {
+    $cmd = Approval::extractCommand(approvalCommentHtml($c));
+    if ($cmd && approvalCommentAuthor($c) === $user_id) {
+      $mine[] = $c;
+    }
+  }
+
+  if ($action === "unapprove") {
+    return ["create" => null, "delete" => $mine];
+  }
+
+  $text = approvalActionComment($action, $rev);
+  if (is_null($text)) {
+    return ["create" => null, "delete" => []];
+  }
+
+  $wanted = Approval::extractCommand($text);
+  foreach ($mine as $c) {
+    $existing = Approval::extractCommand(approvalCommentHtml($c));
+    if (is_null($existing) || $existing["action"] !== "approve") {
+      continue;
+    }
+    if ($existing["rev"] === "all") {
+      return ["create" => null, "delete" => []]; // Already approved forever
+    }
+    if ($existing["rev"] == $wanted["rev"]) {
+      return ["create" => null, "delete" => []]; // Already approved this revision
+    }
+  }
+
+  return ["create" => $text, "delete" => []];
+}
+
+/**
+ * Build the drop-down action menu letting approvers approve, approve forever,
+ * or remove their approvals for the given page.
+ */
+function approvalActionsMenu($page, $state, $is_approver = null) {
+  if (is_null($is_approver)) {
+    $is_approver = userIsApprover(currentUserId());
+  }
+  if (!$is_approver) {
+    return "";
+  }
+  $rev = (int) ($state["latest_revision"] ?? 0);
+  if ($rev <= 0) {
+    return "";
+  }
+  $url = htmlspecialchars(approvalActionUrl($page), ENT_QUOTES);
+  $csrf = csrf_field();
+  $items = [
+    ["approve", "Approve", "Approve revision #{$rev} of this page"],
+    ["approve_all", "Approve All", "Approve all current and future revisions of this page"],
+    ["unapprove", "Unapprove", "Remove your approval comments from this page"],
+  ];
+  $menu = "";
+  foreach ($items as [$action, $label, $title]) {
+    $menu .= "<li><form method=\"POST\" action=\"{$url}\" style=\"margin:0;\">{$csrf}"
+      . "<input type=\"hidden\" name=\"action\" value=\"{$action}\">"
+      . "<input type=\"hidden\" name=\"rev\" value=\"{$rev}\">"
+      . "<button type=\"submit\" role=\"menuitem\" class=\"text-item\" title=\"{$title}\">{$label}</button>"
+      . "</form></li>";
+  }
+  return "<div component=\"dropdown\" class=\"dropdown-container ph-approval-actions\">"
+    . "<button refs=\"dropdown@toggle\" type=\"button\" class=\"button outline\" aria-haspopup=\"true\" aria-expanded=\"false\">"
+    . "Approval Actions " . approvalIcon("caret-down") . "</button>"
+    . "<ul refs=\"dropdown@menu\" class=\"dropdown-menu\" role=\"menu\" aria-label=\"Approval actions\">"
+    . $menu
+    . "</ul></div>";
+}
+
+/* ------------------------------------------------------------------
+ * Approver status banner and approvals overview
+ * ------------------------------------------------------------------ */
+
+function approverStatusBanner($pending, $helped) {
+  $pending = (int) $pending;
+  $helped = (int) $helped;
+  $pending_text = $pending === 1 ? "1 page needs approval" : "{$pending} pages need approval";
+  $helped_text = $helped === 1 ? "you've helped approve 1 page" : "you've helped approve {$helped} pages";
+  return "<div class=\"ph-approver-banner print-hidden flex-container-row wrap items-center justify-space-between gap-m px-l py-s\""
+    . " style=\"background-color:var(--color-primary-light); border-bottom:1px solid var(--color-primary); font-size:0.9em;\">"
+    . "<span>" . approvalIcon("check-circle") . " You are a <strong>Wiki Approver</strong> &mdash; {$pending_text}, and {$helped_text}.</span>"
+    . "<a href=\"/approvals\" class=\"button outline small my-none\">Review approvals &raquo;</a>"
+    . "</div>";
+}
+
+/**
+ * Summarize the approval state of every enrolled page from preloaded data.
+ *
+ * $pages: list of pages, each [id, name, url, book, chapter, thresh, created_by,
+ *         updated_by, tags]. Only enrolled pages (thresh > 0) should be passed.
+ * $revisions: page id => list of [id, revision_number, created_by] ordered by id.
+ * $comments: page id => list of [html, author, timestamp] from approvers.
+ * $approvers: user id => true for everyone with the Wiki Approver role.
+ *
+ * Returns [pending_count, helped (user id => # pages they approved), rows]. Rows
+ * describe each page needing approval; they're used to render the /approvals page.
+ */
+function approvalOverviewFromData($pages, $revisions, $comments, $approvers) {
+  $rows = [];
+  $helped = [];
+  $pending_count = 0;
+
+  foreach ($pages as $p) {
+    $pid = (int) $p["id"];
+    $thresh = (int) ($p["thresh"] ?? 0);
+    if ($thresh <= 0) {
+      continue;
+    }
+
+    $latest = null;
+    $rev_id_by_num = [];
+    $creators = [];
+    foreach ($revisions[$pid] ?? [] as $rev) {
+      if (is_null($latest) || $rev["id"] >= $latest["id"]) {
+        $latest = $rev;
+      }
+      $rev_id_by_num[(int) $rev["revision_number"]] = $rev["id"];
+      if (!empty($rev["created_by"])) {
+        $creators[(int) $rev["created_by"]] = true;
+      }
+    }
+    if (is_null($latest)) {
+      continue; // A page with no revisions has nothing to approve
+    }
+    if (!empty($p["created_by"])) {
+      $creators[(int) $p["created_by"]] = true;
+    }
+    if (!empty($p["updated_by"])) {
+      $creators[(int) $p["updated_by"]] = true;
+    }
+
+    $page_comments = $comments[$pid] ?? [];
+    $state = Approval::resolveState($page_comments, $approvers, $thresh);
+
+    // Approvers who have given an approval on this page (any revision), used
+    // to group pages they've previously approved and to count their help.
+    $page_approvers = [];
+    foreach ($page_comments as $c) {
+      $cmd = Approval::extractCommand($c["html"] ?? "");
+      if (is_null($cmd) || $cmd["action"] !== "approve") {
+        continue;
+      }
+      $author = (int) ($c["author"] ?? 0);
+      if (array_key_exists($author, $approvers)) {
+        $page_approvers[$author] = true;
+      }
+    }
+    foreach (array_keys($page_approvers) as $author) {
+      $helped[$author] = ($helped[$author] ?? 0) + 1;
+    }
+
+    $approved_rev = $state["approved_revision"];
+    $latest_num = (int) $latest["revision_number"];
+    if ($approved_rev === "all" || (is_null($approved_rev) === false && (int) $approved_rev === $latest_num)) {
+      continue; // Nothing needs approval on this page
+    }
+
+    $pending_count++;
+    $given = count($state["approvals"][$latest_num] ?? []);
+    $rows[] = [
+      "page_id" => $pid,
+      "name" => $p["name"] ?? "",
+      "url" => $p["url"] ?? "",
+      "book" => $p["book"] ?? "",
+      "chapter" => $p["chapter"] ?? "",
+      "tags" => $p["tags"] ?? [],
+      "thresh" => $thresh,
+      "latest_rev" => $latest_num,
+      "approved_rev" => is_null($approved_rev) ? null : (int) $approved_rev,
+      "approved_id" => is_null($approved_rev) ? null : ($rev_id_by_num[(int) $approved_rev] ?? null),
+      "given" => $given,
+      "needed" => max(0, $thresh - $given),
+      "creator_ids" => array_keys($creators),
+      "approver_ids" => array_keys($page_approvers),
+    ];
+  }
+
+  return [
+    "pending_count" => $pending_count,
+    "helped" => $helped,
+    "rows" => $rows,
+  ];
+}
+
+/**
+ * Split rows needing approval into pages the given user has helped create,
+ * edit, or approve ("mine") and everything else, each group sorted by
+ * book, chapter and page name.
+ */
+function arrangeApprovalRows($rows, $user_id) {
+  $user_id = (int) $user_id;
+  $mine = [];
+  $others = [];
+  foreach ($rows as $row) {
+    $involved = array_merge($row["creator_ids"] ?? [], $row["approver_ids"] ?? []);
+    if ($user_id > 0 && in_array($user_id, array_map('intval', $involved), true)) {
+      $mine[] = $row;
+    } else {
+      $others[] = $row;
+    }
+  }
+  $sort = function ($a, $b) {
+    return strcasecmp($a["book"] ?? "", $b["book"] ?? "")
+      ?: strcasecmp($a["chapter"] ?? "", $b["chapter"] ?? "")
+      ?: strcasecmp($a["name"] ?? "", $b["name"] ?? "")
+      ?: ($a["page_id"] ?? 0) <=> ($b["page_id"] ?? 0);
+  };
+  usort($mine, $sort);
+  usort($others, $sort);
+  return ["mine" => $mine, "others" => $others];
+}
+
+function computeApprovalOverview() {
+  $approvers = getApproverIDs();
+  $pages = [];
+  foreach (Page::query()->with(['tags', 'book', 'chapter'])->get()->all() as $page) {
+    if (!$page->slug) {
+      continue; // Skip book headers
+    }
+    $thresh = approvalThresh($page);
+    if ($thresh <= 0) {
+      continue;
+    }
+    $tags = [];
+    foreach ($page->tags as $tag) {
+      $tags[] = ["name" => $tag->name, "value" => $tag->value];
+    }
+    $pages[(int) $page->id] = [
+      "id" => (int) $page->id,
+      "name" => $page->name,
+      "url" => $page->getUrl(),
+      "book" => $page->book->name ?? "",
+      "chapter" => $page->chapter->name ?? "",
+      "thresh" => $thresh,
+      "created_by" => (int) ($page->created_by ?? 0),
+      "updated_by" => (int) ($page->updated_by ?? 0),
+      "tags" => $tags,
+    ];
+  }
+  if (empty($pages)) {
+    return ["pending_count" => 0, "helped" => [], "rows" => []];
+  }
+
+  $page_ids = array_keys($pages);
+  $revisions = [];
+  foreach (PageRevision::query()
+    ->select(['id', 'page_id', 'revision_number', 'created_by'])
+    ->whereIn('page_id', $page_ids)
+    ->orderBy('id')
+    ->get()
+    ->all() as $rev) {
+    $revisions[(int) $rev->page_id][] = [
+      "id" => (int) $rev->id,
+      "revision_number" => (int) $rev->revision_number,
+      "created_by" => $rev->created_by,
+    ];
+  }
+
+  $comments = [];
+  $approver_ids = array_keys($approvers);
+  if (!empty($approver_ids)) {
+    foreach (Comment::query()
+      ->where('commentable_type', 'page')
+      ->whereIn('commentable_id', $page_ids)
+      ->whereIn('updated_by', $approver_ids)
+      ->orderBy('created_at')
+      ->get()
+      ->all() as $c) {
+      $comments[(int) $c->commentable_id][] = [
+        "html" => $c->html,
+        "author" => (int) $c->updated_by,
+        "timestamp" => $c->updated_at ? $c->updated_at->timestamp : null,
+      ];
+    }
+  }
+
+  return approvalOverviewFromData(array_values($pages), $revisions, $comments, $approvers);
+}
+
+function loadApprovalOverview($refresh = false) {
+  if ($refresh) {
+    Cache::forget(APPROVAL_OVERVIEW_CACHE_KEY);
+  }
+  try {
+    return Cache::remember(APPROVAL_OVERVIEW_CACHE_KEY, APPROVAL_OVERVIEW_CACHE_TTL, function () {
+      return computeApprovalOverview();
+    });
+  } catch (Throwable $e) {
+    Log::info("loadApprovalOverview failed: " . $e->getMessage());
+    return computeApprovalOverview();
+  }
+}
+
+/**
+ * Counts shown in the persistent approver banner. Returns null for people who
+ * are not wiki approvers.
+ */
+function approverStats($user_id) {
+  $user_id = (int) $user_id;
+  if (!userIsApprover($user_id)) {
+    return null;
+  }
+  $overview = loadApprovalOverview();
+  return [
+    "pending" => (int) ($overview["pending_count"] ?? 0),
+    "helped" => (int) ($overview["helped"][$user_id] ?? 0),
+  ];
+}
+
+function approvalPageHeader($page, $state, $mode) {
+  $banner = approvalBanner($state, $page->getUrl(), $mode);
+  $menu = approvalActionsMenu($page, $state);
+  if ($menu === "") {
+    return $banner;
+  }
+  $left = $banner === "" ? "" : "<div style=\"flex:1 1 360px; min-width:0;\">{$banner}</div>";
+  return "<div style=\"display:flex; flex-wrap:wrap; gap:12px; align-items:flex-start; justify-content:space-between;\">"
+    . $left
+    . "<div style=\"flex:none; margin-inline-start:auto;\">{$menu}</div>"
+    . "</div>";
+}
+
 /**
  * Swap in the most recent approved revision's content (if there is one) for the
  * standard page view, alongside a banner pointing at the latest revision.
@@ -254,7 +671,7 @@ function approvalPageContent($html, $page) {
     $content = $html;
     $mode = "latest";
   }
-  return approvalBanner($state, $page->getUrl(), $mode) . $content;
+  return approvalPageHeader($page, $state, $mode) . $content;
 }
 
 // Show the most recent approved revision of a page by default, with a banner
@@ -266,6 +683,36 @@ Theme::listen(ThemeEvents::PAGE_CONTENT_POST_RENDER, function ($html, $page) {
     Log::info("approvalPageContent failed: " . $e->getMessage());
     return null;
   }
+});
+
+// Keep approver counts and the /approvals listing fresh when pages or comments
+// change outside of the approval action menu (hand-written approval comments,
+// page edits, revisions restored, pages deleted, ...).
+Theme::listen(ThemeEvents::ACTIVITY_LOGGED, function ($type, $detail) {
+  $refresh_types = [
+    \BookStack\Activity\ActivityType::PAGE_CREATE,
+    \BookStack\Activity\ActivityType::PAGE_UPDATE,
+    \BookStack\Activity\ActivityType::PAGE_DELETE,
+    \BookStack\Activity\ActivityType::PAGE_RESTORE,
+    \BookStack\Activity\ActivityType::REVISION_RESTORE,
+    \BookStack\Activity\ActivityType::REVISION_DELETE,
+    \BookStack\Activity\ActivityType::COMMENT_CREATE,
+    \BookStack\Activity\ActivityType::COMMENT_UPDATE,
+    \BookStack\Activity\ActivityType::COMMENT_DELETE,
+    \BookStack\Activity\ActivityType::COMMENTED_ON,
+    \BookStack\Activity\ActivityType::CHAPTER_DELETE,
+    \BookStack\Activity\ActivityType::BOOK_DELETE,
+  ];
+  if (in_array($type, $refresh_types, true)) {
+    Cache::forget(APPROVAL_OVERVIEW_CACHE_KEY);
+  }
+});
+
+// Add the approver status banner to the top of every page, and a "Hide approval
+// comments" toggle to the comments section of pages.
+Theme::listen(ThemeEvents::THEME_REGISTER_VIEWS, function (ThemeViews $themeViews) {
+  $themeViews->renderAfter('layouts.parts.header', 'approvals_banner');
+  $themeViews->renderBefore('comments.comments', 'approvals_comments_toggle');
 });
 
 Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
@@ -286,91 +733,83 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
   });
 
   $router->get('/approvals', function () {
-    $nonce = app()->make(CspService::class)->getNonce();
-    $items = [];
-    $uniqueTags = [];
-    foreach (Page::select('*')->get()->all() as $page) {
-      if (!$page->slug) continue; // Skip book headers
-
-      $thresh = approvalThresh($page);
-      if ($thresh <= 0) continue;
-
-      $state = Approval::getPageState($page, 0, $thresh);
-      if ($state['current_revision'] == $state['approved_revision'] || $state['approved_revision'] == "all") continue;
-
-      $needed = $state['thresh'] - count($state['approvals'][$state['current_revision']] ?? []);
-      $chapname = $page->chapter()->first()->name ?? '';
-      $book = $page->book()->first();
-      $items[] = [
-        $book,
-        $chapname,
-        $page,
-        $needed,
-        $state['approved_revision'],
-        $state['approved_id'] ?? null,
-        $state['current_revision'],
-      ];
-
-      foreach ($page->tags as $tag) {
-          $uniqueTags["{$tag->name}=" . strtoupper($tag->value)] = true;
+    $overview = loadApprovalOverview();
+    $groups = arrangeApprovalRows($overview["rows"], currentUserId());
+    $filter_tags = [];
+    foreach ($overview["rows"] as $row) {
+      foreach ($row["tags"] as $tag) {
+        $filter_tags["{$tag['name']}={$tag['value']}"] = true;
       }
     }
-    ?>
-    <!DOCTYPE html>
-    <html>
-      <head>
-      </head>
-      <body>
-    <h2>Page approvals process:</h2>
-    <p>The following pages need approvals; until they are approved, visitors see the last approved revision with a link to the newest one. Approvals may be given by anyone with the "Wiki Approver" role.</p>
-    <p>To approve e.g. revision 3, comment "Approve #3" in the page comments. Approvers can also comment "Reject #3" to reset approvals.</p>
-    <p>Pages show their most recent approved revision by default; use the "See the latest revision" link on a page (or append <code>?latest=1</code> to its URL) to view and comment on unapproved changes.</p>
-    <p>To exclude permanently: "Approve #forever".</p>
-    <p>Only books/pages matching $PAGE_APPROVAL_REGEXP are enrolled; see <a href="https://github.com/protohaven/server_config/" target="_blank">server_config</a> for details.</p>
-    <hr/>
-    <h2>Pages requiring approval:</h2>
-    <select id="approval_tags">
-        <option value="">Filter...</option>
-        <?php foreach(array_keys($uniqueTags) as $tagPair): ?>
-            <option value="<?= htmlentities($tagPair) ?>"><?= htmlentities($tagPair) ?></option>
-        <?php endforeach; ?>
-    </select>
-    <?php foreach ($items as [$book, $chapname, $page, $needed, $ar, $approved_id, $cur_rev]): ?>
-    <div class="item" style="padding:14px;margin:14px;border:1px grey solid;border-radius:3px;"
-        <?php foreach($page->tags as $tag): ?>
-        data-tag-<?= $tag->name ?>="<?= strtoupper($tag->value) ?>"
-        <?php endforeach; ?>>
-        <p><strong>
-            <a href="<?= $page->getUrl() ?>?latest=1" target="blank">
-                <?= "$book->name / $chapname / $page->name (#$page->id) rev $cur_rev" ?>
-            </a>
-        </strong></p>
-        <ul>
-            <?php foreach($page->tags as $tag): ?>
-            <li><?= "{$tag->name} = {$tag->value}" ?></li>
-            <?php endforeach; ?>
-        </ul>
-        <p>Approvals needed: <?= $needed ?></p>
-        <?php if($ar): ?>
-        <p>Last approved: <a href="<?= $approved_id ? "{$page->getUrl()}/revisions/$approved_id" : $page->getUrl() ?>" target="blank">rev <?= $ar ?></a></p>
-        <?php endif; ?>
-    </div>
-    <?php endforeach; ?>
-    </body>
-    <script nonce="<?= $nonce ?>">
-      document.getElementById('approval_tags').addEventListener('change', (e) => {
-        let nv = e.target.value ? e.target.value.split('=') : [null, null];
-        document.querySelectorAll(".item").forEach(el => {
-          el.style.display = nv[0] === null ? 'block' : 'none';
-        });
-        document.querySelectorAll(`[data-tag-${nv[0]}="${nv[1]}"]`).forEach(el => {
-          el.style.display = 'block';
-        });
-      });
-    </script>
-    </html>
-<?php });
+    ksort($filter_tags);
+    return view('approvals', [
+      "groups" => $groups,
+      "pending_count" => $overview["pending_count"],
+      "filter_tags" => array_keys($filter_tags),
+    ]);
+  });
+});
 
+// Handle the Approve / Approve All / Unapprove buttons, creating or deleting
+// approval comments on behalf of the logged-in approver.
+Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB_AUTH, function (Router $router) {
+  $router->post('/approvals/{book_slug}/{page_slug}', function ($book_slug, $page_slug, Request $request) {
+    $pq = new PageQueries();
+    $page = $pq->findVisibleBySlugsOrFail($book_slug, $page_slug);
+    if ($page->draft) {
+      return response("Draft pages cannot be approved", 404);
+    }
+    if (approvalThresh($page) <= 0) {
+      return response("This page is not enrolled in the approval process", 404);
+    }
+    $user = user();
+    if (!userIsApprover($user->id)) {
+      return response("Only wiki approvers may change approvals", 403);
+    }
+
+    $rev = (int) $request->input('rev', 0);
+    if ($rev > 0) {
+      $known = $page->revisions()->where('revision_number', $rev)->get()->first();
+      if (!$known) {
+        $rev = 0;
+      }
+    }
+    if ($rev <= 0) {
+      $latest = $page->currentRevision()->get()->first();
+      $rev = $latest ? (int) $latest->revision_number : 0;
+    }
+
+    $action = (string) $request->input('action', '');
+    $comments = $page->comments()->get()->all();
+    $plan = planApprovalAction($comments, $user->id, $action, $rev);
+
+    $created = is_null($plan["create"]) ? null : $plan["create"];
+    $deleted = 0;
+    $repo = app()->make(CommentRepo::class);
+    if ($created !== null) {
+      $repo->create($page, "<p>" . htmlspecialchars($created, ENT_QUOTES) . "</p>", null, '');
+    }
+    foreach ($plan["delete"] as $comment) {
+      $repo->delete($comment);
+      $deleted++;
+    }
+
+    Cache::forget(APPROVAL_OVERVIEW_CACHE_KEY);
+
+    if ($created !== null) {
+      session()->flash('success', "Recorded approval comment \"{$created}\"");
+    } else if ($deleted > 0) {
+      session()->flash('success', "Removed {$deleted} approval comment" . ($deleted === 1 ? "" : "s"));
+    } else {
+      session()->flash('warning', "No approval changes were needed");
+    }
+
+    $redirect = $page->getUrl();
+    if (in_array($action, ["approve", "approve_all"], true)) {
+      $redirect .= '?latest=1';
+    }
+    return redirect($redirect);
+  });
 });
 
 ?>

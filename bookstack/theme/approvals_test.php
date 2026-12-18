@@ -189,11 +189,173 @@ function mkApprovalTestPage($comments) {
   return $page;
 }
 
+function testApprovalActionComment() {
+  assert_equal(approvalActionComment("approve", 5), "Approve #5", "Approve comment for a revision");
+  assert_equal(approvalActionComment("approve_all", 5), "Approve #forever", "Approve all comment");
+  assert_equal(approvalActionComment("unapprove", 5), null, "Unapprove has no comment");
+  assert_equal(approvalActionComment("bogus", 5), null, "Unknown action has no comment");
+  assert_equal(Approval::extractCommand(approvalActionComment("approve", 5)), ["action" => "approve", "rev" => 5], "Approve comment round-trips through extractCommand");
+}
+
+function testPlanApprovalAction() {
+  $comments = [
+    ["author" => 1, "html" => "<p>Approve #2</p>"],
+    ["author" => 1, "html" => "<p>Looks good to me!</p>"],
+    ["author" => 2, "html" => "<p>Approve #5</p>"],
+    ["author" => 2, "html" => "<p>Reject #4</p>"],
+  ];
+
+  $plan = planApprovalAction($comments, 1, "approve", 5);
+  assert_equal($plan["create"], "Approve #5", "Approve creates a comment for the revision");
+  assert_equal($plan["delete"], [], "Approve deletes nothing");
+
+  $plan = planApprovalAction($comments, 1, "approve", 2);
+  assert_equal($plan["create"], null, "Approving an already-approved revision is a no-op");
+
+  $plan = planApprovalAction($comments, 1, "approve_all", 5);
+  assert_equal($plan["create"], "Approve #forever", "Approve All creates a permanent approval");
+
+  $plan = planApprovalAction($comments, 1, "unapprove", 5);
+  assert_equal($plan["create"], null, "Unapprove creates nothing");
+  assert_equal(count($plan["delete"]), 1, "Unapprove removes only the user's approval comments");
+  assert_equal($plan["delete"][0]["html"], "<p>Approve #2</p>", "Unapprove keeps discussion comments");
+
+  $plan = planApprovalAction($comments, 2, "unapprove", 5);
+  assert_equal(count($plan["delete"]), 2, "Unapprove removes both approvals and rejections");
+
+  $plan = planApprovalAction([["author" => 1, "html" => "<p>Approve #forever</p>"]], 1, "approve", 5);
+  assert_equal($plan["create"], null, "No new approval when already approved forever");
+
+  $plan = planApprovalAction([["author" => 1, "html" => "<p>Approve #forever</p>"]], 1, "approve_all", 5);
+  assert_equal($plan["create"], null, "Approve All is idempotent");
+
+  $plan = planApprovalAction($comments, 1, "bogus", 5);
+  assert_equal($plan, ["create" => null, "delete" => []], "Unknown action does nothing");
+}
+
+function testApprovalActionsMenu() {
+  $page = mkApprovalTestPage([]);
+  $state = ["latest_revision" => 5];
+
+  assert_equal(approvalActionsMenu($page, $state, false), "", "No menu for non-approvers");
+
+  $menu = approvalActionsMenu($page, $state, true);
+  assert_contains($menu, "Approve All", "Menu has Approve All button");
+  assert_contains($menu, ">Approve<", "Menu has Approve button");
+  assert_contains($menu, ">Unapprove<", "Menu has Unapprove button");
+  assert_contains($menu, 'action="/approvals/tools/bandsaw"', "Menu posts to the page's approval route");
+  assert_contains($menu, 'name="rev" value="5"', "Menu submits the latest revision");
+  assert_contains($menu, 'name="_token"', "Menu includes a CSRF token");
+  assert_contains($menu, 'component="dropdown"', "Menu uses BookStack's dropdown component");
+
+  assert_equal(approvalActionsMenu($page, ["latest_revision" => 0], true), "", "No menu without a revision");
+}
+
+function testApproverStatusBanner() {
+  $got = approverStatusBanner(1, 1);
+  assert_contains($got, "1 page needs approval", "Singular pending count");
+  assert_contains($got, "you've helped approve 1 page", "Singular helped count");
+  assert_contains($got, "Wiki Approver", "Banner names the approver role");
+  assert_contains($got, 'href="/approvals"', "Banner links to the approvals page");
+
+  $got = approverStatusBanner(4, 12);
+  assert_contains($got, "4 pages need approval", "Plural pending count");
+  assert_contains($got, "you've helped approve 12 pages", "Plural helped count");
+}
+
+function testApprovalOverviewFromData() {
+  $pages = [
+    [
+      "id" => 10, "name" => "Bandsaw", "url" => "https://wiki.test/books/tools/page/bandsaw",
+      "book" => "Tools", "chapter" => "Shop", "thresh" => 2,
+      "created_by" => 9, "updated_by" => 9, "tags" => [["name" => "maint_level", "value" => "2"]],
+    ],
+    [
+      "id" => 11, "name" => "Air Compressor", "url" => "https://wiki.test/books/tools/page/air",
+      "book" => "Tools", "chapter" => "", "thresh" => 1,
+      "created_by" => 8, "updated_by" => 8, "tags" => [],
+    ],
+    [
+      "id" => 12, "name" => "Planer", "url" => "https://wiki.test/books/tools/page/planer",
+      "book" => "Tools", "chapter" => "", "thresh" => 2,
+      "created_by" => 8, "updated_by" => 8, "tags" => [],
+    ],
+    [
+      "id" => 13, "name" => "Ignored", "url" => "https://wiki.test/books/other/page/ignored",
+      "book" => "Other", "chapter" => "", "thresh" => 0,
+      "created_by" => 8, "updated_by" => 8, "tags" => [],
+    ],
+    [
+      "id" => 14, "name" => "Never approved", "url" => "https://wiki.test/books/tools/page/never",
+      "book" => "Tools", "chapter" => "", "thresh" => 1,
+      "created_by" => 1, "updated_by" => 1, "tags" => [],
+    ],
+  ];
+  $revisions = [
+    10 => [["id" => 100, "revision_number" => 1, "created_by" => 9], ["id" => 101, "revision_number" => 2, "created_by" => 9]],
+    11 => [["id" => 110, "revision_number" => 1, "created_by" => 8]],
+    12 => [["id" => 120, "revision_number" => 1, "created_by" => 8]],
+    14 => [["id" => 140, "revision_number" => 1, "created_by" => 1]],
+  ];
+  $comments = [
+    10 => [
+      ["html" => "<p>Approve #1</p>", "author" => 1],
+      ["html" => "<p>Approve #1</p>", "author" => 2],
+      ["html" => "<p>Nice saw</p>", "author" => 3],
+    ],
+    11 => [["html" => "<p>Approve #1</p>", "author" => 1]],
+    12 => [["html" => "<p>Approve #forever</p>", "author" => 3]],
+  ];
+  $approvers = [1 => true, 2 => true, 3 => true];
+
+  $got = approvalOverviewFromData($pages, $revisions, $comments, $approvers);
+  assert_equal($got["pending_count"], 2, "Only pages needing approval are counted");
+  assert_equal(count($got["rows"]), 2, "Only pages needing approval are listed");
+  assert_equal($got["helped"], [1 => 2, 2 => 1, 3 => 1], "Pages helped approve counted per approver");
+
+  $rows = [];
+  foreach ($got["rows"] as $row) {
+    $rows[$row["page_id"]] = $row;
+  }
+
+  $bandsaw = $rows[10];
+  assert_equal($bandsaw["latest_rev"], 2, "Row uses the latest revision");
+  assert_equal($bandsaw["approved_rev"], 1, "Row reports the last approved revision");
+  assert_equal($bandsaw["approved_id"], 100, "Row resolves the approved revision id");
+  assert_equal($bandsaw["given"], 0, "Approvals for the latest revision counted");
+  assert_equal($bandsaw["needed"], 2, "Remaining approvals needed");
+  assert_equal($bandsaw["creator_ids"], [9], "Row records the page's creator/editor");
+  assert_equal($bandsaw["approver_ids"], [1, 2], "Row records prior approvers only");
+
+  $never = $rows[14];
+  assert_equal($never["approved_rev"], null, "Never-approved page has no approved revision");
+  assert_equal($never["needed"], 1, "Never-approved page needs a full approval");
+  assert_equal($never["creator_ids"], [1], "Never-approved page records its creator");
+}
+
+function testArrangeApprovalRows() {
+  $rows = [
+    ["page_id" => 1, "name" => "Zebra", "book" => "Tools", "chapter" => "", "creator_ids" => [7], "approver_ids" => []],
+    ["page_id" => 2, "name" => "Alpha", "book" => "Tools", "chapter" => "Shop", "creator_ids" => [8], "approver_ids" => [7]],
+    ["page_id" => 3, "name" => "Beta", "book" => "Clearances", "chapter" => "", "creator_ids" => [8], "approver_ids" => []],
+    ["page_id" => 4, "name" => "Alpha", "book" => "Tools", "chapter" => "", "creator_ids" => [8], "approver_ids" => []],
+  ];
+
+  $got = arrangeApprovalRows($rows, 7);
+  assert_equal(implode(",", array_column($got["mine"], "page_id")), "1,2", "Created and approved pages grouped first");
+  assert_equal(implode(",", array_column($got["others"], "page_id")), "3,4", "Other pages sorted after");
+
+  $got = arrangeApprovalRows($rows, 0);
+  assert_equal($got["mine"], [], "Guests have no grouped pages");
+  assert_equal(count($got["others"]), 4, "Guests see all pages in the second group");
+}
+
 function testApprovalPageContent() {
   if (!class_exists("ProtohavenRequest")) {
     return; // Only available via run_tests.php
   }
   Role::$approver_ids = [1, 2];
+  getApproverIDs(true);
   $approved = [
     new ProtohavenComment("Approve #1", 1, 1735689600),
     new ProtohavenComment("Approve #1", 2, 1735689700),
@@ -231,6 +393,20 @@ function testApprovalPageContent() {
   $page->book_slug = "clearances";
   $GLOBALS["protohaven_request"] = new ProtohavenRequest("/books/clearances/page/bandsaw");
   assert_equal(approvalPageContent("LATEST CONTENT", $page), null, "Non-enrolled page untouched");
+
+  // Approvers get a drop-down action menu alongside the banner.
+  $GLOBALS["protohaven_user"] = (object) ["id" => 1, "name" => "Approver"];
+  $GLOBALS["protohaven_request"] = new ProtohavenRequest("/books/tools/page/bandsaw");
+  $got = approvalPageContent("LATEST CONTENT", mkApprovalTestPage($approved));
+  assert_contains($got, "Approval Actions", "Approvers see the action menu");
+  assert_contains($got, ">Approve All<", "Approvers can approve all revisions");
+  assert_contains($got, ">Unapprove<", "Approvers can unapprove");
+  assert_contains($got, "APPROVED CONTENT", "Banner and menu don't hide the approved content");
+
+  $GLOBALS["protohaven_user"] = (object) ["id" => 42, "name" => "Member"];
+  $got = approvalPageContent("LATEST CONTENT", mkApprovalTestPage($approved));
+  assert_not_contains($got, "Approval Actions", "Non-approvers don't see the action menu");
+  $GLOBALS["protohaven_user"] = null;
   $GLOBALS["protohaven_request"] = null;
 }
 
@@ -245,6 +421,12 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
     testApprovalBannerNoApprovals();
     testApprovalBannerLatestApproved();
     testApprovalBannerNotEnrolled();
+    testApprovalActionComment();
+    testPlanApprovalAction();
+    testApprovalActionsMenu();
+    testApproverStatusBanner();
+    testApprovalOverviewFromData();
+    testArrangeApprovalRows();
     testApprovalPageContent();
     echo "ALL TESTS PASS";
   });

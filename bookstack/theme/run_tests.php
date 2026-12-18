@@ -16,9 +16,23 @@ namespace BookStack\Theming {
     {
         public const WEB_MIDDLEWARE_BEFORE = 'web_middleware_before';
         public const ROUTES_REGISTER_WEB = 'routes_register_web';
+        public const ROUTES_REGISTER_WEB_AUTH = 'routes_register_web_auth';
+        public const THEME_REGISTER_VIEWS = 'theme_register_views';
         public const AUTH_LOGIN = 'auth_login';
         public const OIDC_ID_TOKEN_PRE_VALIDATE = 'oidc_id_token_pre_validate';
         public const PAGE_CONTENT_POST_RENDER = 'page_content_post_render';
+        public const ACTIVITY_LOGGED = 'activity_logged';
+    }
+
+    class ThemeViews
+    {
+        public function renderBefore(string $targetView, string $localView, int $priority = 50): void
+        {
+        }
+
+        public function renderAfter(string $targetView, string $localView, int $priority = 50): void
+        {
+        }
     }
 }
 
@@ -203,6 +217,24 @@ namespace {
     function response($content, $status = 200)
     {
         return new ProtohavenTestResponse($status);
+    }
+
+    function csrf_field()
+    {
+        return '<input type="hidden" name="_token" value="test-token">';
+    }
+
+    function e($value)
+    {
+        return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+    }
+
+    /**
+     * The currently logged-in user, set via $GLOBALS['protohaven_user'].
+     */
+    function user()
+    {
+        return $GLOBALS['protohaven_user'] ?? (object) ['id' => 0, 'name' => 'Guest'];
     }
 
     /**
