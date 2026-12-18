@@ -897,7 +897,25 @@ def test_get_instructor_log_tool_codes(mocker):
 
 
 def test_get_clearance_codes(mocker):
-    """Clearance code options are sorted and include their record IDs"""
+    """Clearance code options are sorted and include their record IDs and area"""
+    mocker.patch.object(
+        a,
+        "get_tools",
+        return_value=[
+            {
+                "fields": {
+                    "Tool Code": "WOD",
+                    "Name (from Shop Area)": ["Woodshop"],
+                }
+            },
+            {
+                "fields": {
+                    "Tool Code": "MET",
+                    "Name (from Shop Area)": ["Metal Shop"],
+                }
+            },
+        ],
+    )
     mocker.patch.object(
         a,
         "get_all_records",
@@ -908,9 +926,9 @@ def test_get_clearance_codes(mocker):
         ],
     )
     assert a.get_clearance_codes() == [
-        {"id": "cc3", "code": None, "name": "Lathe"},
-        {"id": "cc1", "code": "MET", "name": "Metal Shop"},
-        {"id": "cc2", "code": "WOD", "name": "Woodshop"},
+        {"id": "cc3", "code": None, "name": "Lathe", "area": None},
+        {"id": "cc1", "code": "MET", "name": "Metal Shop", "area": "Metal Shop"},
+        {"id": "cc2", "code": "WOD", "name": "Woodshop", "area": "Woodshop"},
     ]
 
 

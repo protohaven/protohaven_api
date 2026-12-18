@@ -33,18 +33,34 @@
 	let query = '';
 	let dropdown_open = false;
 
-	$: filtered_options = options.filter((opt) => {
-		if (selected.includes(opt.id)) {
-			return false;
-		}
-		const q = query.trim().toLowerCase();
-		if (!q) {
-			return true;
-		}
-		return `${opt.name || ''} ${opt.code || ''}`.toLowerCase().includes(q);
-	});
+	$: filtered_options = options
+		.filter((opt) => {
+			if (selected.includes(opt.id)) {
+				return false;
+			}
+			const q = query.trim().toLowerCase();
+			if (!q) {
+				return true;
+			}
+			return `${opt.name || ''} ${opt.code || ''}`.toLowerCase().includes(q);
+		})
+		.sort((a, b) => (a.name || a.code || '').localeCompare(b.name || b.code || ''));
 
-	$: selected_options = selected.map((id) => options.find((opt) => opt.id === id)!).filter(Boolean);
+	$: selected_options = selected
+		.map((id) => options.find((opt) => opt.id === id))
+		.filter((opt): opt is ClearanceCodeOption => Boolean(opt))
+		.sort((a, b) => (a.name || a.code || '').localeCompare(b.name || b.code || ''));
+
+	let selected_by_area: Array<[string, ClearanceCodeOption[]]> = [];
+	$: {
+		const groups: Record<string, ClearanceCodeOption[]> = {};
+		for (const opt of selected_options) {
+			const area = opt.area || 'Other';
+			groups[area] = groups[area] || [];
+			groups[area].push(opt);
+		}
+		selected_by_area = Object.entries(groups).sort(([a], [b]) => a.localeCompare(b));
+	}
 
 	function add(id: string) {
 		if (!selected.includes(id)) {
@@ -162,22 +178,37 @@
 					{/if}
 				</div>
 
-				<div class="d-flex flex-wrap gap-2">
-					{#each selected_options as opt}
-						<span class="badge rounded-pill bg-secondary d-inline-flex align-items-center gap-2">
-							{opt.name || opt.code}
-							{#if opt.code && opt.code !== opt.name}
-								<span class="text-muted"> ({opt.code})</span>
-							{/if}
-							<button
-								type="button"
-								class="btn-close"
-								aria-label={'Remove ' + (opt.name || opt.code)}
-								on:click={() => remove(opt.id)}
-							></button>
-						</span>
-					{/each}
-				</div>
+				{#if selected_options.length === 0}
+					<p class="text-muted">No private instruction tools selected yet.</p>
+				{:else}
+					<div class="private-instruction-areas">
+						{#each selected_by_area as [area, area_options]}
+							<div class="mb-3">
+								<h4 class="h6 mb-2">{area}</h4>
+								<ul class="list-unstyled d-flex flex-column gap-2 mb-0">
+									{#each area_options as opt}
+										<li>
+											<span
+												class="badge rounded-pill bg-secondary d-inline-flex align-items-center gap-2"
+											>
+												{opt.name || opt.code}
+												{#if opt.code && opt.code !== opt.name}
+													<span class="text-muted"> ({opt.code})</span>
+												{/if}
+												<button
+													type="button"
+													class="btn-close"
+													aria-label={'Remove ' + (opt.name || opt.code)}
+													on:click={() => remove(opt.id)}
+												></button>
+											</span>
+										</li>
+									{/each}
+								</ul>
+							</div>
+						{/each}
+					</div>
+				{/if}
 
 				<Button class="mt-3" color="primary" on:click={save} disabled={saving || !dirty}>
 					{#if saving}

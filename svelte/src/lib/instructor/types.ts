@@ -49,6 +49,7 @@ export interface ClearanceCodeOption {
 	id: string;
 	code?: string | null;
 	name?: string | null;
+	area?: string | null;
 }
 
 export interface PrivateInstructionData {

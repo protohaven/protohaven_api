@@ -594,6 +594,39 @@ def get_instructor_log_tool_codes():
     return tuple(c["fields"]["Form Name"] for c in codes)
 
 
+def _tool_code(v) -> str | None:
+    """Normalize a tool code for matching clearance codes to tools."""
+    if v is None:
+        return None
+    code = str(v).strip().upper()
+    return code or None
+
+
+def _first_area(v) -> str | None:
+    """Return the first area from Airtable/NocoDB tool area field formats."""
+    if isinstance(v, str):
+        areas = [a.strip() for a in v.split(",") if a.strip()]
+    elif isinstance(v, list):
+        areas = [str(a).strip() for a in v if str(a).strip()]
+    else:
+        areas = []
+    return areas[0] if areas else None
+
+
+def _tool_areas_by_code() -> dict[str, str]:
+    """Map normalized tool code to the first shop area for that tool."""
+    result = {}
+    for row in get_tools():
+        fields = row["fields"]
+        code = _tool_code(fields.get("Tool Code") or fields.get("Tool_Code"))
+        if not code:
+            continue
+        area = _first_area(fields.get("Name (from Shop Area)") or fields.get("Areas"))
+        if area:
+            result[code] = area
+    return result
+
+
 def get_clearance_codes() -> list[dict[str, Any]]:
     """Fetch clearance codes for private instruction preferences.
 
@@ -601,14 +634,17 @@ def get_clearance_codes() -> list[dict[str, Any]]:
     selected record IDs are written to the linked Private Instruction field on
     their Instructor Capabilities record.
     """
+    areas = _tool_areas_by_code()
     result = []
     for row in get_all_records("class_automation", "clearance_codes"):
         fields = row["fields"]
+        code = fields.get("Code")
         result.append(
             {
                 "id": str(row["id"]),
-                "code": fields.get("Code"),
-                "name": fields.get("Form Name") or fields.get("Code"),
+                "code": code,
+                "name": fields.get("Form Name") or code,
+                "area": areas.get(_tool_code(code)),
             }
         )
     return sorted(result, key=lambda c: (c["code"] or c["name"] or "").lower())
