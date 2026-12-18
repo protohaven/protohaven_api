@@ -1,3 +1,35 @@
+# Theme
+
+The Protohaven BookStack theme lives in [`theme/`](./theme) and is mounted into
+the BookStack container at `/config/www/themes/protohaven` (see
+docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
+
+* `functions.php` is the entrypoint BookStack loads; it pulls in the rest.
+* `approvals.php` implements the wiki page approval process:
+  * Approvals are granted by "Wiki Approver" role members commenting
+    `Approve #<revision>` (or `Approve #forever`) on a page; `Reject #<revision>`
+    resets the approvals for that revision.
+  * Only pages with a `maint_*` tag (1 approval needed) or whose URL matches
+    `PAGE_APPROVAL_REGEXP` (default `/tools\/*/`, 2 approvals) are enrolled.
+  * Navigating to a page (`/books/<book>/page/<page>`) shows the **most recent
+    approved revision** of that page. If newer revisions exist, a small banner
+    links to the latest revision (`/books/<book>/page/<page>?latest=1`), which is
+    where review comments (and thus approvals) are made.
+  * Pages without any approved revision simply show their latest revision.
+  * See https://wiki.protohaven.org/approvals for pages awaiting approval.
+* `run_tests.php` runs the theme's PHP unit tests outside of BookStack
+  (`php bookstack/theme/run_tests.php`, also run by pre-commit).
+
+## Custom HTML head content
+
+The contents of [`custom_head_content.html`](./custom_head_content.html) must be
+also pasted into BookStack's admin settings (*Settings > Customization > Custom
+HTML head content*), which is where BookStack reads it from. Approval banners
+are rendered server-side by the theme, so the head content no longer contains
+any approval-related JavaScript - if an older version of this file (with the
+`/approvals/...` fetch script) is still in the admin setting, replace it with
+this file's contents.
+
 # Backups
 
 Backups are handled via protohaven_api.cli command `backup_wiki`, run periodically via Cronicle (at https://cron.protohaven.org)
