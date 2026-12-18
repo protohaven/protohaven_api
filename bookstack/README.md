@@ -15,6 +15,13 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
   * Approval comments remain plain page comments in the form
     `Approve #<revision>` (or `Approve #forever`; `Reject #<revision>` resets the
     approvals for that revision), so they can still be written by hand.
+  * Approve/Approve All act on the page's latest revision (the one needing
+    approval). Unapprove acts on the revision the viewer is currently looking at
+    (the approved revision when an older one is displayed, otherwise the latest)
+    and removes only the approver's own `Approve`/`Reject` comments for that
+    revision, plus their `Approve #forever` comment when that is what's approving
+    it. Approval comments for other revisions and discussion comments are left
+    alone, and nobody else's comments are ever deleted.
   * Only pages with a `maint_*` tag (1 approval needed) or whose URL matches
     `PAGE_APPROVAL_REGEXP` (default `/tools\/*/`, 2 approvals) are enrolled.
   * Navigating to a page (`/books/<book>/page/<page>`) shows the **most recent

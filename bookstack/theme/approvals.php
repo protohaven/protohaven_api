@@ -294,25 +294,50 @@ function approvalCommentAuthor($comment) {
 }
 
 /**
+ * The approval comments by $user_id that apply to revision $rev, i.e. that
+ * user's "Approve #<rev>" / "Reject #<rev>" comments plus any "forever"
+ * comment, since a forever comment is what's approving every revision.
+ *
+ * Approval comments for other revisions and ordinary discussion comments are
+ * never included.
+ */
+function approvalActionCommentsToDelete($comments, $user_id, $rev) {
+  $user_id = (int) $user_id;
+  $rev = (int) $rev;
+  $out = [];
+  foreach ($comments as $c) {
+    $cmd = Approval::extractCommand(approvalCommentHtml($c));
+    if (!$cmd || approvalCommentAuthor($c) !== $user_id) {
+      continue;
+    }
+    if ($cmd["rev"] === "all" || (int) $cmd["rev"] === $rev) {
+      $out[] = $c;
+    }
+  }
+  return $out;
+}
+
+/**
  * Decide what to create and/or delete for a requested approval action.
  *
  * Approvals are stored as comments ("Approve #<rev>", "Approve #forever" or
  * "Reject #<rev>") authored by the approver; those are created by the action
- * menu on behalf of the approver. "Unapprove" removes the approver's own
- * approval comments from the page.
+ * menu on behalf of the approver. "Unapprove" only removes the approver's own
+ * approval comments for the requested revision (plus an "Approve #forever"
+ * comment, when that is what's approving it).
  */
 function planApprovalAction($comments, $user_id, $action, $rev) {
   $user_id = (int) $user_id;
+  if ($action === "unapprove") {
+    return ["create" => null, "delete" => approvalActionCommentsToDelete($comments, $user_id, $rev)];
+  }
+
   $mine = [];
   foreach ($comments as $c) {
     $cmd = Approval::extractCommand(approvalCommentHtml($c));
     if ($cmd && approvalCommentAuthor($c) === $user_id) {
       $mine[] = $c;
     }
-  }
-
-  if ($action === "unapprove") {
-    return ["create" => null, "delete" => $mine];
   }
 
   $text = approvalActionComment($action, $rev);
@@ -338,10 +363,27 @@ function planApprovalAction($comments, $user_id, $action, $rev) {
 }
 
 /**
+ * The revision of the page that the viewer is currently looking at: the most
+ * recent approved revision when that's what's being displayed, otherwise the
+ * page's latest revision.
+ */
+function approvalDisplayedRevision($state, $mode) {
+  $approved = $state["approved_revision"] ?? null;
+  if ($mode === "approved" && !is_null($approved) && $approved !== "all") {
+    return (int) $approved;
+  }
+  return (int) ($state["latest_revision"] ?? 0);
+}
+
+/**
  * Build the drop-down action menu letting approvers approve, approve forever,
  * or remove their approvals for the given page.
+ *
+ * Approve/Approve All act on the page's latest revision (the one needing
+ * approval); Unapprove acts on the revision being viewed ($unapprove_rev, which
+ * defaults to the latest revision).
  */
-function approvalActionsMenu($page, $state, $is_approver = null) {
+function approvalActionsMenu($page, $state, $is_approver = null, $unapprove_rev = null) {
   if (is_null($is_approver)) {
     $is_approver = userIsApprover(currentUserId());
   }
@@ -352,18 +394,19 @@ function approvalActionsMenu($page, $state, $is_approver = null) {
   if ($rev <= 0) {
     return "";
   }
+  $unapprove_rev = is_null($unapprove_rev) ? $rev : (int) $unapprove_rev;
   $url = htmlspecialchars(approvalActionUrl($page), ENT_QUOTES);
   $csrf = csrf_field();
   $items = [
-    ["approve", "Approve", "Approve revision #{$rev} of this page"],
-    ["approve_all", "Approve All", "Approve all current and future revisions of this page"],
-    ["unapprove", "Unapprove", "Remove your approval comments from this page"],
+    ["approve", "Approve", "Approve revision #{$rev} of this page", $rev],
+    ["approve_all", "Approve All", "Approve all current and future revisions of this page", $rev],
+    ["unapprove", "Unapprove", "Remove your approval of revision #{$unapprove_rev} (and any 'Approve #forever' comment)", $unapprove_rev],
   ];
   $menu = "";
-  foreach ($items as [$action, $label, $title]) {
+  foreach ($items as [$action, $label, $title, $item_rev]) {
     $menu .= "<li><form method=\"POST\" action=\"{$url}\" style=\"margin:0;\">{$csrf}"
       . "<input type=\"hidden\" name=\"action\" value=\"{$action}\">"
-      . "<input type=\"hidden\" name=\"rev\" value=\"{$rev}\">"
+      . "<input type=\"hidden\" name=\"rev\" value=\"{$item_rev}\">"
       . "<button type=\"submit\" role=\"menuitem\" class=\"text-item\" title=\"{$title}\">{$label}</button>"
       . "</form></li>";
   }
@@ -617,7 +660,7 @@ function approverStats($user_id) {
 
 function approvalPageHeader($page, $state, $mode) {
   $banner = approvalBanner($state, $page->getUrl(), $mode);
-  $menu = approvalActionsMenu($page, $state);
+  $menu = approvalActionsMenu($page, $state, null, approvalDisplayedRevision($state, $mode));
   if ($menu === "") {
     return $banner;
   }
@@ -800,6 +843,8 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB_AUTH, function (Router $router) {
       session()->flash('success', "Recorded approval comment \"{$created}\"");
     } else if ($deleted > 0) {
       session()->flash('success', "Removed {$deleted} approval comment" . ($deleted === 1 ? "" : "s"));
+    } else if ($action === "unapprove") {
+      session()->flash('warning', "You have no approval comments for revision #{$rev} to remove");
     } else {
       session()->flash('warning', "No approval changes were needed");
     }

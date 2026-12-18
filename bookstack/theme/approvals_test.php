@@ -215,13 +215,38 @@ function testPlanApprovalAction() {
   $plan = planApprovalAction($comments, 1, "approve_all", 5);
   assert_equal($plan["create"], "Approve #forever", "Approve All creates a permanent approval");
 
-  $plan = planApprovalAction($comments, 1, "unapprove", 5);
+  // Unapprove only removes the acting user's comments for the given revision.
+  $plan = planApprovalAction($comments, 1, "unapprove", 2);
   assert_equal($plan["create"], null, "Unapprove creates nothing");
   assert_equal(count($plan["delete"]), 1, "Unapprove removes only the user's approval comments");
   assert_equal($plan["delete"][0]["html"], "<p>Approve #2</p>", "Unapprove keeps discussion comments");
 
+  $plan = planApprovalAction($comments, 1, "unapprove", 5);
+  assert_equal($plan["delete"], [], "Unapprove ignores approvals of other revisions");
+
   $plan = planApprovalAction($comments, 2, "unapprove", 5);
-  assert_equal(count($plan["delete"]), 2, "Unapprove removes both approvals and rejections");
+  assert_equal(count($plan["delete"]), 1, "Unapprove removes the user's approval of that revision");
+  assert_equal($plan["delete"][0]["html"], "<p>Approve #5</p>", "Unapprove removes the approval comment");
+
+  $plan = planApprovalAction($comments, 2, "unapprove", 4);
+  assert_equal(count($plan["delete"]), 1, "Unapprove removes the user's rejection of that revision");
+  assert_equal($plan["delete"][0]["html"], "<p>Reject #4</p>", "Unapprove removes the rejection comment");
+
+  $plan = planApprovalAction($comments, 2, "unapprove", 9);
+  assert_equal($plan["delete"], [], "Unapprove of an unattributed revision removes nothing");
+
+  // A forever approval is what's approving the current revision, so it goes too.
+  $forever = [
+    ["author" => 1, "html" => "<p>Approve #forever</p>"],
+    ["author" => 1, "html" => "<p>Approve #2</p>"],
+    ["author" => 2, "html" => "<p>Approve #forever</p>"],
+    ["author" => 2, "html" => "<p>Approve #7</p>"],
+  ];
+  $plan = planApprovalAction($forever, 1, "unapprove", 7);
+  assert_equal(count($plan["delete"]), 1, "Unapprove removes a forever comment approving this revision");
+  assert_equal($plan["delete"][0]["html"], "<p>Approve #forever</p>", "Unapprove removes the forever comment");
+  assert_equal(approvalActionCommentsToDelete($forever, 1, 7)[0]["html"], "<p>Approve #forever</p>", "Only the acting user's forever comment is removed");
+  assert_equal(count(approvalActionCommentsToDelete($forever, 1, 2)), 2, "Unapprove of rev 2 removes that revision and forever");
 
   $plan = planApprovalAction([["author" => 1, "html" => "<p>Approve #forever</p>"]], 1, "approve", 5);
   assert_equal($plan["create"], null, "No new approval when already approved forever");
@@ -231,6 +256,16 @@ function testPlanApprovalAction() {
 
   $plan = planApprovalAction($comments, 1, "bogus", 5);
   assert_equal($plan, ["create" => null, "delete" => []], "Unknown action does nothing");
+}
+
+function testApprovalDisplayedRevision() {
+  $state = ["approved_revision" => 1, "latest_revision" => 2];
+  assert_equal(approvalDisplayedRevision($state, "approved"), 1, "Approved display targets the approved revision");
+  assert_equal(approvalDisplayedRevision($state, "latest"), 2, "Latest display targets the latest revision");
+
+  assert_equal(approvalDisplayedRevision(["approved_revision" => null, "latest_revision" => 3], "latest"), 3, "Unapproved pages target the latest revision");
+  assert_equal(approvalDisplayedRevision(["approved_revision" => "all", "latest_revision" => 3], "latest"), 3, "Approve-forever pages target the latest revision");
+  assert_equal(approvalDisplayedRevision(["approved_revision" => 3, "latest_revision" => 3], "latest"), 3, "Fully approved pages target the latest revision");
 }
 
 function testApprovalActionsMenu() {
@@ -247,6 +282,12 @@ function testApprovalActionsMenu() {
   assert_contains($menu, 'name="rev" value="5"', "Menu submits the latest revision");
   assert_contains($menu, 'name="_token"', "Menu includes a CSRF token");
   assert_contains($menu, 'component="dropdown"', "Menu uses BookStack's dropdown component");
+
+  // Unapprove targets the revision being viewed, not the pending latest one.
+  $menu = approvalActionsMenu($page, ["latest_revision" => 5], true, 3);
+  assert_contains($menu, 'value="unapprove"><input type="hidden" name="rev" value="3"', "Unapprove submits the viewed revision");
+  assert_contains($menu, 'value="approve"><input type="hidden" name="rev" value="5"', "Approve still submits the latest revision");
+  assert_contains($menu, "Remove your approval of revision #3", "Unapprove tooltip names the revision");
 
   assert_equal(approvalActionsMenu($page, ["latest_revision" => 0], true), "", "No menu without a revision");
 }
@@ -402,6 +443,16 @@ function testApprovalPageContent() {
   assert_contains($got, ">Approve All<", "Approvers can approve all revisions");
   assert_contains($got, ">Unapprove<", "Approvers can unapprove");
   assert_contains($got, "APPROVED CONTENT", "Banner and menu don't hide the approved content");
+  // Viewing the approved revision (#1) while #2 is pending: Approve targets #2,
+  // Unapprove targets the revision being viewed (#1).
+  assert_contains($got, 'value="approve"><input type="hidden" name="rev" value="2"', "Approve targets the latest revision");
+  assert_contains($got, 'value="unapprove"><input type="hidden" name="rev" value="1"', "Unapprove targets the viewed revision");
+
+  // When the latest revision is being viewed, Unapprove targets it.
+  $GLOBALS["protohaven_request"] = new ProtohavenRequest("/books/tools/page/bandsaw", ["latest" => "1"]);
+  $got = approvalPageContent("LATEST CONTENT", mkApprovalTestPage($approved));
+  assert_contains($got, 'value="unapprove"><input type="hidden" name="rev" value="2"', "Unapprove targets the latest revision when it's shown");
+  $GLOBALS["protohaven_request"] = new ProtohavenRequest("/books/tools/page/bandsaw");
 
   $GLOBALS["protohaven_user"] = (object) ["id" => 42, "name" => "Member"];
   $got = approvalPageContent("LATEST CONTENT", mkApprovalTestPage($approved));
@@ -423,6 +474,7 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
     testApprovalBannerNotEnrolled();
     testApprovalActionComment();
     testPlanApprovalAction();
+    testApprovalDisplayedRevision();
     testApprovalActionsMenu();
     testApproverStatusBanner();
     testApprovalOverviewFromData();
