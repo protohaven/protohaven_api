@@ -18,8 +18,8 @@ describe('private instruction preferences', () => {
 	it('loads clearance code options and current selections as chips', () => {
 		mountPrivateInstruction({
 			options: [
-				{ id: 'cc1', code: 'WOD', name: 'Woodshop' },
-				{ id: 'cc2', code: 'MET', name: 'Metal Shop' }
+				{ id: 'cc1', code: 'WOD', name: 'Woodshop', area: 'Woodshop' },
+				{ id: 'cc2', code: 'MET', name: 'Metal Shop', area: 'Metal Shop' }
 			],
 			selected: ['cc1'],
 			airtable_id: 'cap1',
@@ -42,8 +42,8 @@ describe('private instruction preferences', () => {
 		}).as('save');
 		mountPrivateInstruction({
 			options: [
-				{ id: 'cc1', code: 'WOD', name: 'Woodshop' },
-				{ id: 'cc2', code: 'MET', name: 'Metal Shop' }
+				{ id: 'cc1', code: 'WOD', name: 'Woodshop', area: 'Woodshop' },
+				{ id: 'cc2', code: 'MET', name: 'Metal Shop', area: 'Metal Shop' }
 			],
 			selected: ['cc1'],
 			airtable_id: 'cap1',
@@ -64,14 +64,46 @@ describe('private instruction preferences', () => {
 		cy.contains('Private instruction preferences saved.').should('be.visible');
 	});
 
+	it('groups selected chips by area and sorts areas and chips alphabetically', () => {
+		mountPrivateInstruction({
+			options: [
+				{ id: 'cc1', code: 'WOD', name: 'Woodshop', area: 'Woodshop' },
+				{ id: 'cc2', code: 'MET', name: 'Metal Shop', area: 'Metal Shop' },
+				{ id: 'cc3', code: 'LS1', name: 'Laser 1', area: 'Digital Fabrication' },
+				{ id: 'cc4', code: 'LS2', name: 'Laser 2', area: 'Digital Fabrication' }
+			],
+			selected: ['cc4', 'cc1', 'cc3', 'cc2'],
+			airtable_id: 'cap1',
+			neon_id: '123'
+		});
+
+		cy.get('.private-instruction-areas > div').should('have.length', 3);
+		cy.get('.private-instruction-areas h4').then((headers) => {
+			expect([...headers].map((h) => h.textContent?.trim())).to.deep.equal([
+				'Digital Fabrication',
+				'Metal Shop',
+				'Woodshop'
+			]);
+		});
+		cy.get('.private-instruction-areas > div')
+			.eq(0)
+			.within(() => {
+				cy.get('.badge').then((chips) => {
+					expect(
+						[...chips].map((chip) => chip.textContent?.replace(/\s+/g, ' ').trim())
+					).to.deep.equal(['Laser 1 (LS1)', 'Laser 2 (LS2)']);
+				});
+			});
+	});
+
 	it('removes a selected chip and saves the remaining IDs', () => {
 		cy.intercept('POST', '**/instructor/private_instruction*', {
 			body: { success: true }
 		}).as('save');
 		mountPrivateInstruction({
 			options: [
-				{ id: 'cc1', code: 'WOD', name: 'Woodshop' },
-				{ id: 'cc2', code: 'MET', name: 'Metal Shop' }
+				{ id: 'cc1', code: 'WOD', name: 'Woodshop', area: 'Woodshop' },
+				{ id: 'cc2', code: 'MET', name: 'Metal Shop', area: 'Metal Shop' }
 			],
 			selected: ['cc1', 'cc2'],
 			airtable_id: 'cap1',
@@ -93,7 +125,7 @@ describe('private instruction preferences', () => {
 
 	it('shows a warning when no capabilities record exists', () => {
 		mountPrivateInstruction({
-			options: [{ id: 'cc1', code: 'WOD', name: 'Woodshop' }],
+			options: [{ id: 'cc1', code: 'WOD', name: 'Woodshop', area: 'Woodshop' }],
 			selected: [],
 			airtable_id: null,
 			neon_id: '123'
