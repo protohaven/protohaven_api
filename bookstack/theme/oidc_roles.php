@@ -17,7 +17,8 @@ use Illuminate\Support\Facades\Session;
  * assignment. Instead, this hook recreates the legacy Protohaven role behavior:
  *
  * - `Member` is added when the Neon membership is active.
- * - `Wiki Approver` is granted for leadership roles and is never auto-revoked.
+ * - `Wiki Approver` is granted for leadership and instructor roles, and is
+ *   never auto-revoked.
  * - `Admin` and `Public` BookStack roles are left alone.
  * - All other BookStack roles are attached/detached to match Neon roles.
  */
@@ -31,6 +32,7 @@ function protohavenComputeRoleChanges($neon_roles, $cur_roles, $all_roles) {
     "Maintenance Crew",
     "Board Member",
     "Staff",
+    "Instructor",
   ];
   $APPROVER_ROLE = "Wiki Approver";
 
@@ -56,7 +58,8 @@ function protohavenComputeRoleChanges($neon_roles, $cur_roles, $all_roles) {
     }
 
     if ($name == $APPROVER_ROLE) {
-      // Approver role is a union of "leadership" roles and handled specially.
+      // Approver role is a union of leadership/instructor roles and handled
+      // specially.
       // Note that Approver role is NOT auto-revoked. This is intentional, as
       // otherwise a Tech Lead that leaves the program would get their Approver
       // role revoked and thus invalidate all of their prior approvals.

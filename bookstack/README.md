@@ -48,6 +48,10 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
     comments change (via the `ACTIVITY_LOGGED` theme event), so hand-written
     approval comments and page edits show up right away.
   * See https://wiki.protohaven.org/approvals for pages awaiting approval.
+  * The "Wiki Approver" BookStack role is synced from Neon at login
+    (`oidc_roles.php`): it's granted to the Instructor, Shop Tech Lead,
+    Education Lead, Maintenance Crew, Board Member and Staff Neon roles, and is
+    never auto-revoked (so past approvals stay valid).
 * `run_tests.php` runs the theme's PHP unit tests outside of BookStack
   (`php bookstack/theme/run_tests.php`, also run by pre-commit).
 
