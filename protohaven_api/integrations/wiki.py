@@ -22,6 +22,24 @@ def get_tool_docs_summary():
     return get_connector().bookstack_request("GET", "/tool_docs_report")
 
 
+def get_users() -> list[dict]:
+    """Fetch all BookStack users (id, name, email, ...) via the REST API."""
+    users: list[dict] = []
+    offset = 0
+    count = 500
+    while True:
+        rep = get_connector().bookstack_request(
+            "GET", f"/api/users?count={count}&offset={offset}"
+        )
+        data = rep.get("data") or []
+        users += data
+        offset += len(data)
+        total = rep.get("total")
+        if not data or (total is not None and len(users) >= int(total)):
+            break
+    return users
+
+
 def get_page_tags(page_id: int) -> list[dict]:
     """Fetch all tags for a BookStack page via the REST API."""
     page = get_connector().bookstack_request("GET", f"/api/pages/{page_id}")

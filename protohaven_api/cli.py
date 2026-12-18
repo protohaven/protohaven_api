@@ -18,6 +18,7 @@ from protohaven_api.commands import (
     roles,
     violations,
     volunteers,
+    wiki,
 )
 from protohaven_api.config import get_config
 from protohaven_api.integrations.cronicle import Progress
@@ -59,6 +60,7 @@ class ProtohavenCLI(  # pylint: disable=too-many-ancestors
     headscale.Commands,
     backups.Commands,
     qa.Commands,
+    wiki.Commands,
 ):
     """argparser-based CLI for protohaven operations"""
 
