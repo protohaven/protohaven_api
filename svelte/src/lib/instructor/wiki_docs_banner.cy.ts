@@ -27,6 +27,7 @@ describe('wiki docs banner', () => {
 		});
 
 		cy.get('.wiki-docs-callout').should('be.visible');
+		cy.contains('Wiki docs FYI:').should('be.visible');
 		cy.contains('1 doc is missing and 1 doc needs approval').should('be.visible');
 		cy.get('.wiki-docs-link')
 			.should('have.attr', 'href', 'https://wiki.protohaven.org/approvals')

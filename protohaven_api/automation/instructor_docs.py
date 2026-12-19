@@ -242,11 +242,11 @@ def instructor_clearances(email: str, clearance_codes: list[dict]) -> set[str]:
 
 
 def _wiki_base_url() -> str:
-    """Return the member-facing URL of the wiki, without a trailing slash."""
-    url = str(get_config("bookstack/public_url") or "").strip()
+    """Return the base URL of the wiki, without a trailing slash."""
+    url = str(get_config("bookstack/base_url") or "").strip()
     if not url.startswith("http"):
         # Unset (or unsubstituted) in this environment; fall back to the
-        # public wiki rather than linking members at an internal address.
+        # public wiki rather than linking to a broken relative URL.
         return DEFAULT_WIKI_URL
     return url.rstrip("/")
 

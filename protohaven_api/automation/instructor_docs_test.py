@@ -164,8 +164,31 @@ def test_instructor_clearances_unknown_email(mocker):
     assert docs.instructor_clearances("nobody@example.com", CLEARANCE_CODES) == set()
 
 
+def test_wiki_base_url_uses_bookstack_base_url(mocker):
+    """Member-facing wiki links come from the configured BookStack URL"""
+    mocker.patch.object(docs, "get_config", return_value="https://wiki.protohaven.org/")
+    assert (
+        docs._wiki_base_url() == "https://wiki.protohaven.org"
+    )  # pylint: disable=protected-access
+
+
+def test_wiki_base_url_falls_back_when_unset(mocker):
+    """An unset BookStack URL falls back to the public wiki"""
+    mocker.patch.object(docs, "get_config", return_value="${PH_BOOKSTACK_URL}")
+    assert (
+        docs._wiki_base_url() == docs.DEFAULT_WIKI_URL
+    )  # pylint: disable=protected-access
+
+
 def test_build_instructor_doc_state(mocker):
     """The doc state summarizes counts and links out to wiki approvals"""
+    mocker.patch.object(
+        docs,
+        "get_config",
+        side_effect=lambda path, default=None: (
+            "https://wiki.protohaven.org" if path == "bookstack/base_url" else default
+        ),
+    )
     mocker.patch.object(docs.neon, "resolve_clearance_code_full", return_value=None)
     mocker.patch.object(
         docs.airtable, "get_clearance_codes", return_value=CLEARANCE_CODES

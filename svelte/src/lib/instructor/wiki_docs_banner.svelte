@@ -61,7 +61,7 @@
 {#if show}
 	<div class="wiki-docs-callout" role="status">
 		<div class="wiki-docs-message">
-			<strong>Wiki documentation reminder:</strong>
+			<strong>Wiki docs FYI:</strong>
 			<span>
 				{#if summary}
 					some documentation for clearances you teach isn't ready yet ({summary}).
