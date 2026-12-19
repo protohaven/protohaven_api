@@ -52,6 +52,19 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
     (`oidc_roles.php`): it's granted to the Instructor, Shop Tech Lead,
     Education Lead, Maintenance Crew, Board Member and Staff Neon roles, and is
     never auto-revoked (so past approvals stay valid).
+* `change_navbar.blade.php` adds a floating navbar to BookStack's revision
+  "changes" view
+  (`/books/<book>/page/<page>/revision/<n>/changes`), which otherwise offers no
+  way to move between the changes or to tell how many there are:
+  * A change is a contiguous run of the diff's inserted (`<ins>`) and removed
+    (`<del>`) text, so a replaced word or phrase counts as a single change and
+    changes in different paragraphs/list items are separate.
+  * The navbar shows the index of the change currently being viewed alongside
+    the total number of changes, kept up to date as the page is scrolled.
+  * The previous/next buttons scroll the neighbouring change into view and
+    flash it. They're disabled at the first/last change.
+  * It is only rendered on the changes view (`changeNavIsChangesRequest()` in
+    `change_navbar.php`), and stays hidden if a revision has no diff.
 * `run_tests.php` runs the theme's PHP unit tests outside of BookStack
   (`php bookstack/theme/run_tests.php`, also run by pre-commit).
 
