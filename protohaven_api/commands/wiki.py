@@ -1,17 +1,16 @@
 """Commands related to wiki documentation and approvals"""
 
-import argparse
 import logging
 from collections import defaultdict
 
 from protohaven_api.commands.decorator import arg, command, print_yaml
-from protohaven_api.config import get_config
 from protohaven_api.integrations import airtable, neon, wiki
 from protohaven_api.integrations.comms import Msg
+from protohaven_api.integrations.models import clearance_keys
 
 log = logging.getLogger("cli.wiki")
 
-DEFAULT_APPROVALS_URL = "https://wiki.protohaven.org/approvals"
+APPROVALS_URL = "https://wiki.protohaven.org/approvals"
 
 DOC_KINDS = (
     ("clearance", "Clearance documentation"),
@@ -19,96 +18,54 @@ DOC_KINDS = (
 )
 
 
-def _norm(value) -> str:
-    """Normalize a clearance or tool code for comparison."""
-    return str(value or "").strip().upper()
-
-
-def _as_list(value) -> list[str]:
-    """Return a list of non-empty strings from a list or CSV string."""
-    if value is None:
-        return []
-    if isinstance(value, str):
-        return [v.strip() for v in value.split(",") if v.strip()]
-    if isinstance(value, (list, tuple, set)):
-        return [str(v).strip() for v in value if str(v).strip()]
-    return [str(value).strip()]
-
-
-def _clearance_resolver(clearance_codes: list[dict]) -> dict[str, str]:
-    """Build a lookup mapping clearance names/codes to canonical clearance codes."""
-    by_key: dict[str, str] = {}
+def _clearance_code_lookup(clearance_codes: list[dict]) -> dict[str, str]:
+    """Map normalized clearance names/codes to their canonical short codes."""
+    lookup: dict[str, str] = {}
     for row in clearance_codes:
-        code = _norm(row.get("code"))
+        code = str(row.get("code") or "").strip().upper()
         if not code:
             continue
-        by_key[code] = code
-        name = str(row.get("name") or "").strip()
-        if not name:
-            continue
-        by_key[name.upper()] = code
-        if ":" in name:
-            prefix, suffix = name.split(":", 1)
-            by_key[prefix.strip().upper()] = code
-            by_key[suffix.strip().upper()] = code
-    return by_key
+        for key in clearance_keys(row.get("name")) | clearance_keys(code):
+            lookup.setdefault(key, code)
+    return lookup
 
 
-def resolve_clearance_code(value, resolver: dict[str, str]) -> str | None:
-    """Resolve a class/instructor clearance value to its canonical code."""
-    raw = str(value or "").strip()
-    if not raw:
-        return None
-    if raw.upper() in resolver:
-        return resolver[raw.upper()]
-    if ":" in raw:
-        return resolver.get(raw.split(":", 1)[0].strip().upper())
-    return None
+def _resolve_clearance(value, lookup: dict[str, str]) -> str | None:
+    """Resolve a clearance name/code using the normalized key lookup."""
+    return next(
+        (lookup[key] for key in clearance_keys(value) if key in lookup),
+        None,
+    )
 
 
-def _clearance_for_tool_code(tool_code, clearance_codes: set[str]) -> str | None:
-    """Return the clearance code a tool code provides, if any.
-
-    Tool codes usually match a clearance code directly, but some tools add an
-    instance suffix (e.g. tool code `3D1` for clearance code `3D`).
-    """
-    code = _norm(tool_code)
-    if not code:
-        return None
-    if code in clearance_codes:
-        return code
-    canonical = code.rstrip("0123456789")
-    if canonical in clearance_codes:
-        return canonical
-    return None
+def _class_clearances_by_id(lookup: dict[str, str]) -> dict[str, set[str]]:
+    """Map class template IDs to their canonical clearance codes."""
+    result: dict[str, set[str]] = {}
+    for cls in airtable.get_all_class_templates(raw=False):
+        result[str(cls.class_id)] = {
+            code
+            for code in (
+                _resolve_clearance(c, lookup) for c in airtable.csv_list(cls.clearances)
+            )
+            if code
+        }
+    return result
 
 
-def build_instructor_clearances(  # pylint: disable=too-many-locals
-    clearance_codes: list[dict], require_active: bool = True
+def build_instructor_clearances(
+    clearance_codes: list[dict],
 ) -> list[dict]:
-    """Map instructors to the clearance codes they provide.
+    """Map active instructors to the clearance codes they provide.
 
     Clearances are collected from both the classes linked to the instructor's
     Instructor Capabilities record and the record's Private Instruction field.
     """
-    code_set = {_norm(c.get("code")) for c in clearance_codes if c.get("code")}
-    code_by_id = {
-        str(c["id"]): _norm(c.get("code"))
-        for c in clearance_codes
-        if c.get("code") and c.get("id") is not None
-    }
-    resolver = _clearance_resolver(clearance_codes)
-
-    class_clearances: dict[str, set[str]] = {}
-    for cls in airtable.get_all_class_templates(raw=False):
-        resolved = {
-            resolve_clearance_code(c, resolver) for c in _as_list(cls.clearances)
-        }
-        class_clearances[str(cls.class_id)] = {c for c in resolved if c}
+    lookup = _clearance_code_lookup(clearance_codes)
+    class_clearances = _class_clearances_by_id(lookup)
 
     by_email: dict[str, dict] = {}
     for bio in airtable.get_all_instructor_capabilities_formatted():
-        if require_active and not bio.get("active"):
+        if not bio.get("active"):
             log.info(
                 f"Skipping inactive instructor {bio.get('name')} <{bio.get('email')}>"
             )
@@ -123,15 +80,11 @@ def build_instructor_clearances(  # pylint: disable=too-many-locals
         codes: set[str] = set()
         for class_id in (bio.get("classes") or {}).keys():
             codes.update(class_clearances.get(str(class_id), set()))
-        for cc_id in bio.get("private_instruction") or []:
-            code = code_by_id.get(str(cc_id))
-            if code:
-                codes.add(code)
-        for raw in _as_list(bio.get("private_instruction_codes")):
-            code = resolve_clearance_code(raw, resolver)
-            if code:
-                codes.add(code)
-        codes &= code_set
+        for field in ("private_instruction_codes", "private_instruction_names"):
+            for raw in airtable.csv_list(bio.get(field)):
+                code = _resolve_clearance(raw, lookup)
+                if code:
+                    codes.add(code)
 
         entry = by_email.get(email)
         if entry is None:
@@ -149,36 +102,16 @@ def build_instructor_clearances(  # pylint: disable=too-many-locals
     return list(by_email.values())
 
 
-def _tool_codes_by_clearance(
-    clearance_codes: set[str],
-) -> dict[str, set[str]]:
-    """Map each clearance code to the Airtable tool codes it covers."""
-    tool_codes: defaultdict[str, set[str]] = defaultdict(set)
-    for row in airtable.get_tools():
-        fields = row.get("fields", {})
-        raw_code = fields.get("Tool Code") or fields.get("Tool_Code")
-        code = _clearance_for_tool_code(raw_code, clearance_codes)
-        if code:
-            tool_codes[code].add(_norm(raw_code))
-    return dict(tool_codes)
-
-
-def _merge_doc_states(
-    docs: dict[str, list[dict]], lookup_codes: set[str], docs_by_code: dict
-) -> None:
-    """Add doc page states for tool codes, collapsing duplicate pages."""
-    seen = set()
-    for lookup_code in sorted(lookup_codes):
-        report = docs_by_code.get(lookup_code) or {}
-        for kind, _ in DOC_KINDS:
-            for state in report.get(kind) or []:
-                url = state.get("url")
-                if url is not None:
-                    key = (kind, url)
-                    if key in seen:
-                        continue
-                    seen.add(key)
+def _merge_doc_states(docs: dict[str, list[dict]], report: dict) -> None:
+    """Add doc page states from one wiki tool-code report, collapsing dupes."""
+    for kind, _ in DOC_KINDS:
+        seen = {state.get("url") for state in docs[kind]}
+        for state in report.get(kind) or []:
+            url = state.get("url")
+            if url is None or url not in seen:
                 docs[kind].append(state)
+                if url is not None:
+                    seen.add(url)
 
 
 def build_docs_by_clearance(
@@ -186,27 +119,33 @@ def build_docs_by_clearance(
 ) -> dict[str, dict[str, list[dict]]]:
     """Map clearance codes to the wiki clearance/tutorial pages covering them.
 
-    Only clearances that map to at least one Airtable tool (or that appear
-    directly in the wiki report) are included.
+    Uses Neon's clearance code resolution to map tool codes in the wiki report
+    back to their clearance codes.
     """
-    code_set = {_norm(c.get("code")) for c in clearance_codes if c.get("code")}
-    tool_codes = _tool_codes_by_clearance(code_set)
-
+    code_set = {
+        str(c.get("code")).strip().upper() for c in clearance_codes if c.get("code")
+    }
+    lookup = _clearance_code_lookup(clearance_codes)
     result: dict[str, dict[str, list[dict]]] = {}
-    for code in sorted(code_set):
-        lookup_codes = set(tool_codes.get(code, ()))
-        if code in docs_by_code:
-            lookup_codes.add(code)
-        if not lookup_codes:
+    for tool_code, report in docs_by_code.items():
+        code = _resolve_clearance(tool_code, lookup)
+        if not code:
+            full_code = neon.resolve_clearance_code_full(tool_code)
+            if not full_code:
+                continue
+            code = full_code.split(":", 1)[0].strip().upper()
+        if code not in code_set:
             continue
-        docs: dict[str, list[dict]] = {kind: [] for kind, _ in DOC_KINDS}
-        _merge_doc_states(docs, lookup_codes, docs_by_code)
-        result[code] = docs
+        docs = result.setdefault(code, {kind: [] for kind, _ in DOC_KINDS})
+        _merge_doc_states(docs, report)
     return result
 
 
 def count_approvals_by_user(docs_by_code: dict) -> dict[str, int]:
-    """Count the distinct wiki pages each BookStack user id has helped approve."""
+    """Count the distinct wiki pages each approver has helped approve.
+
+    The wiki report maps approval comment authors to their Neon IDs.
+    """
     pages: dict[str, dict] = {}
     for report in docs_by_code.values():
         for kind, _ in DOC_KINDS:
@@ -289,44 +228,15 @@ def _build_clearance_payload(
     return payload, needs_action
 
 
-def _bookstack_user_ids_by_email() -> dict[str, str]:
-    """Map lower-cased BookStack user emails to their user IDs."""
+def _discord_users_by_neon_id() -> dict[str, str]:
+    """Map Neon IDs to associated Discord usernames."""
     return {
-        str(u.get("email") or "").strip().lower(): str(u.get("id"))
-        for u in wiki.get_users() or []
-        if u.get("email") and u.get("id") is not None
+        str(member.neon_id).strip(): str(member.discord_user).strip()
+        for member in neon.search_members_with_discord_association(
+            fields=[neon.CustomField.DISCORD_USER]
+        )
+        if member.neon_id and str(member.discord_user or "").strip()
     }
-
-
-def _discord_users() -> tuple[dict[str, str], dict[str, str]]:
-    """Map Neon IDs and emails to associated Discord usernames."""
-    by_neon_id: dict[str, str] = {}
-    by_email: dict[str, str] = {}
-    for member in neon.search_members_with_discord_association(
-        fields=[neon.CustomField.DISCORD_USER, "Email 1"]
-    ):
-        discord_user = str(member.discord_user or "").strip()
-        if not discord_user:
-            continue
-        neon_id = str(member.neon_id or "").strip()
-        if neon_id:
-            by_neon_id[neon_id] = discord_user
-        email = str(member.email or "").strip().lower()
-        if email:
-            by_email[email] = discord_user
-    return by_neon_id, by_email
-
-
-def _first_name(name: str) -> str:
-    parts = str(name or "").strip().split()
-    return parts[0] if parts else "there"
-
-
-def _approvals_url() -> str:
-    base = get_config("bookstack/base_url", "https://wiki.protohaven.org")
-    if not base or "${" in str(base):
-        return DEFAULT_APPROVALS_URL
-    return f"{str(base).rstrip('/')}/approvals"
 
 
 class Commands:  # pylint: disable=too-few-public-methods
@@ -338,19 +248,6 @@ class Commands:  # pylint: disable=too-few-public-methods
             help="CSV of instructor emails or Neon IDs to restrict to",
             type=str,
             default=None,
-        ),
-        arg(
-            "--only_pending",
-            help="Only message instructors whose documentation needs approval or "
-            "is missing",
-            action=argparse.BooleanOptionalAction,
-            default=False,
-        ),
-        arg(
-            "--require_active",
-            help="Only message active instructors (checkbox in Airtable)",
-            action=argparse.BooleanOptionalAction,
-            default=True,
         ),
     )
     def gen_instructor_approval_reminder(  # pylint: disable=too-many-locals
@@ -367,19 +264,15 @@ class Commands:  # pylint: disable=too-few-public-methods
 
         clearance_codes = airtable.get_clearance_codes()
         clearance_meta = {
-            _norm(c.get("code")): c for c in clearance_codes if c.get("code")
+            str(c["code"]).strip().upper(): c for c in clearance_codes if c.get("code")
         }
-        instructors = build_instructor_clearances(
-            clearance_codes, require_active=args.require_active
-        )
+        instructors = build_instructor_clearances(clearance_codes)
         log.info(f"Loaded {len(instructors)} instructor(s) with clearances")
 
         docs_by_code = (wiki.get_tool_docs_summary() or {}).get("by_code") or {}
         docs_by_clearance = build_docs_by_clearance(clearance_codes, docs_by_code)
         approval_counts = count_approvals_by_user(docs_by_code)
-        bookstack_ids = _bookstack_user_ids_by_email()
-        discord_by_neon_id, discord_by_email = _discord_users()
-        approvals_url = _approvals_url()
+        discord_users = _discord_users_by_neon_id()
 
         msgs = []
         num_instructors = 0
@@ -395,18 +288,17 @@ class Commands:  # pylint: disable=too-few-public-methods
             if not clearances:
                 log.info(f"No documented clearances for {email}; skipping")
                 continue
-            if args.only_pending and not needs_action:
+            if not needs_action:
                 log.info(f"All documentation approved for {email}; skipping")
                 continue
 
-            bookstack_id = bookstack_ids.get(email)
-            helped = approval_counts.get(bookstack_id, 0) if bookstack_id else 0
+            name = inst["name"]
             tmpl_kwargs = {
-                "name": inst["name"],
-                "fname": _first_name(inst["name"]),
+                "name": name,
+                "fname": name.split()[0] if name else "there",
                 "clearances": clearances,
-                "helped": helped,
-                "approvals_url": approvals_url,
+                "helped": approval_counts.get(neon_id, 0),
+                "approvals_url": APPROVALS_URL,
             }
             num_instructors += 1
             msgs.append(
@@ -416,9 +308,7 @@ class Commands:  # pylint: disable=too-few-public-methods
                     **tmpl_kwargs,
                 )
             )
-            discord_user = discord_by_neon_id.get(neon_id) or discord_by_email.get(
-                email
-            )
+            discord_user = discord_users.get(neon_id)
             if discord_user:
                 msgs.append(
                     Msg.tmpl(

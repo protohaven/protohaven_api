@@ -11,6 +11,7 @@ use BookStack\Facades\Theme;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Router;
 use BookStack\Users\Models\Role;
+use BookStack\Users\Models\User;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use BookStack\Util\CspService;
@@ -52,6 +53,40 @@ function currentUserId() {
   }
   $u = user();
   return $u ? (int) $u->id : 0;
+}
+
+/**
+ * Map BookStack user IDs to their Neon account IDs (the OIDC external auth
+ * ID). Approvals are stored against BookStack's internal user IDs; reports
+ * consumed by the API use Neon IDs so callers can match instructors without
+ * making a separate BookStack users API request.
+ */
+function approvalNeonIDMap() {
+  $result = array();
+  foreach (User::query()->get() as $u) {
+    if (!empty($u->external_auth_id)) {
+      $result[(int) $u->id] = (string) $u->external_auth_id;
+    }
+  }
+  return $result;
+}
+
+/**
+ * Replace BookStack system user IDs in approval lists with Neon IDs where
+ * known, leaving unmapped IDs intact so approval counts are unchanged.
+ */
+function approvalStateWithNeonApprovers($state, $neon_ids) {
+  if (!isset($state["approvals"]) || !is_array($state["approvals"])) {
+    return $state;
+  }
+  $approvals = array();
+  foreach ($state["approvals"] as $rev => $ids) {
+    $approvals[$rev] = array_map(function ($id) use ($neon_ids) {
+      return $neon_ids[(int) $id] ?? (string) $id;
+    }, $ids);
+  }
+  $state["approvals"] = $approvals;
+  return $state;
 }
 
 class Approval {

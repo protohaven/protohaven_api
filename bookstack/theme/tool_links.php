@@ -63,6 +63,7 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
   });
 
   $router->get('/class_docs_report', function() {
+    $neon_ids = approvalNeonIDMap();
     $tags = Tag::where('name', 'class_name')
       ->whereNotNull('value')
       ->with('entity')
@@ -74,13 +75,14 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
       if ($page instanceof \BookStack\Entities\Models\Page) {
         $name = trim($tag["value"]);
         $state = Approval::getPageState($page, 0, Approval::DEFAULT_APPROVAL_THRESH);
-        $result[$name][getPageCategory($page)][] = $state;
+        $result[$name][getPageCategory($page)][] = approvalStateWithNeonApprovers($state, $neon_ids);
       }
     }
     echo json_encode($result);
   });
 
   $router->get('/tool_docs_report', function() {
+    $neon_ids = approvalNeonIDMap();
     $tags = Tag::where('name', 'tool_code')
       ->whereNotNull('value')
       ->with('entity')
@@ -93,7 +95,7 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
       if ($page instanceof \BookStack\Entities\Models\Page) {
         $code = strtoupper($tag["value"]);
         $state = Approval::getPageState($page, 0, Approval::DEFAULT_APPROVAL_THRESH);
-        $result[$code][getPageCategory($page)][] = $state;
+        $result[$code][getPageCategory($page)][] = approvalStateWithNeonApprovers($state, $neon_ids);
       }
     }
     echo json_encode([

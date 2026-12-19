@@ -38,8 +38,8 @@ INSTRUCTORS = [
         "neon_id": "111",
         "active": True,
         "classes": {"cls1": "Laser 101"},
-        "private_instruction": ["cc2"],
-        "private_instruction_codes": [],
+        "private_instruction_codes": ["3D1"],
+        "private_instruction_names": [],
     },
     {
         "id": "cap2",
@@ -47,9 +47,9 @@ INSTRUCTORS = [
         "email": "bob@example.com",
         "neon_id": "222",
         "active": False,
-        "classes": {"cls2": "Website 101"},
-        "private_instruction": [],
-        "private_instruction_codes": [],
+        "classes": {},
+        "private_instruction_codes": ["LS1"],
+        "private_instruction_names": [],
     },
     {
         "id": "cap3",
@@ -58,8 +58,8 @@ INSTRUCTORS = [
         "neon_id": "333",
         "active": True,
         "classes": {"cls2": "Website 101"},
-        "private_instruction": [],
         "private_instruction_codes": [],
+        "private_instruction_names": [],
     },
 ]
 
@@ -90,7 +90,7 @@ TOOL_DOCS_REPORT = {
                     "https://wiki.protohaven.org/books/tool-guides/page/laser",
                     approved=None,
                     latest=3,
-                    approvals={"3": [7]},
+                    approvals={"3": ["111"]},
                 )
             ],
         },
@@ -100,7 +100,7 @@ TOOL_DOCS_REPORT = {
                     "https://wiki.protohaven.org/books/clearances/page/3d",
                     approved=None,
                     latest=1,
-                    approvals={"1": [7]},
+                    approvals={"1": ["111"]},
                 )
             ],
             "tool_tutorial": [],
@@ -110,7 +110,6 @@ TOOL_DOCS_REPORT = {
 
 
 def _patch_common(mocker, instructors=None, report=None):
-    mocker.patch.object(w, "get_config", return_value="https://wiki.protohaven.org")
     mocker.patch.object(w.airtable, "get_clearance_codes", return_value=CLEARANCE_CODES)
     mocker.patch.object(w.airtable, "get_all_class_templates", return_value=CLASSES)
     mocker.patch.object(
@@ -119,25 +118,17 @@ def _patch_common(mocker, instructors=None, report=None):
         return_value=instructors if instructors is not None else INSTRUCTORS,
     )
     mocker.patch.object(
-        w.airtable,
-        "get_tools",
-        return_value=[
-            {"fields": {"Tool Code": "LS1"}},
-            {"fields": {"Tool Code": "3D1"}},
-        ],
-    )
-    mocker.patch.object(
         w.wiki,
         "get_tool_docs_summary",
         return_value=report if report is not None else TOOL_DOCS_REPORT,
     )
     mocker.patch.object(
-        w.wiki,
-        "get_users",
-        return_value=[
-            {"id": 7, "email": "alice@example.com"},
-            {"id": 8, "email": "other@example.com"},
-        ],
+        w.neon,
+        "resolve_clearance_code_full",
+        side_effect=lambda code: {
+            "LS1": "LS1: Laser 1",
+            "3D1": "3D1: Prusa MK2s (Chopper)",
+        }.get(str(code).upper()),
     )
     mocker.patch.object(
         w.neon,
@@ -146,7 +137,6 @@ def _patch_common(mocker, instructors=None, report=None):
             Member.from_neon_search(
                 {
                     "Account ID": "111",
-                    "Email 1": "alice@example.com",
                     "Discord User": "alice_discord",
                 }
             )
@@ -160,13 +150,14 @@ def test_gen_instructor_approval_reminder(mocker, cli):
 
     got = cli("gen_instructor_approval_reminder", [])
 
-    # Only Alice (active, clearances with tool docs) is messaged; Carol's
-    # website clearance has no tool/wiki doc association and Bob is inactive.
+    # Only Alice (active, clearances with pending docs) is messaged; Carol's
+    # website clearance has no wiki docs and Bob is inactive.
     assert len(got) == 2
     assert got[0]["target"] == "alice@example.com"
     assert got[1]["target"] == "@alice_discord"
     assert all(
-        "Wiki documentation approvals for your classes" == m["subject"] for m in got
+        "Help Wanted: Wiki documentation approvals for your classes" == m["subject"]
+        for m in got
     )
     body = got[0]["body"]
     assert "Hi Alice," in body
@@ -176,8 +167,26 @@ def test_gen_instructor_approval_reminder(mocker, cli):
     assert "Tool tutorial: not yet approved (needs 1 of 2 approvals)" in body
     assert "Tool tutorial: not found on wiki" in body
     assert "You've helped approve 2 wiki pages so far" in body
+    assert "We need your help to review and approve documentation" in body
     assert "https://wiki.protohaven.org/approvals" in body
     assert got[0]["body"] == got[1]["body"]
+
+
+def test_gen_instructor_approval_reminder_no_helped(mocker, cli):
+    """The recognition line is omitted when the instructor hasn't helped yet"""
+    report = {
+        "by_code": {
+            "LS1": {
+                "clearance": [_state("https://wiki/c", approved=None, latest=1)],
+                "tool_tutorial": [_state("https://wiki/t", approved=None, latest=1)],
+            },
+        }
+    }
+    _patch_common(mocker, report=report)
+
+    got = cli("gen_instructor_approval_reminder", ["--filter=alice@example.com"])
+    assert len(got) == 2
+    assert "You've helped approve" not in got[0]["body"]
 
 
 def test_gen_instructor_approval_reminder_filters(mocker, cli):
@@ -192,8 +201,8 @@ def test_gen_instructor_approval_reminder_filters(mocker, cli):
     assert got[0]["target"] == "alice@example.com"
 
 
-def test_gen_instructor_approval_reminder_only_pending(mocker, cli):
-    """--only_pending skips instructors whose docs are all approved"""
+def test_gen_instructor_approval_reminder_skips_approved(mocker, cli):
+    """Instructors with nothing needing action are not messaged"""
     report = {
         "by_code": {
             "LS1": {
@@ -208,43 +217,41 @@ def test_gen_instructor_approval_reminder_only_pending(mocker, cli):
     }
     _patch_common(mocker, report=report)
 
-    got = cli("gen_instructor_approval_reminder", ["--only_pending"])
-    assert got == []
-
-    got = cli("gen_instructor_approval_reminder", ["--no-only_pending"])
-    assert len(got) == 2
+    assert cli("gen_instructor_approval_reminder", []) == []
 
 
-def test_gen_instructor_approval_reminder_inactive(mocker, cli):
-    """--no-require_active includes inactive instructors"""
+def test_gen_instructor_approval_reminder_skips_inactive(mocker, cli):
+    """Inactive instructors are never messaged, even with pending docs"""
     instructors = [
         {
             **INSTRUCTORS[1],
-            "classes": {},
-            "private_instruction": ["cc1"],
+            "active": False,
+            "private_instruction_codes": ["LS1"],
         }
     ]
-    _patch_common(mocker, instructors=instructors)
+    report = {
+        "by_code": {
+            "LS1": {
+                "clearance": [_state("https://wiki/c", approved=None, latest=1)],
+                "tool_tutorial": [_state("https://wiki/t", approved=None, latest=1)],
+            }
+        }
+    }
+    _patch_common(mocker, instructors=instructors, report=report)
 
     assert cli("gen_instructor_approval_reminder", []) == []
-    got = cli(
-        "gen_instructor_approval_reminder",
-        ["--no-require_active", "--filter=bob@example.com"],
-    )
-    assert len(got) == 1
-    assert got[0]["target"] == "bob@example.com"
 
 
 def test_build_docs_by_clearance_maps_tools_and_dedupes(mocker):
     """Tool codes resolve to clearance codes and duplicate pages are collapsed"""
     mocker.patch.object(
-        w.airtable,
-        "get_tools",
-        return_value=[
-            {"fields": {"Tool Code": "3D1"}},
-            {"fields": {"Tool Code": "3D2"}},
-            {"fields": {"Tool Code": "FRG3"}},
-        ],
+        w.neon,
+        "resolve_clearance_code_full",
+        side_effect=lambda code: {
+            "3D1": "3D1: Chopper",
+            "3D2": "3D2: Artoo",
+            "FRG3": "FRG: Forge",
+        }.get(str(code).upper()),
     )
     clearance_codes = [
         {"id": "cc1", "code": "3D1", "name": "3D1: Chopper"},
