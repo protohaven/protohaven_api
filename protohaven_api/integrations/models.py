@@ -33,6 +33,24 @@ ClearanceCodeShort = str  # e.g. "FRG". Prefix of ClearanceCodeFull
 ClearanceCodeFull = str  # e.g. "FRG: Forge". Comes from the Clearance Codes table
 
 
+def clearance_keys(value) -> set[str]:
+    """Return normalized comparison keys for a clearance-like string.
+
+    ``SBL: Sandblaster`` becomes ``{"sbl: sandblaster", "sbl", "sandblaster"}``
+    so class clearance fields, tool names, and Neon full clearance values can
+    all be matched without knowing the source format ahead of time.
+    """
+    value = re.sub(r"\s+", " ", str(value or "")).strip().lower()
+    if not value:
+        return set()
+    result = {value}
+    if ":" in value:
+        short, name = value.split(":", 1)
+        result.add(short.strip())
+        result.add(name.strip())
+    return result
+
+
 @dataclass
 class BookedUser:
     """A canonical format for Booked user data"""

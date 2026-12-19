@@ -9,7 +9,7 @@ from protohaven_api.config import safe_parse_datetime, tznow
 from protohaven_api.integrations import airtable, eventbrite
 from protohaven_api.integrations.data.warm_cache import WarmDict
 from protohaven_api.integrations.eventbrite import EventbriteID
-from protohaven_api.integrations.models import Attendee, Event
+from protohaven_api.integrations.models import Attendee, Event, clearance_keys
 
 
 def fetch_upcoming_events(
@@ -98,24 +98,6 @@ def _clearance_short(value):
     return re.sub(r"\d+$", "", value).strip().upper() or None
 
 
-def _clearance_keys(value):
-    """Return comparison keys for a clearance-like string.
-
-    ``SBL: Sandblaster`` becomes ``{"sbl: sandblaster", "sbl", "sandblaster"}``
-    so class clearance fields, tool names, and Neon full clearance values can
-    all be matched without knowing the source format ahead of time.
-    """
-    value = _norm(value)
-    if not value:
-        return set()
-    result = {value}
-    if ":" in value:
-        short, name = value.split(":", 1)
-        result.add(short.strip())
-        result.add(name.strip())
-    return result
-
-
 def _as_list(value):
     """Return `value` as a list of non-empty strings."""
     if value is None:
@@ -176,7 +158,7 @@ def _event_has_clearance(evt, member_clearance_keys):
         return False
     event_keys = set()
     for clearance in evt.clearances or []:
-        event_keys.update(_clearance_keys(clearance))
+        event_keys.update(clearance_keys(clearance))
     return bool(event_keys & member_clearance_keys)
 
 
@@ -337,7 +319,7 @@ class EventbriteCache(WarmDict):
         member_clearance_keys = set()
         cleared_areas = set()
         for clearance in clearances or []:
-            member_clearance_keys.update(_clearance_keys(clearance))
+            member_clearance_keys.update(clearance_keys(clearance))
             short = _clearance_short(clearance)
             if short:
                 cleared_areas.update(clearance_areas.get(short, set()))

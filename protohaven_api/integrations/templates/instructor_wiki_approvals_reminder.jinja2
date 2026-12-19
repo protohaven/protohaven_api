@@ -1,0 +1,21 @@
+{% if subject %}Help Wanted: Wiki documentation approvals for your classes{% else %}Hi {{ fname }},
+
+Here's the current state of wiki documentation for the clearances you provide:
+{% for c in clearances %}
+
+**{{ c.name }}**
+{% for d in c.docs %}
+- {{ d.label }}: {{ d.status }}{{ " - " ~ d.url if d.url else "" }}
+{% endfor %}
+{% endfor %}
+
+We need your help to review and approve documentation for these clearances. If you can, please review and push these documents towards approval at {{ approvals_url }}, so that members and volunteers can operate equipment safely and well.
+{% if helped %}
+
+You've helped approve {{ helped }} wiki page{{ '' if helped == 1 else 's' }} so far - thank you for helping keep the wiki up to date!
+{% endif %}
+
+Thanks!
+- Protohaven Automation
+{% if footer is defined %}{{ footer }}{% endif %}
+{% endif %}

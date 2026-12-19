@@ -131,6 +131,20 @@ def _specs():
             send_comms=True,
         ),
         JobSpec(
+            "instructor_approval_reminder",
+            "readonly",
+            jobs.readonly.test_instructor_approval_reminder,
+            "emxtrp0zxmm",
+            send_comms=False,
+        ),
+        JobSpec(
+            "instructor_wiki_changes_digest",
+            "readonly",
+            jobs.readonly.test_instructor_wiki_changes_digest,
+            "emxtrptxbmn",
+            send_comms=False,
+        ),
+        JobSpec(
             "phone_msgs",
             "asana_tasks",
             jobs.asana_tasks.test_phone_messages,

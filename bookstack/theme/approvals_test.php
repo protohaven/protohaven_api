@@ -483,4 +483,16 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
     echo "ALL TESTS PASS";
   });
 });
+
+
+function testApprovalStateWithNeonApprovers() {
+  $state = [
+    "approved_revision" => 1,
+    "approvals" => [1 => [10, 20], 2 => [30]],
+  ];
+  $got = approvalStateWithNeonApprovers($state, [10 => "111", 20 => "222"]);
+  assert_equal($got["approvals"], [1 => ["111", "222"], 2 => ["30"]], "Approver IDs mapped to Neon IDs with fallback");
+  assert_equal($state["approvals"], [1 => [10, 20], 2 => [30]], "Original state is not modified");
+}
+
 ?>
