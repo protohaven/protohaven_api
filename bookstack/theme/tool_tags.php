@@ -4,6 +4,7 @@ use BookStack\Theming\ThemeViews;
 use BookStack\Facades\Theme;
 use Illuminate\Routing\Router;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 // Tag names managed by the Maintenance Automation and Tool Association tabs.
@@ -150,107 +151,69 @@ function toolTagsCombineOptions($tools, $maint, $errors = []) {
   ];
 }
 
-/** Convert a raw HTTP status/body into our internal response shape. */
-function toolTagsDecodeHTTPResponse($status, $body) {
-  $status = (int) $status;
-  $body = is_string($body) ? $body : "";
-  if ($status !== 200) {
-    $detail = trim($body);
-    if (strlen($detail) > 200) {
-      $detail = substr($detail, 0, 200) . "...";
-    }
-    $error = "HTTP $status";
-    if ($detail !== "") {
-      $error .= ": $detail";
-    }
-    return ["status" => $status, "data" => null, "error" => $error];
+/**
+ * GET a JSON API path from the Protohaven API server.
+ * Returns [decoded data, error]; data is null when the request fails.
+ */
+function toolTagsAPIGetJSON($path) {
+  try {
+    $response = Http::acceptJson()
+      ->connectTimeout(5)
+      ->timeout(10)
+      ->get(toolTagsAPIURL($path))
+      ->throw();
+  } catch (Throwable $e) {
+    return [null, $e->getMessage()];
   }
-  $decoded = json_decode($body, true);
-  if (!is_array($decoded)) {
-    return ["status" => $status, "data" => null, "error" => "Invalid JSON response"];
+  $data = $response->json();
+  if (!is_array($data)) {
+    return [null, "Invalid JSON response from " . toolTagsAPIURL($path)];
   }
-  return ["status" => $status, "data" => $decoded, "error" => null];
-}
-
-/** GET a JSON API path from the Protohaven API server. */
-function toolTagsHTTPGetJSON($path) {
-  $url = toolTagsAPIURL($path);
-  // Tests replace the transport with a stub returning [status, body].
-  if (isset($GLOBALS["ph_tool_tags_http_get"]) && is_callable($GLOBALS["ph_tool_tags_http_get"])) {
-    $raw = call_user_func($GLOBALS["ph_tool_tags_http_get"], $url);
-    return toolTagsDecodeHTTPResponse($raw[0] ?? 0, $raw[1] ?? "");
-  }
-  if (!function_exists("curl_init")) {
-    return ["status" => 0, "data" => null, "error" => "PHP curl extension not available"];
-  }
-  $headers = ["Accept: application/json"];
-  $ch = curl_init($url);
-  curl_setopt_array($ch, [
-    CURLOPT_RETURNTRANSFER => true,
-    CURLOPT_CONNECTTIMEOUT => 5,
-    CURLOPT_TIMEOUT => 10,
-    CURLOPT_HTTPHEADER => $headers,
-  ]);
-  $body = curl_exec($ch);
-  $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-  $err = curl_error($ch);
-  curl_close($ch);
-  if ($body === false) {
-    return ["status" => 0, "data" => null, "error" => $err ?: "Request failed"];
-  }
-  return toolTagsDecodeHTTPResponse($status, $body);
+  return [$data, null];
 }
 
 /**
  * Fetch a JSON API path, caching successful responses for `$ttl` seconds.
- * Failures are never cached and return null; `$error` is populated with the
- * failure detail when a request fails.
+ * Returns [data, error]; failures are never cached.
  */
-function toolTagsCachedAPIGet($cache_key, $path, $ttl, $refresh = false, &$error = null) {
-  if (!$refresh && class_exists("\\Illuminate\\Support\\Facades\\Cache")) {
-    try {
-      $cached = Cache::get($cache_key);
-      if (is_array($cached)) {
-        return $cached;
-      }
-    } catch (Throwable $e) {
-      // Cache is an optimization; fall through to a live request.
+function toolTagsCachedAPIGet($cache_key, $path, $ttl, $refresh = false) {
+  if (!$refresh) {
+    $cached = Cache::get($cache_key);
+    if (is_array($cached)) {
+      return [$cached, null];
     }
   }
-  $response = toolTagsHTTPGetJSON($path);
-  if ($response["data"] === null) {
-    $error = (string) ($response["error"] ?? "unknown error");
+  [$data, $error] = toolTagsAPIGetJSON($path);
+  if ($data === null) {
     Log::info("toolTags: failed fetching $path: $error");
-    return null;
+    return [null, $error];
   }
-  if (class_exists("\\Illuminate\\Support\\Facades\\Cache")) {
-    try {
-      Cache::put($cache_key, $response["data"], $ttl);
-    } catch (Throwable $e) {
-      // Ignore cache write failures.
-    }
-  }
-  return $response["data"];
+  Cache::put($cache_key, $data, $ttl);
+  return [$data, null];
 }
 
 /** Options for the Maintenance Automation and Tool Association tabs. */
 function toolTagsFetchOptions($refresh = false) {
   $errors = [];
-  $error = null;
-  $tools = toolTagsCachedAPIGet("ph_tool_tags_tools", "/wiki/tool_codes", 3600, $refresh, $error);
-  if ($tools === null) {
-    $errors[] = "the tool list ($error)";
-  }
-  $error = null;
-  $maint = toolTagsCachedAPIGet("ph_tool_tags_maintenance", "/wiki/maintenance_options", 86400, $refresh, $error);
-  if ($maint === null) {
-    $errors[] = "maintenance options ($error)";
-  }
-  return toolTagsCombineOptions(
-    is_array($tools) ? $tools : [],
-    is_array($maint) ? $maint : [],
-    $errors
+  [$tools, $toolsError] = toolTagsCachedAPIGet(
+    "ph_tool_tags_tools",
+    "/wiki/tool_codes",
+    3600,
+    $refresh
   );
+  if ($tools === null) {
+    $errors[] = "the tool list ($toolsError)";
+  }
+  [$maint, $maintError] = toolTagsCachedAPIGet(
+    "ph_tool_tags_maintenance",
+    "/wiki/maintenance_options",
+    86400,
+    $refresh
+  );
+  if ($maint === null) {
+    $errors[] = "maintenance options ($maintError)";
+  }
+  return toolTagsCombineOptions($tools ?? [], $maint ?? [], $errors);
 }
 
 Theme::listen(ThemeEvents::THEME_REGISTER_VIEWS, function (ThemeViews $themeViews) {

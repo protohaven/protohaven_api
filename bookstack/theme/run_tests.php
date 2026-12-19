@@ -204,6 +204,37 @@ namespace Illuminate\Support\Facades {
             return true;
         }
     }
+
+    class Http
+    {
+        public static array $fakes = [];
+
+        /**
+         * Register fake responses keyed by URL pattern (supports `*` wildcards),
+         * mirroring Laravel's Http::fake(). Responses are `[status, body]`,
+         * a ProtohavenHttpResponse, or a callable receiving the URL.
+         */
+        public static function fake(array $responses = []): void
+        {
+            self::$fakes = [];
+            foreach ($responses as $pattern => $response) {
+                self::$fakes[$pattern] = is_callable($response)
+                    ? $response
+                    : \ProtohavenHttpPendingRequest::toResponse($response);
+            }
+        }
+
+        public static function match($pattern, $url)
+        {
+            $regex = "/^" . str_replace("\\*", ".*", preg_quote($pattern, "/")) . "$/";
+            return (bool) preg_match($regex, $url);
+        }
+
+        public static function __callStatic($method, $args)
+        {
+            return (new \ProtohavenHttpPendingRequest())->$method(...$args);
+        }
+    }
 }
 
 namespace {
@@ -228,6 +259,92 @@ namespace {
         public function status(): int
         {
             return $this->status;
+        }
+    }
+
+    class ProtohavenHttpResponse
+    {
+        public int $status;
+        public string $body;
+
+        public function __construct(int $status, string $body)
+        {
+            $this->status = $status;
+            $this->body = $body;
+        }
+
+        public function successful(): bool
+        {
+            return $this->status >= 200 && $this->status < 300;
+        }
+
+        public function status(): int
+        {
+            return $this->status;
+        }
+
+        public function body(): string
+        {
+            return $this->body;
+        }
+
+        public function json()
+        {
+            return json_decode($this->body, true);
+        }
+
+        public function throw()
+        {
+            if (!$this->successful()) {
+                throw new RuntimeException(
+                    "HTTP request returned status code {$this->status}: " . trim($this->body)
+                );
+            }
+            return $this;
+        }
+    }
+
+    class ProtohavenHttpPendingRequest
+    {
+        public static function toResponse($response): ProtohavenHttpResponse
+        {
+            if ($response instanceof ProtohavenHttpResponse) {
+                return $response;
+            }
+            $body = $response[1] ?? "";
+            return new ProtohavenHttpResponse(
+                (int) ($response[0] ?? 200),
+                is_string($body) ? $body : json_encode($body)
+            );
+        }
+
+        public function acceptJson()
+        {
+            return $this;
+        }
+
+        public function connectTimeout($seconds)
+        {
+            return $this;
+        }
+
+        public function timeout($seconds)
+        {
+            return $this;
+        }
+
+        public function get($url): ProtohavenHttpResponse
+        {
+            foreach (\Illuminate\Support\Facades\Http::$fakes as $pattern => $response) {
+                if (!\Illuminate\Support\Facades\Http::match($pattern, $url)) {
+                    continue;
+                }
+                if (is_callable($response)) {
+                    $response = $response($url);
+                }
+                return self::toResponse($response);
+            }
+            return new ProtohavenHttpResponse(404, "No fake HTTP response registered for $url");
         }
     }
 

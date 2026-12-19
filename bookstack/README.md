@@ -91,10 +91,11 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
     BookStack saves them as normal page tags.
   * Options come from the protohaven_api server (`/wiki/tool_codes` and
     `/wiki/maintenance_options`) via the theme's `/tool_tags/options` route,
-    which uses `PH_API_URL` (default `http://protohaven_api_flask:5000`) and
-    caches responses with Laravel's cache (1h for tools, 24h for maintenance
-    options). Failures are shown in the tabs with a retry button and are never
-    cached; `/tool_tags/options?refresh=1` forces a refresh.
+    which uses Laravel's `Http` client with `PH_API_URL` (default
+    `http://protohaven_api_flask:5000`) and caches responses with Laravel's
+    cache (1h for tools, 24h for maintenance options). Failures are shown in
+    the tabs with a retry button and are never cached;
+    `/tool_tags/options?refresh=1` forces a refresh.
 * `run_tests.php` runs the theme's PHP unit tests outside of BookStack
   (`php bookstack/theme/run_tests.php`, also run by pre-commit).
 

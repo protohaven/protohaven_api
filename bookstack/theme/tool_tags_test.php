@@ -81,22 +81,6 @@ function testToolTagsCombineOptions() {
   assert_contains($fallback["error"], "PH_API_URL", "error hints at configuration");
 }
 
-function testToolTagsDecodeHTTPResponse() {
-  $ok = toolTagsDecodeHTTPResponse(200, '{"levels":["tech_ready"]}');
-  assert_equal($ok["error"], null, "valid JSON has no error");
-  assert_equal($ok["data"]["levels"], ["tech_ready"], "valid JSON decoded");
-
-  $bad = toolTagsDecodeHTTPResponse(200, 'not json');
-  assert_equal($bad["data"], null, "invalid JSON yields no data");
-  assert_contains($bad["error"], "Invalid JSON", "invalid JSON reported");
-
-  $big = str_repeat("x", 300);
-  $err = toolTagsDecodeHTTPResponse(500, $big);
-  assert_contains($err["error"], "HTTP 500", "HTTP status reported");
-  assert_contains($err["error"], "...", "long error bodies are truncated");
-  assert_equal(strlen($err["error"]) < 230, true, "error body truncated to a sane length");
-}
-
 function testToolTagsViewRegistered() {
   $source = file_get_contents(__DIR__ . "/tool_tags.php");
   assert_contains(
@@ -129,22 +113,24 @@ function testToolTagsViewRegistered() {
 }
 
 function testToolTagsFetchOptions() {
-  $oldHook = $GLOBALS['ph_tool_tags_http_get'] ?? null;
   $calls = [];
-  $GLOBALS['ph_tool_tags_http_get'] = function ($url) use (&$calls) {
+  $responder = function ($url) use (&$calls) {
     $calls[] = $url;
-    if (strpos($url, '/wiki/tool_codes') !== false) {
-      return [200, json_encode([["code" => "ls1", "name" => "Laser Saw", "area" => "Shop"]])];
+    if (strpos($url, "/wiki/tool_codes") !== false) {
+      return [200, [["code" => "ls1", "name" => "Laser Saw", "area" => "Shop"]]];
     }
-    if (strpos($url, '/wiki/maintenance_options') !== false) {
-      return [200, json_encode(["levels" => ["tech_ready"], "sections" => ["Woodshop"]])];
+    if (strpos($url, "/wiki/maintenance_options") !== false) {
+      return [200, ["levels" => ["tech_ready"], "sections" => ["Woodshop"]]];
     }
     return [404, "not found"];
   };
+  \Illuminate\Support\Facades\Http::fake(["*" => $responder]);
   \Illuminate\Support\Facades\Cache::flush();
 
   $opts = toolTagsFetchOptions(true);
   assert_equal(count($calls), 2, "both API endpoints queried");
+  assert_contains($calls[0], "/wiki/tool_codes", "tool codes endpoint queried");
+  assert_contains($calls[1], "/wiki/maintenance_options", "maintenance options endpoint queried");
   assert_equal($opts["tools"][0]["code"], "LS1", "tool list normalized");
   assert_equal($opts["levels"], ["tech_ready"], "levels from API");
   assert_equal($opts["sections"], ["Woodshop"], "sections from API");
@@ -154,20 +140,33 @@ function testToolTagsFetchOptions() {
   assert_equal(count($calls), 2, "successful responses are cached");
   assert_equal($cached, $opts, "cached options match live options");
 
-  $GLOBALS['ph_tool_tags_http_get'] = function ($url) {
-    return [500, "db is on fire"];
-  };
   \Illuminate\Support\Facades\Cache::flush();
+  \Illuminate\Support\Facades\Http::fake(["*" => [500, "db is on fire"]]);
   $failed = toolTagsFetchOptions(true);
   assert_equal($failed["tools"], [], "no tools when the API fails");
   assert_equal($failed["levels"], toolTagsDefaultLevels(), "levels fall back when the API fails");
   assert_contains($failed["error"], "the tool list", "error names failed tool request");
-  assert_contains($failed["error"], "HTTP 500", "error includes HTTP status");
+  assert_contains($failed["error"], "status code 500", "error includes HTTP status");
+  assert_contains($failed["error"], "db is on fire", "error includes response body summary");
+
+  // Failures are never cached, so a later call recovers once the API does.
+  \Illuminate\Support\Facades\Http::fake(["*" => $responder]);
+  $recovered = toolTagsFetchOptions(false);
+  assert_equal($recovered["error"], null, "failed requests are not cached");
+  assert_equal($recovered["tools"][0]["code"], "LS1", "recovered call loads tools");
+}
+
+function testToolTagsFetchOptionsErrors() {
+  \Illuminate\Support\Facades\Cache::flush();
+  \Illuminate\Support\Facades\Http::fake(["*" => function ($url) {
+    throw new RuntimeException("cURL error 6: Could not resolve host");
+  }]);
+  $transport = toolTagsFetchOptions(true);
+  assert_contains($transport["error"], "Could not resolve host", "transport errors are surfaced");
 
   \Illuminate\Support\Facades\Cache::flush();
-  if ($oldHook === null) {
-    unset($GLOBALS['ph_tool_tags_http_get']);
-  } else {
-    $GLOBALS['ph_tool_tags_http_get'] = $oldHook;
-  }
+  \Illuminate\Support\Facades\Http::fake(["*" => [200, "not json"]]);
+  $invalid = toolTagsFetchOptions(true);
+  assert_contains($invalid["error"], "Invalid JSON", "invalid JSON is reported");
+  assert_contains($invalid["error"], "PH_API_URL", "error hints at configuration");
 }
