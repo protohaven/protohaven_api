@@ -48,6 +48,10 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
     comments change (via the `ACTIVITY_LOGGED` theme event), so hand-written
     approval comments and page edits show up right away.
   * See https://wiki.protohaven.org/approvals for pages awaiting approval.
+  * The instructor dashboard (`/instructor`) shows a reminder callout when the
+    clearance docs or tool tutorials covering an instructor's class and private
+    instruction clearances are missing, duplicated or awaiting approval, linking
+    to `/approvals`. See `protohaven_api/automation/instructor_docs.py`.
   * The "Wiki Approver" BookStack role is synced from Neon at login
     (`oidc_roles.php`): it's granted to the Instructor, Shop Tech Lead,
     Education Lead, Maintenance Crew, Board Member and Staff Neon roles, and is

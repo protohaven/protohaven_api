@@ -357,6 +357,8 @@ wyze:
 bookstack:
   api_key: ${PH_BOOKSTACK_API_KEY}
   base_url: ${PH_BOOKSTACK_URL}
+  # Member-facing wiki URL, used for links sent to or shown to members
+  public_url: ${PH_BOOKSTACK_PUBLIC_URL}
   maintenance:
     books:
     - "maintenance-tech-ready"

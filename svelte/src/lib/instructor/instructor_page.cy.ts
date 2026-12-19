@@ -1,6 +1,15 @@
 import Page from '../../routes/instructor/+page.svelte';
 
-function mountInstructorPage(profile: Record<string, unknown>, roles: string[] = []) {
+function mountInstructorPage(
+	profile: Record<string, unknown>,
+	roles: string[] = [],
+	wikiDocs: Record<string, unknown> = {
+		issues: [],
+		counts: { missing: 0, duplicate: 0, needs_approval: 0 },
+		total_issues: 0,
+		approvals_url: 'https://wiki.protohaven.org/approvals'
+	}
+) {
 	cy.clearLocalStorage();
 	cy.intercept('GET', '**/whoami', {
 		body: { fullname: 'Ada Lovelace', email: 'ada@example.com', roles }
@@ -26,6 +35,7 @@ function mountInstructorPage(profile: Record<string, unknown>, roles: string[] =
 	cy.intercept('GET', '**/instructor/class_details*', {
 		body: { schedule: [] }
 	}).as('classDetails');
+	cy.intercept('GET', '**/instructor/wiki_docs*', { body: wikiDocs }).as('wikiDocs');
 	cy.intercept('GET', '**/instructor/private_instruction*', {
 		body: {
 			options: [
@@ -124,6 +134,42 @@ describe('instructor dashboard', () => {
 		cy.contains('Metal Chopsaw').should('be.visible');
 		cy.contains('student@example.com').should('be.visible');
 		cy.contains('span.badge.bg-success', 'Volunteered').should('be.visible');
+	});
+
+	it('shows wiki documentation reminders linking to wiki approvals', () => {
+		mountInstructorPage({ email: 'ada@example.com' }, [], {
+			clearances: ['LS'],
+			issues: [
+				{
+					code: 'LS',
+					name: 'LS: Laser',
+					kind: 'tool_tutorial',
+					label: 'Tool tutorial',
+					category: 'needs_approval',
+					message: 'not yet approved (1 of 2 approvals given)',
+					url: 'https://wiki.protohaven.org/books/tool-guides/page/laser'
+				}
+			],
+			counts: { missing: 0, duplicate: 0, needs_approval: 1 },
+			total_issues: 1,
+			approvals_url: 'https://wiki.protohaven.org/approvals'
+		});
+
+		cy.wait('@wikiDocs');
+		cy.get('.wiki-docs-callout').should('be.visible').and('contain', '1 doc needs approval');
+		cy.get('.wiki-docs-link')
+			.should('be.visible')
+			.and('have.attr', 'href', 'https://wiki.protohaven.org/approvals');
+
+		// The reminder follows the instructor across dashboard tabs
+		cy.contains('a', 'Logged Hours').click();
+		cy.get('.wiki-docs-callout').should('be.visible');
+	});
+
+	it('hides the wiki documentation reminder when nothing needs attention', () => {
+		mountInstructorPage({ email: 'ada@example.com' }, []);
+		cy.wait('@wikiDocs');
+		cy.get('.wiki-docs-callout').should('not.exist');
 	});
 
 	it('shows a standalone link to submit a private instruction log', () => {

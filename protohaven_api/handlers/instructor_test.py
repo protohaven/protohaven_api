@@ -1464,3 +1464,45 @@ def test_edu_lead_run_post_classes(lead_client, mocker):
         "job_links": ["https://cron.example/#JobDetails?id=j1"],
     }
     client.run_event.assert_called_once_with("evt_post_classes", None, {})
+
+
+def test_instructor_wiki_docs_from_session(mocker, inst_client):
+    """Instructors can fetch the wiki doc state for their own clearances."""
+    mocker.patch.object(
+        instructor.instructor_docs,
+        "build_instructor_doc_state",
+        return_value={"total_issues": 1, "issues": []},
+    )
+    response = inst_client.get("/instructor/wiki_docs")
+    assert response.status_code == 200
+    assert response.json == {"total_issues": 1, "issues": []}
+    instructor.instructor_docs.build_instructor_doc_state.assert_called_once_with(
+        "foo@bar.com"
+    )
+
+
+def test_instructor_wiki_docs_impersonation(mocker, inst_client):
+    """Admins and leads may ask for another instructor's wiki doc state"""
+    rbac.set_rbac(True)
+    mocker.patch.object(rbac, "get_roles", return_value=[rbac.Role.INSTRUCTOR["name"]])
+    mocker.patch.object(
+        instructor.instructor_docs, "build_instructor_doc_state", return_value={}
+    )
+
+    response = inst_client.get("/instructor/wiki_docs?email=other@b.com")
+    assert response.status == "401 UNAUTHORIZED"
+
+    response = inst_client.get("/instructor/wiki_docs?email=foo@bar.com")
+    assert response.status == "200 OK"
+
+    mocker.patch.object(rbac, "get_roles", return_value=[rbac.Role.STAFF["name"]])
+    response = inst_client.get("/instructor/wiki_docs?email=other@b.com")
+    assert response.status == "200 OK"
+    instructor.instructor_docs.build_instructor_doc_state.assert_called_with(
+        "other@b.com"
+    )
+
+
+def test_instructor_wiki_docs_requires_login(client):
+    """Logged out requests are rejected"""
+    assert client.get("/instructor/wiki_docs").status_code in (401, 302)
