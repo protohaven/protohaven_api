@@ -176,6 +176,34 @@ namespace Illuminate\Support\Facades {
             return new \ProtohavenTestResponse(302);
         }
     }
+
+    class Cache
+    {
+        public static array $store = [];
+
+        public static function get($key, $default = null)
+        {
+            return self::$store[$key] ?? $default;
+        }
+
+        public static function put($key, $value, $ttl = null)
+        {
+            self::$store[$key] = $value;
+            return true;
+        }
+
+        public static function forget($key)
+        {
+            unset(self::$store[$key]);
+            return true;
+        }
+
+        public static function flush()
+        {
+            self::$store = [];
+            return true;
+        }
+    }
 }
 
 namespace {

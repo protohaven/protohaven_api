@@ -790,6 +790,26 @@ def get_tools():
     return get_all_records("tools_and_equipment", "tools")
 
 
+def get_tool_code_options() -> list[dict[str, str]]:
+    """Return tools with their codes for choosing `tool_code` wiki tags.
+
+    Codes are normalized to upper case and de-duplicated, and entries without
+    a tool code are skipped. Results are sorted by tool name then code.
+    """
+    result = []
+    seen = set()
+    for row in get_tools():
+        fields = row.get("fields") or {}
+        code = _tool_code(fields.get("Tool Code") or fields.get("Tool_Code"))
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        name = str(fields.get("Tool Name") or fields.get("Name") or "").strip()
+        area = _first_area(fields.get("Name (from Shop Area)") or fields.get("Areas"))
+        result.append({"code": code, "name": name, "area": area or ""})
+    return sorted(result, key=lambda t: (t["name"].lower(), t["code"]))
+
+
 @dataclass
 class RecertConfig:  # pylint: disable=too-few-public-methods, too-many-instance-attributes
     """All metadata used to inform whether or not a member's clearance should undergo

@@ -56,6 +56,10 @@ services:
       # admin user to the neon CRM email of the user you want to have admin permissions.
       # Stop the service, re-add the APP_THEME env var, and start it up again.
       - APP_THEME=protohaven
+      # Base URL of the protohaven_api server. The theme's Maintenance Automation
+      # and Tool Association editor tabs use it to load maintenance options and
+      # the Airtable tool list (see theme/tool_tags.php).
+      - PH_API_URL=http://protohaven_api_flask:5000
 
 networks:
   protohaven_api:
