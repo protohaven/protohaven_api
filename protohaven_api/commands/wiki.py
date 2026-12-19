@@ -18,6 +18,13 @@ DOC_KINDS = (
 )
 
 
+def _parse_filter(value: str | None) -> set[str] | None:
+    """Parse a CSV filter of instructor emails or Neon IDs."""
+    if not value:
+        return None
+    return {f.strip().lower() for f in value.split(",") if f.strip()}
+
+
 def _clearance_code_lookup(clearance_codes: list[dict]) -> dict[str, str]:
     """Map normalized clearance names/codes to their canonical short codes."""
     lookup: dict[str, str] = {}
@@ -114,27 +121,30 @@ def _merge_doc_states(docs: dict[str, list[dict]], report: dict) -> None:
                     seen.add(url)
 
 
+def _resolve_tool_clearance(
+    tool_code: str, lookup: dict[str, str], code_set: set[str]
+) -> str | None:
+    """Map a wiki tool code to a known clearance code, or None."""
+    code = _resolve_clearance(tool_code, lookup)
+    if not code:
+        full_code = neon.resolve_clearance_code_full(tool_code)
+        if full_code:
+            code = full_code.split(":", 1)[0].strip().upper()
+    return code if code in code_set else None
+
+
 def build_docs_by_clearance(
     clearance_codes: list[dict], docs_by_code: dict
 ) -> dict[str, dict[str, list[dict]]]:
-    """Map clearance codes to the wiki clearance/tutorial pages covering them.
-
-    Uses Neon's clearance code resolution to map tool codes in the wiki report
-    back to their clearance codes.
-    """
+    """Map clearance codes to the wiki clearance/tutorial pages covering them."""
     code_set = {
         str(c.get("code")).strip().upper() for c in clearance_codes if c.get("code")
     }
     lookup = _clearance_code_lookup(clearance_codes)
     result: dict[str, dict[str, list[dict]]] = {}
     for tool_code, report in docs_by_code.items():
-        code = _resolve_clearance(tool_code, lookup)
+        code = _resolve_tool_clearance(tool_code, lookup, code_set)
         if not code:
-            full_code = neon.resolve_clearance_code_full(tool_code)
-            if not full_code:
-                continue
-            code = full_code.split(":", 1)[0].strip().upper()
-        if code not in code_set:
             continue
         docs = result.setdefault(code, {kind: [] for kind, _ in DOC_KINDS})
         _merge_doc_states(docs, report)
@@ -228,6 +238,72 @@ def _build_clearance_payload(
     return payload, needs_action
 
 
+def build_change_digest(  # pylint: disable=too-many-locals
+    changes: list[dict],
+    clearances: set[str],
+    clearance_meta: dict[str, dict],
+    lookup: dict[str, str],
+    code_set: set[str],
+) -> list[dict]:
+    """Group relevant wiki page changes by area, then by clearance/tool name."""
+    areas: dict[str, dict[str, dict]] = {}
+    kind_labels = dict(DOC_KINDS)
+    for change in changes:
+        kind = change.get("kind")
+        if kind not in kind_labels:
+            continue
+        codes = {
+            code
+            for tool_code in change.get("tool_codes") or []
+            if (code := _resolve_tool_clearance(tool_code, lookup, code_set))
+            in clearances
+        }
+        if not codes:
+            continue
+        events = []
+        for rev in change.get("revisions") or []:
+            events.append(
+                f"New revision #{rev.get('revision')} "
+                f"by {rev.get('author') or 'unknown'}"
+            )
+        for approval in change.get("approvals") or []:
+            rev = approval.get("revision")
+            target = (
+                "all revisions"
+                if str(rev).strip().lower() == "all"
+                else f"revision #{rev}"
+            )
+            events.append(
+                f"New approval of {target} "
+                f"by {approval.get('approver') or 'unknown'}"
+            )
+        if not events:
+            continue
+        entry = {
+            "kind": kind,
+            "label": kind_labels[kind],
+            "page_name": str(change.get("name") or ""),
+            "url": change.get("url") or "",
+            "events": events,
+        }
+        for code in codes:
+            meta = clearance_meta.get(code) or {}
+            area = str(meta.get("area") or "Uncategorized")
+            name = str(meta.get("name") or code)
+            tools = areas.setdefault(area, {})
+            tool = tools.setdefault(code, {"name": name, "changes": []})
+            if entry not in tool["changes"]:
+                tool["changes"].append(entry)
+
+    return [
+        {
+            "name": area,
+            "tools": sorted(tools.values(), key=lambda tool: str(tool["name"]).lower()),
+        }
+        for area, tools in sorted(areas.items())
+    ]
+
+
 def _discord_users_by_neon_id() -> dict[str, str]:
     """Map Neon IDs to associated Discord usernames."""
     return {
@@ -256,11 +332,7 @@ class Commands:  # pylint: disable=too-few-public-methods
         """Stage emails and Discord DMs to instructors summarizing the approval
         state of clearance and tool tutorial documentation for the clearances
         they provide, and encouraging them to approve pages on the wiki."""
-        filt = (
-            {f.strip().lower() for f in args.filter.split(",") if f.strip()}
-            if args.filter
-            else None
-        )
+        filt = _parse_filter(args.filter)
 
         clearance_codes = airtable.get_clearance_codes()
         clearance_meta = {
@@ -313,6 +385,85 @@ class Commands:  # pylint: disable=too-few-public-methods
                 msgs.append(
                     Msg.tmpl(
                         "instructor_wiki_approvals_reminder",
+                        target=f"@{discord_user}",
+                        **tmpl_kwargs,
+                    )
+                )
+
+        log.info(f"Staged {len(msgs)} message(s) for {num_instructors} instructor(s)")
+        print_yaml(msgs)
+
+    @command(
+        arg(
+            "--back-days",
+            help="Number of days of wiki changes to include",
+            type=int,
+            default=7,
+        ),
+        arg(
+            "--filter",
+            help="CSV of instructor emails or Neon IDs to restrict to",
+            type=str,
+            default=None,
+        ),
+    )
+    def gen_instructor_wiki_changes_digest(  # pylint: disable=too-many-locals
+        self, args, _
+    ):
+        """Stage individual emails and Discord DMs summarizing recent wiki
+        revisions and approvals for each instructor's clearances."""
+        filt = _parse_filter(args.filter)
+        back_days = max(1, int(args.back_days))
+        clearance_codes = airtable.get_clearance_codes()
+        clearance_meta = {
+            str(c["code"]).strip().upper(): c for c in clearance_codes if c.get("code")
+        }
+        lookup = _clearance_code_lookup(clearance_codes)
+        code_set = set(clearance_meta)
+        instructors = build_instructor_clearances(clearance_codes)
+        changes = (wiki.get_tool_docs_changes(back_days) or {}).get("changes") or []
+        discord_users = _discord_users_by_neon_id()
+
+        msgs = []
+        num_instructors = 0
+        for inst in instructors:
+            email = inst["email"]
+            neon_id = inst["neon_id"] or ""
+            if filt and email not in filt and neon_id.lower() not in filt:
+                continue
+
+            areas = build_change_digest(
+                changes,
+                inst["clearances"],
+                clearance_meta,
+                lookup,
+                code_set,
+            )
+            if not areas:
+                log.info(f"No relevant wiki changes for {email}; skipping")
+                continue
+
+            name = inst["name"]
+            tmpl_kwargs = {
+                "name": name,
+                "fname": name.split()[0] if name else "there",
+                "areas": areas,
+                "back_days": back_days,
+                "approvals_url": APPROVALS_URL,
+            }
+            num_instructors += 1
+            msgs.append(
+                Msg.tmpl(
+                    "instructor_wiki_changes_digest",
+                    target=email,
+                    **tmpl_kwargs,
+                )
+            )
+            discord_user = discord_users.get(neon_id)
+            if discord_user:
+                msgs.append(
+                    Msg.tmpl(
+                        "instructor_wiki_changes_digest",
                         target=f"@{discord_user}",
                         **tmpl_kwargs,
                     )

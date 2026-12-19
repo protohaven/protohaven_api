@@ -536,6 +536,36 @@ TESTED_TEMPLATES = [
         },
     ),
     (
+        "instructor_wiki_changes_digest",
+        {
+            "fname": "Firstname",
+            "back_days": 7,
+            "approvals_url": "https://wiki.protohaven.org/approvals",
+            "areas": [
+                {
+                    "name": "Laser",
+                    "tools": [
+                        {
+                            "name": "LS1: Laser 1",
+                            "changes": [
+                                {
+                                    "kind": "clearance",
+                                    "label": "Clearance documentation",
+                                    "page_name": "Laser 1",
+                                    "url": "https://wiki.protohaven.org/books/clearances/page/l1",
+                                    "events": [
+                                        "New revision #2 by Alice",
+                                        "New approval of revision #2 by Bob",
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        },
+    ),
+    (
         "instructors_new_classes",
         {
             "classes": [
@@ -822,6 +852,7 @@ HASHES = {
     "instructor_low_attendance": "e7b4548a7a3f7fc2",  # pragma: allowlist secret
     "instructor_schedule_classes": "0789d68e076c2770",  # pragma: allowlist secret
     "instructor_wiki_approvals_reminder": "78ab5eca38da4e85",  # pragma: allowlist secret
+    "instructor_wiki_changes_digest": "7c0ed712b8c09adb",  # pragma: allowlist secret
     "instructors_new_classes": "43f58a36632acefb",  # pragma: allowlist secret
     "member_recert_update": "ca7964a8b68ee4be",  # pragma: allowlist secret
     "membership_activated": "8a27b2ff8900b48b",  # pragma: allowlist secret

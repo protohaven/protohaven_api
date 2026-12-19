@@ -61,14 +61,38 @@ function currentUserId() {
  * consumed by the API use Neon IDs so callers can match instructors without
  * making a separate BookStack users API request.
  */
-function approvalNeonIDMap() {
+function bookstackUserInfoMap() {
   $result = array();
   foreach (User::query()->get() as $u) {
-    if (!empty($u->external_auth_id)) {
-      $result[(int) $u->id] = (string) $u->external_auth_id;
+    $result[(int) $u->id] = array(
+      "name" => (string) ($u->name ?? $u->email ?? ""),
+      "neon_id" => !empty($u->external_auth_id) ? (string) $u->external_auth_id : null,
+    );
+  }
+  return $result;
+}
+
+function approvalNeonIDMap() {
+  $result = array();
+  foreach (bookstackUserInfoMap() as $id => $user) {
+    if (!empty($user["neon_id"])) {
+      $result[$id] = $user["neon_id"];
     }
   }
   return $result;
+}
+
+/** Return an epoch timestamp from a BookStack model's date fields. */
+function bookstackModelTimestamp($model) {
+  $t = $model->updated_at ?? $model->created_at ?? null;
+  if (is_null($t)) {
+    return null;
+  }
+  if (is_object($t) && isset($t->timestamp)) {
+    return (int) $t->timestamp;
+  }
+  $ts = strtotime((string) $t);
+  return $ts === false ? null : $ts;
 }
 
 /**

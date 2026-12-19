@@ -16,9 +16,19 @@ def fixture_cli(capsys):
 
 
 CLEARANCE_CODES = [
-    {"id": "cc1", "code": "LS1", "name": "LS1: Laser 1"},
-    {"id": "cc2", "code": "3D1", "name": "3D1: Prusa MK2s (Chopper)"},
-    {"id": "cc3", "code": "WEB", "name": "WEB: Website and Applications"},
+    {"id": "cc1", "code": "LS1", "name": "LS1: Laser 1", "area": "Laser"},
+    {
+        "id": "cc2",
+        "code": "3D1",
+        "name": "3D1: Prusa MK2s (Chopper)",
+        "area": "3D Printing",
+    },
+    {
+        "id": "cc3",
+        "code": "WEB",
+        "name": "WEB: Website and Applications",
+        "area": "Website",
+    },
 ]
 
 CLASSES = [
@@ -109,7 +119,8 @@ TOOL_DOCS_REPORT = {
 }
 
 
-def _patch_common(mocker, instructors=None, report=None):
+def _patch_common(mocker, instructors=None, report=None, changes=None):
+    """Patch common wiki/Airtable/Neon dependencies; returns changes mock"""
     mocker.patch.object(w.airtable, "get_clearance_codes", return_value=CLEARANCE_CODES)
     mocker.patch.object(w.airtable, "get_all_class_templates", return_value=CLASSES)
     mocker.patch.object(
@@ -130,6 +141,11 @@ def _patch_common(mocker, instructors=None, report=None):
             "3D1": "3D1: Prusa MK2s (Chopper)",
         }.get(str(code).upper()),
     )
+    changes_mock = mocker.patch.object(
+        w.wiki,
+        "get_tool_docs_changes",
+        return_value={"changes": changes if changes is not None else []},
+    )
     mocker.patch.object(
         w.neon,
         "search_members_with_discord_association",
@@ -142,6 +158,7 @@ def _patch_common(mocker, instructors=None, report=None):
             )
         ],
     )
+    return changes_mock
 
 
 def test_gen_instructor_approval_reminder(mocker, cli):
@@ -334,3 +351,156 @@ def test_count_approvals_by_user_dedupes_pages():
 def test_describe_doc_state(state, expected_status, expected_action):
     """Doc approval states are summarized clearly"""
     assert w.describe_doc_state(state) == (expected_status, expected_action)
+
+
+CHANGES = [
+    {
+        "page_id": 1,
+        "name": "Laser 1",
+        "url": "https://wiki.protohaven.org/books/clearances/page/laser-1",
+        "kind": "clearance",
+        "tool_codes": ["LS1"],
+        "revisions": [
+            {
+                "revision": 2,
+                "author": "Alice Anderson",
+                "author_neon_id": "111",
+                "timestamp": 100,
+            }
+        ],
+        "approvals": [
+            {
+                "revision": 2,
+                "approver": "Bob Brown",
+                "approver_neon_id": "222",
+                "timestamp": 101,
+            }
+        ],
+    },
+    {
+        "page_id": 2,
+        "name": "3D Printer Tutorial",
+        "url": "https://wiki.protohaven.org/books/tool-guides/page/3d-printer",
+        "kind": "tool_tutorial",
+        "tool_codes": ["3D1"],
+        "revisions": [],
+        "approvals": [
+            {
+                "revision": "all",
+                "approver": "Carol Clark",
+                "approver_neon_id": "333",
+                "timestamp": 102,
+            }
+        ],
+    },
+]
+
+
+def test_gen_instructor_wiki_changes_digest(mocker, cli):
+    """Instructors get individual digests of changes for their clearances"""
+    changes_mock = _patch_common(mocker, changes=CHANGES)
+
+    got = cli("gen_instructor_wiki_changes_digest", ["--back-days", "14"])
+
+    changes_mock.assert_called_once_with(14)
+    assert len(got) == 2
+    assert got[0]["target"] == "alice@example.com"
+    assert got[1]["target"] == "@alice_discord"
+    assert got[0]["subject"] == (
+        "Wiki documentation changes for your classes (last 14 days)"
+    )
+    body = got[0]["body"]
+    assert "Hi Alice," in body
+    assert body.index("**3D Printing**") < body.index("**Laser**")
+    assert "*3D1: Prusa MK2s (Chopper)*" in body
+    assert "*LS1: Laser 1*" in body
+    assert "Tool tutorial: 3D Printer Tutorial" in body
+    assert "New approval of all revisions by Carol Clark" in body
+    assert "Clearance documentation: Laser 1" in body
+    assert "New revision #2 by Alice Anderson" in body
+    assert "New approval of revision #2 by Bob Brown" in body
+    assert "https://wiki.protohaven.org/approvals" in body
+    assert got[0]["body"] == got[1]["body"]
+
+
+def test_gen_instructor_wiki_changes_digest_filter(mocker, cli):
+    """--filter restricts the digest to matching instructors"""
+    _patch_common(mocker, changes=CHANGES)
+
+    assert (
+        cli(
+            "gen_instructor_wiki_changes_digest",
+            ["--back-days", "7", "--filter=carol@example.com"],
+        )
+        == []
+    )
+    got = cli(
+        "gen_instructor_wiki_changes_digest",
+        ["--back-days", "7", "--filter=111"],
+    )
+    assert len(got) == 2
+    assert got[0]["target"] == "alice@example.com"
+
+
+def test_build_change_digest_groups_by_area_and_tool():
+    """Change digest payload groups by area then tool and ignores unrelated pages"""
+    clearance_codes = [
+        {"id": "cc1", "code": "LS1", "name": "LS1: Laser 1", "area": "Laser"},
+        {"id": "cc2", "code": "3D1", "name": "3D1: Chopper", "area": "3D Printing"},
+        {"id": "cc3", "code": "WEB", "name": "WEB: Website", "area": "Website"},
+    ]
+    lookup = w._clearance_code_lookup(  # pylint: disable=protected-access
+        clearance_codes
+    )
+    meta = {c["code"]: c for c in clearance_codes}
+    changes = [
+        {
+            "name": "Laser doc",
+            "url": "https://wiki/laser",
+            "kind": "clearance",
+            "tool_codes": ["LS1"],
+            "revisions": [{"revision": 3, "author": "Ada"}],
+            "approvals": [],
+        },
+        {
+            "name": "3D doc",
+            "url": "https://wiki/3d",
+            "kind": "tool_tutorial",
+            "tool_codes": ["3D1", "LS1"],
+            "revisions": [],
+            "approvals": [{"revision": 1, "approver": "Grace"}],
+        },
+        {
+            "name": "Website doc",
+            "url": "https://wiki/web",
+            "kind": "tool_tutorial",
+            "tool_codes": ["WEB"],
+            "revisions": [{"revision": 1, "author": "Someone"}],
+            "approvals": [],
+        },
+        {
+            "name": "Other doc",
+            "url": "https://wiki/other",
+            "kind": "other",
+            "tool_codes": ["LS1"],
+            "revisions": [{"revision": 1, "author": "Someone"}],
+            "approvals": [],
+        },
+    ]
+
+    areas = w.build_change_digest(
+        changes,
+        {"LS1", "3D1"},
+        meta,
+        lookup,
+        set(meta),
+    )
+
+    assert [a["name"] for a in areas] == ["3D Printing", "Laser"]
+    laser_tools = areas[1]["tools"]
+    assert [t["name"] for t in laser_tools] == ["LS1: Laser 1"]
+    laser_changes = laser_tools[0]["changes"]
+    assert [c["page_name"] for c in laser_changes] == ["Laser doc", "3D doc"]
+    assert laser_changes[0]["events"] == ["New revision #3 by Ada"]
+    assert laser_changes[1]["label"] == "Tool tutorial"
+    assert laser_changes[1]["events"] == ["New approval of revision #1 by Grace"]

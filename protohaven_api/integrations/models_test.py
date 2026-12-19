@@ -1,5 +1,7 @@
 """Various objects representing physical and digital entities."""
 
+# pylint: disable=too-many-lines
+
 import datetime
 import json
 from collections import namedtuple
@@ -992,3 +994,24 @@ def test_member_nfc_token_ids_invalid_json(mocker):
 def test_membership_without_end_date_is_not_lapsed():
     """Open-ended memberships should compare safely with tz-aware now."""
     assert not Membership().is_lapsed(d(0))
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        (None, set()),
+        ("", set()),
+        ("   ", set()),
+        ("SBL", {"sbl"}),
+        ("SBL: Sandblaster", {"sbl: sandblaster", "sbl", "sandblaster"}),
+        (
+            "  sbl  :  Sand   Blaster ",
+            {"sbl : sand blaster", "sbl", "sand blaster"},
+        ),
+        ("LS1: Laser 1", {"ls1: laser 1", "ls1", "laser 1"}),
+        (123, {"123"}),
+    ],
+)
+def test_clearance_keys(value, expected):
+    """Clearance keys normalize values and expose short/full variants"""
+    assert models.clearance_keys(value) == expected
