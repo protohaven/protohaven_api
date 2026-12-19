@@ -9,10 +9,10 @@ duplicated, or still awaiting approval.
 """
 
 import logging
-import re
 
 from protohaven_api.config import get_config
 from protohaven_api.integrations import airtable, neon, wiki
+from protohaven_api.integrations.models import clearance_keys
 
 log = logging.getLogger("automation.instructor_docs")
 
@@ -33,33 +33,6 @@ NEEDS_APPROVAL = "needs_approval"
 ISSUE_CATEGORIES = (MISSING, DUPLICATE, NEEDS_APPROVAL)
 
 
-def _csv_list(value) -> list[str]:
-    """Return a list of trimmed values from a list or comma-separated string."""
-    if isinstance(value, str):
-        return [v.strip() for v in value.split(",") if v.strip()]
-    if isinstance(value, (list, tuple)):
-        return [str(v).strip() for v in value if str(v).strip()]
-    return []
-
-
-def _clearance_keys(value) -> set[str]:
-    """Return normalized comparison keys for a clearance-like string.
-
-    ``SBL: Sandblaster`` becomes ``{"sbl: sandblaster", "sbl", "sandblaster"}``
-    so wiki tool codes, class clearance fields and clearance code tables all
-    match regardless of which form they're stored in.
-    """
-    value = re.sub(r"\s+", " ", str(value or "")).strip().lower()
-    if not value:
-        return set()
-    result = {value}
-    if ":" in value:
-        short, name = value.split(":", 1)
-        result.add(short.strip())
-        result.add(name.strip())
-    return result
-
-
 def clearance_code_lookup(clearance_codes: list[dict]) -> dict[str, str]:
     """Map normalized clearance names/codes to their canonical short codes."""
     lookup: dict[str, str] = {}
@@ -67,14 +40,14 @@ def clearance_code_lookup(clearance_codes: list[dict]) -> dict[str, str]:
         code = str(row.get("code") or "").strip().upper()
         if not code:
             continue
-        for key in _clearance_keys(row.get("name")) | _clearance_keys(code):
+        for key in clearance_keys(row.get("name")) | clearance_keys(code):
             lookup.setdefault(key, code)
     return lookup
 
 
 def resolve_clearance(value, lookup: dict[str, str]) -> str | None:
     """Resolve a clearance name/code to its canonical short code."""
-    return next((lookup[key] for key in _clearance_keys(value) if key in lookup), None)
+    return next((lookup[key] for key in clearance_keys(value) if key in lookup), None)
 
 
 def resolve_tool_clearance(
@@ -256,12 +229,12 @@ def instructor_clearances(email: str, clearance_codes: list[dict]) -> set[str]:
         for cls in airtable.get_all_class_templates(raw=False):
             if str(cls.class_id) not in class_ids:
                 continue
-            for raw in _csv_list(cls.clearances):
+            for raw in airtable.csv_list(cls.clearances):
                 code = resolve_tool_clearance(raw, lookup, code_set)
                 if code:
                     codes.add(code)
     for field in ("private_instruction_codes", "private_instruction_names"):
-        for raw in _csv_list(caps.get(field)):
+        for raw in airtable.csv_list(caps.get(field)):
             code = resolve_tool_clearance(raw, lookup, code_set)
             if code:
                 codes.add(code)
