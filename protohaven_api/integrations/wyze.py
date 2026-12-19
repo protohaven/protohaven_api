@@ -2,13 +2,13 @@
 
 import logging
 import random
-import threading
 import time
 
 import requests
 
 from protohaven_api.config import get_config
 from protohaven_api.integrations.data.connector import get as get_connector
+from protohaven_api.integrations.data.warm_cache import TTLCache
 
 log = logging.getLogger("integrations.wyze")
 
@@ -16,38 +16,7 @@ WYZE_RETRYABLE_STATUSES = (429, 500, 502, 503, 504)
 WYZE_CACHE_TTL_SEC = float(get_config("wyze/cache_ttl_sec", 30.0))
 
 
-class _TTLCache:
-    """Small thread-safe TTL cache for Wyze API responses."""
-
-    def __init__(self, ttl_sec: float):
-        self.ttl_sec = ttl_sec
-        self.data: dict[str, tuple[object, float]] = {}
-        self.lock = threading.Lock()
-
-    def get(self, key: str):
-        """Return a cached value, or None when missing/expired."""
-        with self.lock:
-            entry = self.data.get(key)
-            if entry is None:
-                return None
-            value, expires = entry
-            if time.monotonic() < expires:
-                return value
-            self.data.pop(key, None)
-            return None
-
-    def set(self, key: str, value):
-        """Store a value with the configured TTL."""
-        with self.lock:
-            self.data[key] = (value, time.monotonic() + self.ttl_sec)
-
-    def clear(self):
-        """Clear all cached values."""
-        with self.lock:
-            self.data.clear()
-
-
-_wyze_cache = _TTLCache(WYZE_CACHE_TTL_SEC)
+_wyze_cache = TTLCache(WYZE_CACHE_TTL_SEC)
 
 
 def _retry(fn, description: str):

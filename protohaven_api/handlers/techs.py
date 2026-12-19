@@ -5,8 +5,6 @@ import datetime
 import json
 import logging
 import re
-import threading
-import time
 from collections import defaultdict
 from concurrent import futures
 from functools import lru_cache
@@ -27,6 +25,7 @@ from protohaven_api.integrations import (
     wiki,
     wyze,
 )
+from protohaven_api.integrations.data.warm_cache import TTLCache
 from protohaven_api.integrations.models import Role
 from protohaven_api.rbac import am_lead_role, am_neon_id, am_role, require_login_role
 
@@ -231,38 +230,7 @@ MAX_FORECAST_LEN = 60
 FORECAST_CACHE_TTL_SEC = 600
 
 
-class _ForecastCache:
-    """Small thread-safe TTL cache for forecast responses."""
-
-    def __init__(self, ttl_sec: float):
-        self.ttl_sec = ttl_sec
-        self.data: dict[Any, tuple[Any, float]] = {}
-        self.lock = threading.Lock()
-
-    def get(self, key):
-        """Return a cached value, or None when missing/expired."""
-        with self.lock:
-            entry = self.data.get(key)
-            if entry is None:
-                return None
-            value, expires = entry
-            if time.monotonic() < expires:
-                return value
-            self.data.pop(key, None)
-            return None
-
-    def set(self, key, value):
-        """Store a value with the configured TTL."""
-        with self.lock:
-            self.data[key] = (value, time.monotonic() + self.ttl_sec)
-
-    def clear(self):
-        """Clear all cached values."""
-        with self.lock:
-            self.data.clear()
-
-
-_forecast_cache = _ForecastCache(FORECAST_CACHE_TTL_SEC)
+_forecast_cache = TTLCache(FORECAST_CACHE_TTL_SEC)
 
 
 @page.route("/techs/forecast")

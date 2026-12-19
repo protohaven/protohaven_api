@@ -11,6 +11,37 @@ from protohaven_api.integrations import comms
 BATCH_SZ = 5
 
 
+class TTLCache:
+    """Small thread-safe cache holding each entry for a fixed time-to-live"""
+
+    def __init__(self, ttl_sec: float):
+        self.ttl_sec = ttl_sec
+        self.data: dict = {}
+        self.lock = Lock()
+
+    def get(self, key):
+        """Return a cached value, or None when missing/expired"""
+        with self.lock:
+            entry = self.data.get(key)
+            if entry is None:
+                return None
+            value, expires = entry
+            if time.monotonic() < expires:
+                return value
+            self.data.pop(key, None)
+            return None
+
+    def set(self, key, value):
+        """Store a value with the configured time-to-live"""
+        with self.lock:
+            self.data[key] = (value, time.monotonic() + self.ttl_sec)
+
+    def clear(self):
+        """Clear all cached values"""
+        with self.lock:
+            self.data.clear()
+
+
 class WarmDict:
     """Resolves keys to values and keeps the values fresh.
     Retries failures on a tighter loop, and notifies to

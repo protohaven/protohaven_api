@@ -102,3 +102,22 @@ export function is_instructor_onboarded(p: InstructorReadiness | null | undefine
 	}
 	return true;
 }
+
+export interface WikiDocIssue {
+	code: string;
+	name: string;
+	kind: string;
+	label: string;
+	category: string;
+	message: string;
+	url?: string | null;
+}
+
+export interface WikiDocState {
+	email?: string;
+	clearances?: string[];
+	issues?: WikiDocIssue[];
+	counts?: Record<string, number>;
+	total_issues?: number;
+	approvals_url?: string;
+}

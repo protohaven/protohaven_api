@@ -6,7 +6,7 @@ import pytest
 
 from protohaven_api.commands import wiki as w
 from protohaven_api.integrations.models import Member
-from protohaven_api.testing import mkcli
+from protohaven_api.testing import mkcli, wiki_doc_state
 
 
 @pytest.fixture(name="cli")
@@ -74,21 +74,11 @@ INSTRUCTORS = [
 ]
 
 
-def _state(url, approved=None, latest=2, thresh=2, approvals=None):
-    return {
-        "url": url,
-        "approved_revision": approved,
-        "latest_revision": latest,
-        "thresh": thresh,
-        "approvals": approvals or {},
-    }
-
-
 TOOL_DOCS_REPORT = {
     "by_code": {
         "LS1": {
             "clearance": [
-                _state(
+                wiki_doc_state(
                     "https://wiki.protohaven.org/books/clearances/page/laser",
                     approved=2,
                     latest=2,
@@ -96,7 +86,7 @@ TOOL_DOCS_REPORT = {
                 )
             ],
             "tool_tutorial": [
-                _state(
+                wiki_doc_state(
                     "https://wiki.protohaven.org/books/tool-guides/page/laser",
                     approved=None,
                     latest=3,
@@ -106,7 +96,7 @@ TOOL_DOCS_REPORT = {
         },
         "3D1": {
             "clearance": [
-                _state(
+                wiki_doc_state(
                     "https://wiki.protohaven.org/books/clearances/page/3d",
                     approved=None,
                     latest=1,
@@ -198,8 +188,12 @@ def test_gen_instructor_approval_reminder_no_helped(mocker, cli):
     report = {
         "by_code": {
             "LS1": {
-                "clearance": [_state("https://wiki/c", approved=None, latest=1)],
-                "tool_tutorial": [_state("https://wiki/t", approved=None, latest=1)],
+                "clearance": [
+                    wiki_doc_state("https://wiki/c", approved=None, latest=1)
+                ],
+                "tool_tutorial": [
+                    wiki_doc_state("https://wiki/t", approved=None, latest=1)
+                ],
             },
         }
     }
@@ -228,12 +222,16 @@ def test_gen_instructor_approval_reminder_skips_approved(mocker, cli):
     report = {
         "by_code": {
             "LS1": {
-                "clearance": [_state("https://wiki/c", approved=2, latest=2)],
-                "tool_tutorial": [_state("https://wiki/t", approved=2, latest=2)],
+                "clearance": [wiki_doc_state("https://wiki/c", approved=2, latest=2)],
+                "tool_tutorial": [
+                    wiki_doc_state("https://wiki/t", approved=2, latest=2)
+                ],
             },
             "3D1": {
-                "clearance": [_state("https://wiki/3d", approved=1, latest=1)],
-                "tool_tutorial": [_state("https://wiki/3dt", approved=1, latest=1)],
+                "clearance": [wiki_doc_state("https://wiki/3d", approved=1, latest=1)],
+                "tool_tutorial": [
+                    wiki_doc_state("https://wiki/3dt", approved=1, latest=1)
+                ],
             },
         }
     }
@@ -254,8 +252,12 @@ def test_gen_instructor_approval_reminder_skips_inactive(mocker, cli):
     report = {
         "by_code": {
             "LS1": {
-                "clearance": [_state("https://wiki/c", approved=None, latest=1)],
-                "tool_tutorial": [_state("https://wiki/t", approved=None, latest=1)],
+                "clearance": [
+                    wiki_doc_state("https://wiki/c", approved=None, latest=1)
+                ],
+                "tool_tutorial": [
+                    wiki_doc_state("https://wiki/t", approved=None, latest=1)
+                ],
             }
         }
     }
@@ -281,7 +283,7 @@ def test_build_docs_by_clearance_maps_tools_and_dedupes(mocker):
         {"id": "cc3", "code": "FRG", "name": "FRG: Forge"},
         {"id": "cc4", "code": "WEB", "name": "WEB: Website"},
     ]
-    shared = _state("https://wiki/shared", approved=1, latest=1)
+    shared = wiki_doc_state("https://wiki/shared", approved=1, latest=1)
     report = {
         "3D1": {"clearance": [shared], "tool_tutorial": []},
         "3D2": {"clearance": [shared], "tool_tutorial": []},
@@ -299,8 +301,8 @@ def test_build_docs_by_clearance_maps_tools_and_dedupes(mocker):
 
 def test_count_approvals_by_user_dedupes_pages():
     """An approver is only counted once per page, even across categories"""
-    shared = _state("https://wiki/shared", approvals={"1": [7, 8], "2": [7]})
-    other = _state("https://wiki/other", approvals={"1": [7]})
+    shared = wiki_doc_state("https://wiki/shared", approvals={"1": [7, 8], "2": [7]})
+    other = wiki_doc_state("https://wiki/other", approvals={"1": [7]})
     report = {
         "A": {"clearance": [shared], "tool_tutorial": []},
         "B": {"clearance": [shared, other], "tool_tutorial": []},
@@ -460,9 +462,7 @@ def test_build_change_digest_groups_by_area_and_tool():
         {"id": "cc2", "code": "3D1", "name": "3D1: Chopper", "area": "3D Printing"},
         {"id": "cc3", "code": "WEB", "name": "WEB: Website", "area": "Website"},
     ]
-    lookup = w._clearance_code_lookup(  # pylint: disable=protected-access
-        clearance_codes
-    )
+    lookup = w.clearance_code_lookup(clearance_codes)
     meta = {c["code"]: c for c in clearance_codes}
     changes = [
         {

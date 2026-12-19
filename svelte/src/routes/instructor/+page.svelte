@@ -19,6 +19,7 @@
 	import Profile from '$lib/instructor/profile.svelte';
 	import Scheduler from '$lib/instructor/scheduler.svelte';
 	import PrivateInstruction from '$lib/instructor/private_instruction.svelte';
+	import WikiDocsBanner from '$lib/instructor/wiki_docs_banner.svelte';
 	import FetchError from '$lib/fetch_error.svelte';
 	import { is_instructor_onboarded } from '$lib/instructor/types';
 
@@ -213,6 +214,8 @@
 			{#await profile}
 				<Spinner />
 			{:then p}
+				<WikiDocsBanner email={p.email ?? ''} />
+
 				<Scheduler
 					email={p.email ?? ''}
 					classes={p.classes || {}}

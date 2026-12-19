@@ -10,6 +10,7 @@ from dateutil import parser as dateparser
 from dateutil.relativedelta import relativedelta
 from flask import Blueprint, Response, current_app, redirect, request
 
+from protohaven_api.automation import instructor_docs
 from protohaven_api.automation.classes import events as eauto
 from protohaven_api.automation.classes import scheduler
 from protohaven_api.automation.classes import validation as val
@@ -337,6 +338,18 @@ def set_instructor_private_instruction():
 
     airtable.set_instructor_private_instruction(caps["id"], data["private_instruction"])
     return {"success": True}
+
+
+@page.route("/instructor/wiki_docs", methods=["GET"])
+@require_login_role(
+    Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
+)
+def instructor_wiki_docs():
+    """Report wiki documentation issues for the clearances an instructor provides"""
+    email, err = _resolve_instructor_email()
+    if err:
+        return err
+    return instructor_docs.build_instructor_doc_state(email)
 
 
 @page.route("/instructor/notes", methods=["POST"])
