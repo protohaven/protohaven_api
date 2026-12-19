@@ -169,13 +169,17 @@ def test_gen_instructor_approval_reminder(mocker, cli):
 
     # Only Alice (active, clearances with pending docs) is messaged; Carol's
     # website clearance has no wiki docs and Bob is inactive.
-    assert len(got) == 2
+    assert len(got) == 3
     assert got[0]["target"] == "alice@example.com"
     assert got[1]["target"] == "@alice_discord"
     assert all(
         "Help Wanted: Wiki documentation approvals for your classes" == m["subject"]
-        for m in got
+        for m in got[:2]
     )
+    assert got[2]["target"] == "#docs-automation"
+    assert got[2]["subject"] == "Wiki documentation automation summary"
+    assert "Summary of 2 message(s)" in got[2]["body"]
+    assert "Alice Anderson: alice@example.com, @alice_discord" in got[2]["body"]
     body = got[0]["body"]
     assert "Hi Alice," in body
     assert "**LS1: Laser 1**" in body
@@ -202,7 +206,7 @@ def test_gen_instructor_approval_reminder_no_helped(mocker, cli):
     _patch_common(mocker, report=report)
 
     got = cli("gen_instructor_approval_reminder", ["--filter=alice@example.com"])
-    assert len(got) == 2
+    assert len(got) == 3
     assert "You've helped approve" not in got[0]["body"]
 
 
@@ -214,8 +218,9 @@ def test_gen_instructor_approval_reminder_filters(mocker, cli):
     assert got == []
 
     got = cli("gen_instructor_approval_reminder", ["--filter=111"])
-    assert len(got) == 2
+    assert len(got) == 3
     assert got[0]["target"] == "alice@example.com"
+    assert got[2]["target"] == "#docs-automation"
 
 
 def test_gen_instructor_approval_reminder_skips_approved(mocker, cli):
@@ -403,9 +408,14 @@ def test_gen_instructor_wiki_changes_digest(mocker, cli):
     got = cli("gen_instructor_wiki_changes_digest", ["--back-days", "14"])
 
     changes_mock.assert_called_once_with(14)
-    assert len(got) == 2
+    assert len(got) == 3
     assert got[0]["target"] == "alice@example.com"
     assert got[1]["target"] == "@alice_discord"
+    assert got[2]["target"] == "#docs-automation"
+    assert got[2]["subject"] == "Wiki documentation automation summary"
+    assert "Summary of 2 message(s)" in got[2]["body"]
+    assert "wiki changes digest for the last 14 days" in got[2]["body"]
+    assert "Alice Anderson: alice@example.com, @alice_discord" in got[2]["body"]
     assert got[0]["subject"] == (
         "Wiki documentation changes for your classes (last 14 days)"
     )
@@ -438,8 +448,9 @@ def test_gen_instructor_wiki_changes_digest_filter(mocker, cli):
         "gen_instructor_wiki_changes_digest",
         ["--back-days", "7", "--filter=111"],
     )
-    assert len(got) == 2
+    assert len(got) == 3
     assert got[0]["target"] == "alice@example.com"
+    assert got[2]["target"] == "#docs-automation"
 
 
 def test_build_change_digest_groups_by_area_and_tool():

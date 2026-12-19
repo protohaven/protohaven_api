@@ -315,6 +315,17 @@ def _discord_users_by_neon_id() -> dict[str, str]:
     }
 
 
+def _summary_message(summary: str, recipients: list[dict], num_messages: int) -> Msg:
+    """Build the #docs-automation summary listing staged instructor messages."""
+    return Msg.tmpl(
+        "wiki_automation_summary",
+        target="#docs-automation",
+        summary=summary,
+        recipients=recipients,
+        n=num_messages,
+    )
+
+
 class Commands:  # pylint: disable=too-few-public-methods
     """Commands for managing wiki documentation approvals"""
 
@@ -347,6 +358,7 @@ class Commands:  # pylint: disable=too-few-public-methods
         discord_users = _discord_users_by_neon_id()
 
         msgs = []
+        summary_recipients = []
         num_instructors = 0
         for inst in instructors:
             email = inst["email"]
@@ -373,6 +385,7 @@ class Commands:  # pylint: disable=too-few-public-methods
                 "approvals_url": APPROVALS_URL,
             }
             num_instructors += 1
+            targets = [email]
             msgs.append(
                 Msg.tmpl(
                     "instructor_wiki_approvals_reminder",
@@ -382,6 +395,7 @@ class Commands:  # pylint: disable=too-few-public-methods
             )
             discord_user = discord_users.get(neon_id)
             if discord_user:
+                targets.append(f"@{discord_user}")
                 msgs.append(
                     Msg.tmpl(
                         "instructor_wiki_approvals_reminder",
@@ -389,8 +403,17 @@ class Commands:  # pylint: disable=too-few-public-methods
                         **tmpl_kwargs,
                     )
                 )
+            summary_recipients.append({"name": name, "targets": targets})
 
         log.info(f"Staged {len(msgs)} message(s) for {num_instructors} instructor(s)")
+        if msgs:
+            msgs.append(
+                _summary_message(
+                    "clearance documentation approval reminders",
+                    summary_recipients,
+                    len(msgs),
+                )
+            )
         print_yaml(msgs)
 
     @command(
@@ -425,6 +448,7 @@ class Commands:  # pylint: disable=too-few-public-methods
         discord_users = _discord_users_by_neon_id()
 
         msgs = []
+        summary_recipients = []
         num_instructors = 0
         for inst in instructors:
             email = inst["email"]
@@ -452,6 +476,7 @@ class Commands:  # pylint: disable=too-few-public-methods
                 "approvals_url": APPROVALS_URL,
             }
             num_instructors += 1
+            targets = [email]
             msgs.append(
                 Msg.tmpl(
                     "instructor_wiki_changes_digest",
@@ -461,6 +486,7 @@ class Commands:  # pylint: disable=too-few-public-methods
             )
             discord_user = discord_users.get(neon_id)
             if discord_user:
+                targets.append(f"@{discord_user}")
                 msgs.append(
                     Msg.tmpl(
                         "instructor_wiki_changes_digest",
@@ -468,6 +494,15 @@ class Commands:  # pylint: disable=too-few-public-methods
                         **tmpl_kwargs,
                     )
                 )
+            summary_recipients.append({"name": name, "targets": targets})
 
         log.info(f"Staged {len(msgs)} message(s) for {num_instructors} instructor(s)")
+        if msgs:
+            msgs.append(
+                _summary_message(
+                    f"wiki changes digest for the last {back_days} days",
+                    summary_recipients,
+                    len(msgs),
+                )
+            )
         print_yaml(msgs)
