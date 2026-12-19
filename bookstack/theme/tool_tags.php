@@ -242,7 +242,7 @@ function toolTagsFetchOptions($refresh = false) {
     $errors[] = "the tool list ($error)";
   }
   $error = null;
-  $maint = toolTagsCachedAPIGet("ph_tool_tags_maintenance", "/wiki/maintenance_options", 300, $refresh, $error);
+  $maint = toolTagsCachedAPIGet("ph_tool_tags_maintenance", "/wiki/maintenance_options", 86400, $refresh, $error);
   if ($maint === null) {
     $errors[] = "maintenance options ($error)";
   }
