@@ -1,0 +1,23 @@
+{% if subject %}Wiki documentation changes for your classes (last {{ back_days }} days){% else %}Hi {{ fname }},
+
+Here are recent changes to clearance and tool tutorial documentation relevant to the clearances you provide (last {{ back_days }} days):
+{% for area in areas %}
+
+**{{ area.name }}**
+{% for tool in area.tools %}
+*{{ tool.name }}*
+{% for change in tool.changes %}
+- {{ change.label }}: {{ change.page_name }}{{ " - " ~ change.url if change.url else "" }}
+{% for event in change.events %}
+  - {{ event }}
+{% endfor %}
+{% endfor %}
+{% endfor %}
+{% endfor %}
+
+Please review these changes at {{ approvals_url }}.
+
+Thanks!
+- Protohaven Automation
+{% if footer is defined %}{{ footer }}{% endif %}
+{% endif %}

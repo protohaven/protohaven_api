@@ -1,0 +1,8 @@
+{% if subject %}Wiki documentation automation summary{% else %}Summary of {{ n }} message(s) sent to instructors ({{ summary }}):
+{% for r in recipients %}
+* {{ r.name }}: {{ r.targets|join(", ") }}
+{% endfor %}
+{% if footer is defined %}
+{{ footer }}
+{% endif %}
+{% endif %}

@@ -606,3 +606,32 @@ def test_recertification(ctx: QAContext):
     assert_sent_email(result)
     assert_sent_discord(result)
     assert_log_contains(result.text, ["temporarily suspended", "suspend clearances"])
+
+
+def test_instructor_approval_reminder(ctx: QAContext):
+    """Smoke-test the wiki approvals reminder job with comms sending disabled.
+
+    This avoids creating temporary BookStack pages/approvals; unit tests cover
+    the reminder content and Cronicle QA verifies the production job runs
+    without error against real wiki, Airtable, and Neon data.
+    """
+    result = ctx.run(
+        "gen_instructor_approval_reminder",
+        "emxtrp0zxmm",
+        send_comms=False,
+    )
+    assert result.code == 0
+    assert_no_comms_sent(result)
+    assert_log_contains(result.text, ["Loaded ", "Staged "])
+
+
+def test_instructor_wiki_changes_digest(ctx: QAContext):
+    """Smoke-test the wiki changes digest job without sending comms."""
+    result = ctx.run(
+        "gen_instructor_wiki_changes_digest",
+        "emxtrptxbmn",
+        send_comms=False,
+    )
+    assert result.code == 0
+    assert_no_comms_sent(result)
+    assert_log_contains(result.text, ["Loaded ", "Staged "])

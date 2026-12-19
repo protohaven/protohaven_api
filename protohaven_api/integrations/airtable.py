@@ -76,7 +76,7 @@ ForecastOverride = tuple[str, list[str], str]
 Interval = tuple[datetime.datetime, datetime.datetime]
 
 
-def _csv_list(value):
+def csv_list(value):
     """Return a list of trimmed values from a list or comma-separated string."""
     if isinstance(value, str):
         return [v.strip() for v in value.split(",") if v.strip()]
@@ -137,7 +137,7 @@ class Class:  # pylint: disable=too-many-instance-attributes
             schedulable=bool(f.get("Schedulable")),
             approved=bool(f.get("Approved")),
             image_link=f.get("Image Link"),
-            clearances=f.get("Form Name (from Clearance)") or [],
+            clearances=csv_list(f.get("Form Name (from Clearance)")),
             approved_instructors=f.get("Neon ID (from Instructor Capabilities)") or [],
         )
 
@@ -214,7 +214,7 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
             ),
             capacity=int(_unwrap(f, "Capacity") or 0),
             supply_state=f.get("Supply State") or "Unknown supply state",
-            areas=_csv_list(f.get("Name (from Area)")),
+            areas=csv_list(f.get("Name (from Area)")),
             confirmed=(
                 safe_parse_datetime(f.get("Confirmed")) if f.get("Confirmed") else None
             ),
@@ -222,7 +222,7 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
                 safe_parse_datetime(f.get("Rejected")) if f.get("Rejected") else None
             ),
             image_link=_unwrap(f, "Image Link"),
-            clearances=_csv_list(f.get("Form Name (from Clearance)")),
+            clearances=csv_list(f.get("Form Name (from Clearance)")),
             price=int(_unwrap(f, "Price") or 0),
             instructor_name=f.get("Instructor") or "",
             instructor_email=(f.get("Email") or "").strip().lower(),
@@ -1333,8 +1333,9 @@ def get_all_instructor_capabilities_formatted():
             "profile_pic": None,
             "classes": [],
             "private_instruction": [],
-            "private_instruction_codes": fields.get("Code (from Private Instruction)")
-            or [],
+            "private_instruction_codes": csv_list(
+                fields.get("Code (from Private Instruction)")
+            ),
             "private_instruction_names": [],
         }
 

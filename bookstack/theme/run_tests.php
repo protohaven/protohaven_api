@@ -327,13 +327,13 @@ namespace {
 
     class ProtohavenRequest
     {
-        public function __construct(private string $path = '/', private array $query = [])
+        public function __construct(private string $path = '/', private array $query = [], private string $method = 'GET')
         {
         }
 
         public function isMethod($method)
         {
-            return strtoupper($method) === 'GET';
+            return strtoupper($method) === strtoupper($this->method);
         }
 
         public function getPathInfo()

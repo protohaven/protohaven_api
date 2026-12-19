@@ -45,6 +45,8 @@ require_once("approvals.php");
 require_once("approvals_test.php");
 require_once("backups.php");
 require_once("backups_test.php");
+require_once("change_navbar.php");
+require_once("change_navbar_test.php");
 require_once("tool_maintenance_data.php");
 require_once("tool_links.php");
 ?>

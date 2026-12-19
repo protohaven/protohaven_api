@@ -22,6 +22,13 @@ def get_tool_docs_summary():
     return get_connector().bookstack_request("GET", "/tool_docs_report")
 
 
+def get_tool_docs_changes(back_days: int) -> dict:
+    """Fetch recent revisions/approvals for clearance and tool tutorials"""
+    return get_connector().bookstack_request(
+        "GET", f"/tool_docs_changes?back_days={int(back_days)}"
+    )
+
+
 def get_page_tags(page_id: int) -> list[dict]:
     """Fetch all tags for a BookStack page via the REST API."""
     page = get_connector().bookstack_request("GET", f"/api/pages/{page_id}")

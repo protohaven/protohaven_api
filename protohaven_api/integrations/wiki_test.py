@@ -30,3 +30,13 @@ def test_update_page_tags(mocker):
     connector.return_value.bookstack_request.assert_called_once_with(
         "PUT", "/api/pages/47", json={"tags": tags}
     )
+
+
+def test_get_tool_docs_changes(mocker):
+    """Recent wiki changes are fetched with the configured lookback window"""
+    connector = mocker.patch.object(wiki, "get_connector")
+    connector.return_value.bookstack_request.return_value = {"changes": []}
+    assert wiki.get_tool_docs_changes(7) == {"changes": []}
+    connector.return_value.bookstack_request.assert_called_once_with(
+        "GET", "/tool_docs_changes?back_days=7"
+    )
