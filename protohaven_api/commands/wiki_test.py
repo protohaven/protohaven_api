@@ -7,6 +7,7 @@ import pytest
 from protohaven_api.commands import wiki as w
 from protohaven_api.integrations.models import Member
 from protohaven_api.testing import mkcli
+from protohaven_api.testing import wiki_doc_state as _state
 
 
 @pytest.fixture(name="cli")
@@ -72,16 +73,6 @@ INSTRUCTORS = [
         "private_instruction_names": [],
     },
 ]
-
-
-def _state(url, approved=None, latest=2, thresh=2, approvals=None):
-    return {
-        "url": url,
-        "approved_revision": approved,
-        "latest_revision": latest,
-        "thresh": thresh,
-        "approvals": approvals or {},
-    }
 
 
 TOOL_DOCS_REPORT = {

@@ -241,7 +241,7 @@ def instructor_clearances(email: str, clearance_codes: list[dict]) -> set[str]:
     return codes
 
 
-def _wiki_base_url() -> str:
+def wiki_base_url() -> str:
     """Return the base URL of the wiki, without a trailing slash."""
     url = str(get_config("bookstack/base_url") or "").strip()
     if not url.startswith("http"):
@@ -276,7 +276,7 @@ def build_instructor_doc_state(email: str) -> dict:
     for issue in issues:
         counts[issue["category"]] += 1
 
-    base_url = _wiki_base_url()
+    base_url = wiki_base_url()
     return {
         "email": str(email or "").strip().lower(),
         "clearances": sorted(clearances),

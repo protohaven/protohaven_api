@@ -42,6 +42,23 @@ def t(hour, weekday=0):
     )
 
 
+def wiki_doc_state(
+    url="https://wiki.protohaven.org/books/clearances/page/laser",
+    approved=None,
+    latest=2,
+    thresh=2,
+    approvals=None,
+):
+    """Build a BookStack tool docs report page state for tests"""
+    return {
+        "url": url,
+        "approved_revision": approved,
+        "latest_revision": latest,
+        "thresh": thresh,
+        "approvals": approvals or {},
+    }
+
+
 def idfn(tc):
     """Extract description from named tuple for parameterization"""
     return tc.desc

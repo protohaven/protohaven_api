@@ -3,19 +3,28 @@
 import logging
 from collections import defaultdict
 
+from protohaven_api.automation.instructor_docs import (
+    DOC_KINDS,
+)
+from protohaven_api.automation.instructor_docs import (
+    clearance_code_lookup as _clearance_code_lookup,
+)
+from protohaven_api.automation.instructor_docs import (
+    docs_by_clearance as build_docs_by_clearance,
+)
+from protohaven_api.automation.instructor_docs import (
+    resolve_clearance as _resolve_clearance,
+)
+from protohaven_api.automation.instructor_docs import (
+    resolve_tool_clearance as _resolve_tool_clearance,
+)
 from protohaven_api.commands.decorator import arg, command, print_yaml
 from protohaven_api.integrations import airtable, neon, wiki
 from protohaven_api.integrations.comms import Msg
-from protohaven_api.integrations.models import clearance_keys
 
 log = logging.getLogger("cli.wiki")
 
 APPROVALS_URL = "https://wiki.protohaven.org/approvals"
-
-DOC_KINDS = (
-    ("clearance", "Clearance documentation"),
-    ("tool_tutorial", "Tool tutorial"),
-)
 
 
 def _parse_filter(value: str | None) -> set[str] | None:
@@ -23,26 +32,6 @@ def _parse_filter(value: str | None) -> set[str] | None:
     if not value:
         return None
     return {f.strip().lower() for f in value.split(",") if f.strip()}
-
-
-def _clearance_code_lookup(clearance_codes: list[dict]) -> dict[str, str]:
-    """Map normalized clearance names/codes to their canonical short codes."""
-    lookup: dict[str, str] = {}
-    for row in clearance_codes:
-        code = str(row.get("code") or "").strip().upper()
-        if not code:
-            continue
-        for key in clearance_keys(row.get("name")) | clearance_keys(code):
-            lookup.setdefault(key, code)
-    return lookup
-
-
-def _resolve_clearance(value, lookup: dict[str, str]) -> str | None:
-    """Resolve a clearance name/code using the normalized key lookup."""
-    return next(
-        (lookup[key] for key in clearance_keys(value) if key in lookup),
-        None,
-    )
 
 
 def _class_clearances_by_id(lookup: dict[str, str]) -> dict[str, set[str]]:
@@ -107,48 +96,6 @@ def build_instructor_clearances(
         entry["clearances"].update(codes)
 
     return list(by_email.values())
-
-
-def _merge_doc_states(docs: dict[str, list[dict]], report: dict) -> None:
-    """Add doc page states from one wiki tool-code report, collapsing dupes."""
-    for kind, _ in DOC_KINDS:
-        seen = {state.get("url") for state in docs[kind]}
-        for state in report.get(kind) or []:
-            url = state.get("url")
-            if url is None or url not in seen:
-                docs[kind].append(state)
-                if url is not None:
-                    seen.add(url)
-
-
-def _resolve_tool_clearance(
-    tool_code: str, lookup: dict[str, str], code_set: set[str]
-) -> str | None:
-    """Map a wiki tool code to a known clearance code, or None."""
-    code = _resolve_clearance(tool_code, lookup)
-    if not code:
-        full_code = neon.resolve_clearance_code_full(tool_code)
-        if full_code:
-            code = full_code.split(":", 1)[0].strip().upper()
-    return code if code in code_set else None
-
-
-def build_docs_by_clearance(
-    clearance_codes: list[dict], docs_by_code: dict
-) -> dict[str, dict[str, list[dict]]]:
-    """Map clearance codes to the wiki clearance/tutorial pages covering them."""
-    code_set = {
-        str(c.get("code")).strip().upper() for c in clearance_codes if c.get("code")
-    }
-    lookup = _clearance_code_lookup(clearance_codes)
-    result: dict[str, dict[str, list[dict]]] = {}
-    for tool_code, report in docs_by_code.items():
-        code = _resolve_tool_clearance(tool_code, lookup, code_set)
-        if not code:
-            continue
-        docs = result.setdefault(code, {kind: [] for kind, _ in DOC_KINDS})
-        _merge_doc_states(docs, report)
-    return result
 
 
 def count_approvals_by_user(docs_by_code: dict) -> dict[str, int]:

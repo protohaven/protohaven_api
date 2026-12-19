@@ -3,27 +3,12 @@
 import pytest
 
 from protohaven_api.automation import instructor_docs as docs
+from protohaven_api.testing import wiki_doc_state as _state
 
 CLEARANCE_CODES = [
     {"id": "cc1", "code": "LS", "name": "LS: Laser"},
     {"id": "cc2", "code": "WOD", "name": "WOD: Woodshop"},
 ]
-
-
-def _state(
-    url="https://wiki.protohaven.org/books/clearances/page/laser",
-    approved=None,
-    latest=3,
-    thresh=2,
-    approvals=None,
-):
-    return {
-        "url": url,
-        "approved_revision": approved,
-        "latest_revision": latest,
-        "thresh": thresh,
-        "approvals": approvals if approvals is not None else {},
-    }
 
 
 def test_clearance_code_lookup_matches_names_codes_and_short_forms():
@@ -70,14 +55,14 @@ def test_docs_by_clearance_merges_tool_codes_and_dedupes_pages(mocker):
     "state,expected",
     [
         (_state(approved="all"), (None, None)),
-        (_state(approved=3), (None, None)),
+        (_state(approved=3, latest=3), (None, None)),
         (_state(thresh=0), (None, None)),
         (
-            _state(approved=None, approvals={"3": ["1"]}),
+            _state(approved=None, latest=3, approvals={"3": ["1"]}),
             (docs.NEEDS_APPROVAL, "not yet approved (1 of 2 approvals given)"),
         ),
         (
-            _state(approved=2, approvals={"3": ["1"]}),
+            _state(approved=2, latest=3, approvals={"3": ["1"]}),
             (
                 docs.NEEDS_APPROVAL,
                 "revision #3 needs 1 more approval(s) "
@@ -106,7 +91,7 @@ def test_doc_issues_missing_and_duplicate_and_needs_approval():
 
     dup = {
         "clearance": [_state(url="a"), _state(url="b")],
-        "tool_tutorial": [_state(url="c", approved=3)],
+        "tool_tutorial": [_state(url="c", approved=3, latest=3)],
     }
     issues = docs._doc_issues_for_clearance(  # pylint: disable=protected-access
         "LS", "LS: Laser", dup, missing_urls
@@ -116,7 +101,7 @@ def test_doc_issues_missing_and_duplicate_and_needs_approval():
     assert "found 2" in issues[0]["message"]
 
     pending = {
-        "clearance": [_state(url="a", approvals={"3": ["1"]})],
+        "clearance": [_state(url="a", latest=3, approvals={"3": ["1"]})],
         "tool_tutorial": [_state(url="c", approved="all")],
     }
     issues = docs._doc_issues_for_clearance(  # pylint: disable=protected-access
@@ -168,7 +153,7 @@ def test_wiki_base_url_uses_bookstack_base_url(mocker):
     """Member-facing wiki links come from the configured BookStack URL"""
     mocker.patch.object(docs, "get_config", return_value="https://wiki.protohaven.org/")
     assert (
-        docs._wiki_base_url() == "https://wiki.protohaven.org"
+        docs.wiki_base_url() == "https://wiki.protohaven.org"
     )  # pylint: disable=protected-access
 
 
@@ -176,7 +161,7 @@ def test_wiki_base_url_falls_back_when_unset(mocker):
     """An unset BookStack URL falls back to the public wiki"""
     mocker.patch.object(docs, "get_config", return_value="${PH_BOOKSTACK_URL}")
     assert (
-        docs._wiki_base_url() == docs.DEFAULT_WIKI_URL
+        docs.wiki_base_url() == docs.DEFAULT_WIKI_URL
     )  # pylint: disable=protected-access
 
 
@@ -219,6 +204,7 @@ def test_build_instructor_doc_state(mocker):
                     "clearance": [
                         _state(
                             url="https://wiki/clearance",
+                            latest=3,
                             approvals={"3": ["1"]},
                         )
                     ],
