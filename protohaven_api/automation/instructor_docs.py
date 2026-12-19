@@ -82,7 +82,7 @@ def _merge_doc_states(docs: dict[str, list[dict]], report: dict) -> None:
                     seen.add(url)
 
 
-def docs_by_clearance(
+def build_docs_by_clearance(
     clearance_codes: list[dict], docs_by_code: dict
 ) -> dict[str, dict[str, list[dict]]]:
     """Map clearance codes to the wiki pages documenting them.
@@ -259,7 +259,7 @@ def build_instructor_doc_state(email: str) -> dict:
     }
     clearances = instructor_clearances(email, clearance_codes)
     report = wiki.get_tool_docs_summary() or {}
-    docs = docs_by_clearance(clearance_codes, report.get("by_code") or {})
+    docs = build_docs_by_clearance(clearance_codes, report.get("by_code") or {})
     missing_urls = {
         "clearance": report.get("clearance_not_found_url"),
         "tool_tutorial": report.get("tutorial_not_found_url"),

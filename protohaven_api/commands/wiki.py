@@ -5,18 +5,10 @@ from collections import defaultdict
 
 from protohaven_api.automation.instructor_docs import (
     DOC_KINDS,
-)
-from protohaven_api.automation.instructor_docs import (
-    clearance_code_lookup as _clearance_code_lookup,
-)
-from protohaven_api.automation.instructor_docs import (
-    docs_by_clearance as build_docs_by_clearance,
-)
-from protohaven_api.automation.instructor_docs import (
-    resolve_clearance as _resolve_clearance,
-)
-from protohaven_api.automation.instructor_docs import (
-    resolve_tool_clearance as _resolve_tool_clearance,
+    build_docs_by_clearance,
+    clearance_code_lookup,
+    resolve_clearance,
+    resolve_tool_clearance,
 )
 from protohaven_api.commands.decorator import arg, command, print_yaml
 from protohaven_api.integrations import airtable, neon, wiki
@@ -41,7 +33,7 @@ def _class_clearances_by_id(lookup: dict[str, str]) -> dict[str, set[str]]:
         result[str(cls.class_id)] = {
             code
             for code in (
-                _resolve_clearance(c, lookup) for c in airtable.csv_list(cls.clearances)
+                resolve_clearance(c, lookup) for c in airtable.csv_list(cls.clearances)
             )
             if code
         }
@@ -56,7 +48,7 @@ def build_instructor_clearances(
     Clearances are collected from both the classes linked to the instructor's
     Instructor Capabilities record and the record's Private Instruction field.
     """
-    lookup = _clearance_code_lookup(clearance_codes)
+    lookup = clearance_code_lookup(clearance_codes)
     class_clearances = _class_clearances_by_id(lookup)
 
     by_email: dict[str, dict] = {}
@@ -78,7 +70,7 @@ def build_instructor_clearances(
             codes.update(class_clearances.get(str(class_id), set()))
         for field in ("private_instruction_codes", "private_instruction_names"):
             for raw in airtable.csv_list(bio.get(field)):
-                code = _resolve_clearance(raw, lookup)
+                code = resolve_clearance(raw, lookup)
                 if code:
                     codes.add(code)
 
@@ -202,7 +194,7 @@ def build_change_digest(  # pylint: disable=too-many-locals
         codes = {
             code
             for tool_code in change.get("tool_codes") or []
-            if (code := _resolve_tool_clearance(tool_code, lookup, code_set))
+            if (code := resolve_tool_clearance(tool_code, lookup, code_set))
             in clearances
         }
         if not codes:
@@ -388,7 +380,7 @@ class Commands:  # pylint: disable=too-few-public-methods
         clearance_meta = {
             str(c["code"]).strip().upper(): c for c in clearance_codes if c.get("code")
         }
-        lookup = _clearance_code_lookup(clearance_codes)
+        lookup = clearance_code_lookup(clearance_codes)
         code_set = set(clearance_meta)
         instructors = build_instructor_clearances(clearance_codes)
         changes = (wiki.get_tool_docs_changes(back_days) or {}).get("changes") or []

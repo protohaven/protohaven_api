@@ -3,7 +3,7 @@
 import pytest
 
 from protohaven_api.automation import instructor_docs as docs
-from protohaven_api.testing import wiki_doc_state as _state
+from protohaven_api.testing import wiki_doc_state
 
 CLEARANCE_CODES = [
     {"id": "cc1", "code": "LS", "name": "LS: Laser"},
@@ -35,17 +35,17 @@ def test_resolve_tool_clearance_strips_tool_instance_suffix(mocker):
     assert docs.resolve_tool_clearance("NOPE1", lookup, code_set) is None
 
 
-def test_docs_by_clearance_merges_tool_codes_and_dedupes_pages(mocker):
+def test_build_docs_by_clearance_merges_tool_codes_and_dedupes_pages(mocker):
     """Pages for multiple tool codes covering a clearance are merged together"""
     mocker.patch.object(docs.neon, "resolve_clearance_code_full", return_value=None)
     laser = "https://wiki.protohaven.org/books/clearances/page/laser"
     by_code = {
-        "LS1": {"clearance": [_state(url=laser)]},
-        "LS2": {"clearance": [_state(url=laser)]},
-        "WOD1": {"tool_tutorial": [_state(url="https://wiki/wood-1")]},
-        "OTHER1": {"clearance": [_state(url="https://wiki/other")]},
+        "LS1": {"clearance": [wiki_doc_state(url=laser)]},
+        "LS2": {"clearance": [wiki_doc_state(url=laser)]},
+        "WOD1": {"tool_tutorial": [wiki_doc_state(url="https://wiki/wood-1")]},
+        "OTHER1": {"clearance": [wiki_doc_state(url="https://wiki/other")]},
     }
-    result = docs.docs_by_clearance(CLEARANCE_CODES, by_code)
+    result = docs.build_docs_by_clearance(CLEARANCE_CODES, by_code)
     assert set(result.keys()) == {"LS", "WOD"}
     assert [p["url"] for p in result["LS"]["clearance"]] == [laser]
     assert result["LS"]["tool_tutorial"] == []
@@ -54,15 +54,15 @@ def test_docs_by_clearance_merges_tool_codes_and_dedupes_pages(mocker):
 @pytest.mark.parametrize(
     "state,expected",
     [
-        (_state(approved="all"), (None, None)),
-        (_state(approved=3, latest=3), (None, None)),
-        (_state(thresh=0), (None, None)),
+        (wiki_doc_state(approved="all"), (None, None)),
+        (wiki_doc_state(approved=3, latest=3), (None, None)),
+        (wiki_doc_state(thresh=0), (None, None)),
         (
-            _state(approved=None, latest=3, approvals={"3": ["1"]}),
+            wiki_doc_state(approved=None, latest=3, approvals={"3": ["1"]}),
             (docs.NEEDS_APPROVAL, "not yet approved (1 of 2 approvals given)"),
         ),
         (
-            _state(approved=2, latest=3, approvals={"3": ["1"]}),
+            wiki_doc_state(approved=2, latest=3, approvals={"3": ["1"]}),
             (
                 docs.NEEDS_APPROVAL,
                 "revision #3 needs 1 more approval(s) "
@@ -90,8 +90,8 @@ def test_doc_issues_missing_and_duplicate_and_needs_approval():
     assert issues[1]["label"] == "Tool tutorial"
 
     dup = {
-        "clearance": [_state(url="a"), _state(url="b")],
-        "tool_tutorial": [_state(url="c", approved=3, latest=3)],
+        "clearance": [wiki_doc_state(url="a"), wiki_doc_state(url="b")],
+        "tool_tutorial": [wiki_doc_state(url="c", approved=3, latest=3)],
     }
     issues = docs._doc_issues_for_clearance(  # pylint: disable=protected-access
         "LS", "LS: Laser", dup, missing_urls
@@ -101,8 +101,8 @@ def test_doc_issues_missing_and_duplicate_and_needs_approval():
     assert "found 2" in issues[0]["message"]
 
     pending = {
-        "clearance": [_state(url="a", latest=3, approvals={"3": ["1"]})],
-        "tool_tutorial": [_state(url="c", approved="all")],
+        "clearance": [wiki_doc_state(url="a", latest=3, approvals={"3": ["1"]})],
+        "tool_tutorial": [wiki_doc_state(url="c", approved="all")],
     }
     issues = docs._doc_issues_for_clearance(  # pylint: disable=protected-access
         "LS", "LS: Laser", pending, missing_urls
@@ -202,7 +202,7 @@ def test_build_instructor_doc_state(mocker):
             "by_code": {
                 "LS1": {
                     "clearance": [
-                        _state(
+                        wiki_doc_state(
                             url="https://wiki/clearance",
                             latest=3,
                             approvals={"3": ["1"]},
