@@ -381,6 +381,38 @@ def _resolve_section_gid(section):
     return None
 
 
+def get_maintenance_levels() -> list[str]:
+    """Return valid `maint_level` values, which are Asana tag keys.
+
+    The `tool_report` tag isn't a maintenance level, so it's excluded.
+    """
+    tags = get_config("asana/shop_and_maintenance_tasks/tags") or {}
+    return [str(k) for k in tags if str(k) != "tool_report"]
+
+
+def get_maintenance_sections() -> list[str]:
+    """Return valid `maint_asana_section` values for maintenance tasks.
+
+    In dev mode the section names are read from the dev task records rather
+    than the Asana API.
+    """
+    if _use_db():
+        names = set()
+        for rec in airtable_base.get_all_records("tasks", "shop_and_maintenance_tasks"):
+            section = (rec.get("fields") or {}).get("Section")
+            if section and str(section).strip():
+                names.add(str(section).strip())
+        return sorted(names, key=str.lower)
+
+    project_gid = get_config("asana/shop_and_maintenance_tasks/gid")
+    names = set()
+    for section in _sections().get_sections_for_project(project_gid, {}):
+        name = str(section.get("name") or "").strip()
+        if name:
+            names.add(name)
+    return sorted(names, key=str.lower)
+
+
 # Could also create tech task for maintenance here
 def add_maintenance_task_if_not_exists(name, notes, maint_ref, level, section=None):
     """Add a task to the shop tech asana project if it doesn't already exist"""

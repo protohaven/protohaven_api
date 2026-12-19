@@ -227,3 +227,54 @@ def test_ensure_purchase_requests_webhook(mocker):
 
     result = t.ensure_purchase_requests_webhook("https://example.com/webhook")
     assert result is None
+
+
+def test_get_maintenance_levels(mocker):
+    """Maintenance levels are Asana tag keys excluding tool_report"""
+    mocker.patch.object(
+        t,
+        "get_config",
+        return_value={
+            "tool_report": "1",
+            "tech_ready": "2",
+            "training_required": "3",
+            "admin_required": "4",
+        },
+    )
+    assert t.get_maintenance_levels() == [
+        "tech_ready",
+        "training_required",
+        "admin_required",
+    ]
+
+
+def test_get_maintenance_sections_prod(mocker):
+    """Maintenance sections come from the Asana maintenance project"""
+    mocker.patch.object(t, "_use_db", return_value=False)
+    mocker.patch.object(t, "get_config", return_value="proj_gid")
+    sections = mocker.patch.object(t, "_sections")
+    sections().get_sections_for_project.return_value = [
+        {"name": "Woodshop", "gid": "1"},
+        {"name": "metal shop", "gid": "2"},
+        {"name": "  ", "gid": "3"},
+        {"name": "Woodshop", "gid": "4"},
+    ]
+    assert t.get_maintenance_sections() == ["metal shop", "Woodshop"]
+    sections().get_sections_for_project.assert_called_once_with("proj_gid", {})
+
+
+def test_get_maintenance_sections_dev(mocker):
+    """In dev mode, maintenance sections come from dev task records"""
+    mocker.patch.object(t, "_use_db", return_value=True)
+    mocker.patch.object(
+        t.airtable_base,
+        "get_all_records",
+        return_value=[
+            {"fields": {"Section": "Woodshop"}},
+            {"fields": {"Section": "Metal Shop"}},
+            {"fields": {"Section": "Woodshop"}},
+            {"fields": {"Section": None}},
+            {"fields": {}},
+        ],
+    )
+    assert t.get_maintenance_sections() == ["Metal Shop", "Woodshop"]

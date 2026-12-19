@@ -6,8 +6,8 @@ from protohaven_api.config import get_config
 from protohaven_api.integrations.airtable_base import (
     get_all_records,
     get_nocodb_schema,
+    write_backup_tar,
 )
-from protohaven_api.integrations.data.backup import write_table_backup
 
 log = logging.getLogger("integrations.nocodb")
 
@@ -20,9 +20,10 @@ def fetch_nocodb_backup(dest: str) -> int:
     Returns:
         File size
     """
-    return write_table_backup(
+    return write_backup_tar(
         dest,
         get_config("nocodb/data"),
         get_nocodb_schema,
-        lambda base, table: list(get_all_records(base, table, fmt="nocodb")),
+        lambda base, tbl: get_all_records(base, tbl, fmt="nocodb"),
+        skip_tables=("base_id",),
     )

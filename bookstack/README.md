@@ -69,6 +69,37 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
     flash it. They're disabled at the first/last change.
   * It is only rendered on the changes view (`changeNavIsChangesRequest()` in
     `change_navbar.php`), and stays hidden if a revision has no diff.
+* `tool_tags.blade.php` / `tool_tags.php` add two tabs next to **Page Tags**
+  in the page edit sidebar (the editor toolbox) so the tags used by Protohaven
+  automation can be edited without hand-writing key/value rows:
+  * **Maintenance Automation** edits the `maint_*` tags consumed by
+    `protohaven_api/automation/maintenance` (`maint_task`, `maint_level`,
+    `maint_asana_section`, `maint_freq_days`, `maint_ref`):
+    * `maint_ref` is an auto-generated random 12-character hex hash, created as
+      soon as any other maintenance field is filled in, with buttons to
+      regenerate it (starts a new Asana task) or clear the whole config.
+    * `maint_level` is a dropdown of the Asana tag keys from
+      `asana/shop_and_maintenance_tasks/tags` (excluding `tool_report`).
+    * `maint_asana_section` is a dropdown of the sections in the Asana
+      shop/maintenance project.
+    * `maint_freq_days` only accepts digits and clamps values below 1 on blur.
+    * A status line warns about missing required tags, and notes that any
+      `maint_*` tag enrolls the page in approvals (1 approval, see
+      `approvals.php`).
+  * **Tool Association** sets `tool_code` tags using a filterable multi-select
+    list of tools loaded from Airtable. Selected tools are shown as removable
+    chips; codes no longer in Airtable are kept and flagged as unknown.
+  * `maint_*` and `tool_code` rows are hidden from the generic **Page Tags**
+    tab (with a note pointing at the new tabs) so each tag is edited in exactly
+    one place; the tabs submit hidden `tags[...]` inputs with the page form so
+    BookStack saves them as normal page tags.
+  * Options come from the protohaven_api server (`/wiki/tool_codes` and
+    `/wiki/maintenance_options`) via the theme's `/tool_tags/options` route,
+    which uses Laravel's `Http` client with `PH_API_URL` (default
+    `http://protohaven_api_flask:5000`) and caches responses with Laravel's
+    cache (1h for tools, 24h for maintenance options). Failures are shown in
+    the tabs with a retry button and are never cached;
+    `/tool_tags/options?refresh=1` forces a refresh.
 * `run_tests.php` runs the theme's PHP unit tests outside of BookStack
   (`php bookstack/theme/run_tests.php`, also run by pre-commit).
 

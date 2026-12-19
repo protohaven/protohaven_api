@@ -1,6 +1,10 @@
 """Airtable basic API commands"""
 
+import io
+import json
 import logging
+import tarfile
+from os.path import getsize
 from typing import Any, Iterable
 from urllib.parse import parse_qs, urlparse
 
@@ -61,6 +65,40 @@ def get_nocodb_schema(base):
     if status != 200:
         raise RuntimeError(f"NocoDB metadata fetch {base}", status, content)
     return content
+
+
+def _add_tar_json(tar: tarfile.TarFile, name: str, data: Any) -> None:
+    """Add a pretty-printed JSON file to an open tarball"""
+    content = json.dumps(data, indent=2).encode("utf-8")
+    info = tarfile.TarInfo(name=name)
+    info.size = len(content)
+    tar.addfile(tarinfo=info, fileobj=io.BytesIO(content))
+
+
+def write_backup_tar(dest, data_config, get_schema, get_records, skip_tables=()):
+    """Writes a tarball of schema and record dumps for every configured table.
+
+    Args:
+        dest: output location for the tarball
+        data_config: mapping of base name to {table_name: table_id} from config
+        get_schema: callable(base) returning schema metadata for the base
+        get_records: callable(base, table_name) returning an iterable of records
+        skip_tables: table names to omit (e.g. credentials or base IDs)
+    Returns:
+        File size
+    """
+    with tarfile.open(dest, "w:gz") as tar:
+        for base, tables in data_config.items():
+            _add_tar_json(tar, f"{base}/_schema.json", get_schema(base))
+            for table_name in tables:
+                if table_name in skip_tables:
+                    continue
+                _add_tar_json(
+                    tar,
+                    f"{base}/{table_name}.json",
+                    list(get_records(base, table_name)),
+                )
+    return getsize(dest)
 
 
 NOCODB_PAGE_SIZE = 1000
