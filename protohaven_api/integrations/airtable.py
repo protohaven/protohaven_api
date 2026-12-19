@@ -1,17 +1,14 @@
 """Airtable integration (classes, tool state etc)"""  # pylint: disable=too-many-lines
 
 import datetime
-import io
 import json
 import logging
 import re
-import tarfile
 import traceback
 import urllib.parse
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from functools import lru_cache
-from os.path import getsize
 from typing import Any, Iterable
 
 from dateutil import parser as dateparser
@@ -29,6 +26,7 @@ from protohaven_api.integrations.airtable_base import (
     get_record,
     insert_records,
     update_record,
+    write_backup_tar,
 )
 from protohaven_api.integrations.data.warm_cache import WarmDict
 from protohaven_api.integrations.models import (
@@ -790,6 +788,26 @@ def get_tools():
     return get_all_records("tools_and_equipment", "tools")
 
 
+def get_tool_code_options() -> list[dict[str, str]]:
+    """Return tools with their codes for choosing `tool_code` wiki tags.
+
+    Codes are normalized to upper case and de-duplicated, and entries without
+    a tool code are skipped. Results are sorted by tool name then code.
+    """
+    result = []
+    seen = set()
+    for row in get_tools():
+        fields = row.get("fields") or {}
+        code = _tool_code(fields.get("Tool Code") or fields.get("Tool_Code"))
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        name = str(fields.get("Tool Name") or fields.get("Name") or "").strip()
+        area = _first_area(fields.get("Name (from Shop Area)") or fields.get("Areas"))
+        result.append({"code": code, "name": name, "area": area or ""})
+    return sorted(result, key=lambda t: (t["name"].lower(), t["code"]))
+
+
 @dataclass
 class RecertConfig:  # pylint: disable=too-few-public-methods, too-many-instance-attributes
     """All metadata used to inform whether or not a member's clearance should undergo
@@ -1376,21 +1394,10 @@ def fetch_airtable_backup(dest: str) -> int:
     Returns:
         File size
     """
-    with tarfile.open(dest, "w:gz") as tar:
-        for base, tables in get_config("airtable/data").items():
-            schema = get_airtable_schema(base)
-            schema_content = json.dumps(schema, indent=2).encode("utf-8")
-            schema_info = tarfile.TarInfo(name=f"{base}/_schema.json")
-            schema_info.size = len(schema_content)
-            tar.addfile(tarinfo=schema_info, fileobj=io.BytesIO(schema_content))
-
-            for table_name, _ in tables.items():
-                if table_name in ("token", "base_id"):
-                    continue
-                records = list(get_all_records(base, table_name))
-                content = json.dumps(records, indent=2).encode("utf-8")
-                data_stream = io.BytesIO(content)
-                info = tarfile.TarInfo(name=f"{base}/{table_name}.json")
-                info.size = len(content)
-                tar.addfile(tarinfo=info, fileobj=data_stream)
-    return getsize(dest)
+    return write_backup_tar(
+        dest,
+        get_config("airtable/data"),
+        get_airtable_schema,
+        get_all_records,
+        skip_tables=("token", "base_id"),
+    )

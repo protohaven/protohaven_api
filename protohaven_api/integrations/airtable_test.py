@@ -932,6 +932,43 @@ def test_get_clearance_codes(mocker):
     ]
 
 
+def test_get_tool_code_options(mocker):
+    """Tool codes are normalized, deduped, sorted and include names/areas"""
+    mocker.patch.object(
+        a,
+        "get_tools",
+        return_value=[
+            {
+                "fields": {
+                    "Tool Code": "ls1",
+                    "Tool Name": "Laser Saw",
+                    "Name (from Shop Area)": ["Digital Fabrication"],
+                }
+            },
+            {
+                "fields": {
+                    "Tool Code": "LS1",
+                    "Tool Name": "Laser Saw Duplicate",
+                    "Name (from Shop Area)": ["Other"],
+                }
+            },
+            {
+                "fields": {
+                    "Tool Code": "BND",
+                    "Tool Name": "Bandsaw",
+                    "Name (from Shop Area)": ["Woodshop"],
+                }
+            },
+            {"fields": {"Tool Name": "No Code"}},
+            {"fields": {"Tool Code": "  ", "Tool Name": "Blank Code"}},
+        ],
+    )
+    assert a.get_tool_code_options() == [
+        {"code": "BND", "name": "Bandsaw", "area": "Woodshop"},
+        {"code": "LS1", "name": "Laser Saw", "area": "Digital Fabrication"},
+    ]
+
+
 def test_get_class_areas(mocker):
     """Class scheduling area options are sorted and fetched from tools_and_equipment"""
     get_records = mocker.patch.object(
