@@ -117,6 +117,11 @@ function testApprovalBannerApprovedShown() {
   assert_contains($got, "2 of 3 approvals given", "Banner shows approval count");
   assert_contains($got, "{$url}?latest=1", "Banner links to the latest revision");
   assert_not_contains($got, "#D9381E", "Banner is not the warning style");
+  assert_contains(
+    $got,
+    "the most recent approved version of this page.<br>Revision #5 is pending approval",
+    "Pending revision starts on its own line"
+  );
 }
 
 function testApprovalBannerLatestPending() {
@@ -135,6 +140,11 @@ function testApprovalBannerLatestPending() {
   assert_contains($got, "href=\"{$url}\"", "Banner links back to the approved content");
   assert_contains($got, "revision #2", "Banner names the approved revision");
   assert_not_contains($got, "latest=1", "Banner doesn't link to itself");
+  assert_contains(
+    $got,
+    "is pending approval (<a href=\"/approvals\">1 of 2 approvals given</a>).<br><a href=\"{$url}\">See revision #2</a>",
+    "Link to the approved content starts on its own line"
+  );
 }
 
 function testApprovalBannerNoApprovals() {

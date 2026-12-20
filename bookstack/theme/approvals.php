@@ -281,8 +281,8 @@ function approvalBannerParts($state, $page_url, $displayed) {
 
   if ($displayed === "approved") {
     return [
-      "inner" => "Showing <strong>revision #{$approved}</strong>, the most recent approved version of this page. " .
-        "Revision #{$latest} is pending approval ({$count}). " .
+      "inner" => "Showing <strong>revision #{$approved}</strong>, the most recent approved version of this page." .
+        "<br>Revision #{$latest} is pending approval ({$count}). " .
         "<a href=\"{$latest_url}\">See the latest revision</a>.",
       "style" => "background-color:#EEF4FA; border:1px solid #C4D4E4; border-radius:3px; padding:10px 14px; margin-bottom:18px; font-size:0.9em;",
       "pending" => true,
@@ -300,8 +300,8 @@ function approvalBannerParts($state, $page_url, $displayed) {
   if ($approved != $latest) {
     // The latest revision is being viewed, but an older one is approved.
     return [
-      "inner" => "This revision (#{$latest}) is pending approval ({$count}). " .
-        "<a href=\"{$url}\">See revision #{$approved}</a> for the most recent approved content.",
+      "inner" => "This revision (#{$latest}) is pending approval ({$count})." .
+        "<br><a href=\"{$url}\">See revision #{$approved}</a> for the most recent approved content.",
       "style" => $warning_style,
       "pending" => true,
     ];
