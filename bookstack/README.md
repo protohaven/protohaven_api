@@ -113,6 +113,36 @@ any approval-related JavaScript - if an older version of this file (with the
 `/approvals/...` fetch script) is still in the admin setting, replace it with
 this file's contents.
 
+# Local development
+
+BookStack runs via [docker-compose.yaml](./docker-compose.yaml), which reads
+secrets from two gitignored env files in this directory:
+
+* `db_env.secret` - `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE=bookstackapp`,
+  `MYSQL_USER=bookstack` and `MYSQL_PASSWORD` for the MariaDB container.
+* `dev_env.secret` - the BookStack app config: `APP_KEY`, `APP_URL`,
+  `DB_HOST=bookstack_db`, `DB_PORT=3306`, `DB_DATABASE=bookstackapp`,
+  `DB_USERNAME=bookstack` and `DB_PASSWORD` (matching the above).
+
+Ask another Protohaven dev for a copy of these files. Then:
+
+```shell
+cd bookstack
+./init_or_update_bookstack.sh   # wipe local BookStack data & restore from the snapshot
+./snapshot_bookstack.sh         # write db_backup.sql.gz + files_backup.tar.gz from the running stack
+```
+
+`snapshot_bookstack.sh` writes the same two files as the production `backup_wiki`
+CLI command (see [Backups](#backups)) into this directory; they're gitignored
+since they contain wiki data and API keys. `init_or_update_bookstack.sh` wipes
+`bookstack_app_data`/`bookstack_db_data` and restores BookStack from them (it
+also accepts a production backup dropped into this directory).
+
+Once the containers are up, browse to http://localhost:6875. The `bookstack`
+service requires the `protohaven` profile (see docker-compose.yaml); a brand new
+(empty) database needs a `no_plugin` profile run first, as described in the
+comments there.
+
 # Backups
 
 Backups are handled via protohaven_api.cli command `backup_wiki`, run periodically via Cronicle (at https://cron.protohaven.org)
@@ -148,5 +178,8 @@ tar -xvf /tmp/files_backup.tar.gz
 # This should have created a /tmp/config folder. This gets mounted as /config in the container, so
 # we just need to move everything inside that folder into the volume.
 cp -rT /tmp/config/* ./bookstack_app_data/
-
 ```
+
+For a dev environment, `./init_or_update_bookstack.sh` automates all of the above
+(stop containers, wipe `bookstack_app_data`/`bookstack_db_data`, load the dump
+and file archive, then start BookStack).

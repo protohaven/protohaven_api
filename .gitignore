@@ -170,8 +170,13 @@ protohaven_api/static/svelte/
 mock_data.pkl
 bookstack/env.secret
 bookstack/db_env.secret
+bookstack/dev_env.secret
 bookstack/bookstack_app_data
 bookstack/bookstack_db_data
+# Snapshots from bookstack/snapshot_bookstack.sh - contain user data and API keys
+bookstack/db_backup.sql
+bookstack/db_backup.sql.gz
+bookstack/files_backup.tar.gz
 wordpress/wordpress
 svelte/package-lock.json
 
