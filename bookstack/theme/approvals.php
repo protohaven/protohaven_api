@@ -529,7 +529,12 @@ function approverStatusBanner($pending, $helped) {
   return "<div class=\"ph-approver-banner print-hidden flex-container-row wrap items-center justify-space-between gap-m px-l py-s\""
     . " style=\"background-color:var(--color-primary-light); border-bottom:1px solid var(--color-primary); font-size:0.9em;\">"
     . "<span>" . approvalIcon("check-circle") . " You are a <strong>Wiki Approver</strong> &mdash; {$pending_text}, and {$helped_text}.</span>"
+    . "<div class=\"flex-container-row items-center gap-m\">"
     . "<a href=\"/approvals\" class=\"button outline small my-none\">Review approvals &raquo;</a>"
+    // Dismissal is remembered in localStorage by approvals_banner.blade.php.
+    . "<button type=\"button\" class=\"ph-approver-banner-dismiss\" title=\"Hide this banner for 14 days\""
+    . " aria-label=\"Hide approver banner for 14 days\">" . approvalIcon("close") . "</button>"
+    . "</div>"
     . "</div>";
 }
 

@@ -32,7 +32,9 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
   * Approvers see a persistent banner below the header with the number of pages
     awaiting approval, the number of pages they've helped approve, and a link to
     `/approvals` (`approvals_banner.blade.php`, rendered after
-    `layouts.parts.header`). Their **Approval Actions** menu is rendered inside
+    `layouts.parts.header`). An **X** on the right of that banner hides it for 14
+    days (remembered in `localStorage`) before it shows up again. Their
+    **Approval Actions** menu is rendered inside
     the pending-approval banner above the page content rather than beside it.
     Approvers also get an **Approvals** entry in the top
     navbar next to Shelves/Books/Settings (`approvals_nav_link.blade.php`,

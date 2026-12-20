@@ -360,6 +360,18 @@ function testApproverStatusBanner() {
   $got = approverStatusBanner(4, 12);
   assert_contains($got, "4 pages need approval", "Plural pending count");
   assert_contains($got, "you've helped approve 12 pages", "Plural helped count");
+
+  // The banner can be dismissed; everything else sits left of the "X".
+  assert_contains($got, "ph-approver-banner-dismiss", "Banner has a dismiss button");
+  assert_contains($got, "Hide approver banner for 14 days", "Dismiss button is labelled");
+  if (strpos($got, "Review approvals") > strpos($got, "ph-approver-banner-dismiss")) {
+    throw new AssertionError("Dismiss button should be to the right of the approvals link");
+  }
+
+  $blade = file_get_contents(__DIR__ . "/approvals_banner.blade.php");
+  assert_contains($blade, "ph-approver-banner-hidden-until", "Dismissal stored in localStorage");
+  assert_contains($blade, "14 * 24 * 60 * 60 * 1000", "Dismissal lasts 14 days");
+  assert_contains($blade, "banner.remove()", "Banner is removed from the page when dismissed");
 }
 
 function testApprovalOverviewFromData() {
