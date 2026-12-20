@@ -97,7 +97,7 @@ data instead of the real CRM:
   | --- | --- |
   | `session_secret` | `OIDC_SESSION_SECRET` (if unset) |
   | `rsa_private_key.pem` | `OIDC_RSA_PRIVATE_KEY` (if unset) |
-  | `oidc_public_key.pem` | `OIDC_PUBLIC_KEY` for the dev BookStack (`file:///config/dev_secrets/oidc_public_key.pem`) |
+  | `oidc_public_key.pem` | `OIDC_PUBLIC_KEY` for the dev BookStack (`file:///dev_secrets/oidc_public_key.pem`) |
   | `tls_cert.pem`, `tls_key.pem` | HTTPS serving when `oidc/issuer` is `https://` |
 
   Delete the directory to rotate all of them. Secret values you *do* specify

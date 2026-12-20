@@ -32,8 +32,10 @@ services:
       - ./bookstack_app_data:/config
       # Generated on first start of the oidc service in ../compose.yaml (see
       # oidc_service/dev_secrets.py). Holds the public key BookStack verifies our
-      # ID tokens with, and the TLS certificate it trusts.
-      - ../.dev_secrets:/config/dev_secrets:ro
+      # ID tokens with, and the TLS certificate it trusts. Deliberately *not*
+      # under /config: this container chowns everything there on startup, which
+      # fails (noisily) on a read-only mount.
+      - ../.dev_secrets:/dev_secrets:ro
     ports:
       - 6875:80
     restart: unless-stopped
@@ -47,7 +49,7 @@ services:
       # NB: setting `volumes` here replaces the list inherited from base_tmpl,
       # so the base mounts have to be repeated.
       - ./bookstack_app_data:/config
-      - ../.dev_secrets:/config/dev_secrets:ro
+      - ../.dev_secrets:/dev_secrets:ro
       # This volume mount pre-creates the /config/www directory, which apparently
       # interferes with initial setup and DB creation with obscure errors.
       # bookstack_initial_setup should be run before this service
@@ -67,6 +69,29 @@ services:
       # admin user to the neon CRM email of the user you want to have admin permissions.
       # Stop the service, re-add the APP_THEME env var, and start it up again.
       - APP_THEME=protohaven
+      # Log in through the local oidc service (see ../compose.yaml and README.md).
+      # These are set here rather than in dev_env.secret so the local stack always
+      # uses the local provider, even when dev_env.secret holds a copy of the
+      # production values. `environment` wins over `env_file`.
+      - AUTH_METHOD=oidc
+      - OIDC_NAME=Protohaven SSO
+      - OIDC_ISSUER=https://localhost:5002
+      - OIDC_ISSUER_DISCOVER=false
+      - OIDC_CLIENT_ID=bookstack
+      # Dev-only client secret, shared with the oidc service (not a real secret)
+      - OIDC_CLIENT_SECRET=bookstack_dev_secret  # pragma: allowlist secret
+      - OIDC_AUTH_ENDPOINT=https://localhost:5002/authorize
+      # BookStack is on the protohaven_api_default network, so it reaches the
+      # oidc container by name.
+      - OIDC_TOKEN_ENDPOINT=https://protohaven_api_oidc:5002/token
+      - OIDC_USERINFO_ENDPOINT=https://protohaven_api_oidc:5002/userinfo
+      # Both files are generated on first start of the oidc service (see
+      # oidc_service/dev_secrets.py). That's outside /config on purpose: this
+      # container chowns /config on startup, which fails noisily on a read-only
+      # mount.
+      - OIDC_PUBLIC_KEY=file:///dev_secrets/oidc_public_key.pem
+      - OIDC_USER_TO_GROUPS=false
+      - OIDC_REMOVE_FROM_GROUPS=false
       # Base URL of the protohaven_api server. The theme's Maintenance Automation
       # and Tool Association editor tabs use it to load maintenance options and
       # the Airtable tool list (see theme/tool_tags.php).

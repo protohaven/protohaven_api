@@ -130,8 +130,6 @@ Don't have them? Generate them (values that are already set are kept):
 ./dev_secrets.sh
 ```
 
-That also points BookStack at the local OIDC service (see below).
-
 Then:
 
 ```shell
@@ -152,9 +150,12 @@ comments there.
 
 ## Logging in (OIDC)
 
-The generated `dev_env.secret` sets `AUTH_METHOD=oidc` and points BookStack at the
-`oidc` service in the repository root [compose.yaml](../compose.yaml), so the
-dev wiki uses the same login flow as production. Start it with:
+[docker-compose.yaml](./docker-compose.yaml) sets `AUTH_METHOD=oidc` and the
+`OIDC_*` variables for the `bookstack` service, pointing it at the `oidc` service
+in the repository root [compose.yaml](../compose.yaml), so the dev wiki uses the
+same login flow as production. They live in the compose file (rather than in
+`dev_env.secret`) so the local stack always uses the local provider, even if your
+copy of `dev_env.secret` has the production values in it. Start the service with:
 
 ```shell
 docker compose watch oidc   # from the repository root; also brings up NocoDB
@@ -171,7 +172,7 @@ first start (into the gitignored `.dev_secrets` at the repository root).
 BookStack refuses to talk to OIDC endpoints that aren't HTTPS, so
 `trust_dev_oidc_cert.sh` installs that certificate into the container's trust
 store on startup, and the public key that verifies our ID tokens is mounted at
-`/config/dev_secrets`.
+`/dev_secrets`.
 
 BookStack's role sync leaves the `Admin` role alone (as in production), so your
 dev user won't be an admin. After your first OIDC login, grant yourself Admin:
@@ -180,8 +181,10 @@ dev user won't be an admin. After your first OIDC login, grant yourself Admin:
 ./dev_make_admin.sh   # pass a Neon account ID to promote a different dev user
 ```
 
-If you change the settings in `dev_env.secret` (or delete `.dev_secrets` to
-rotate the generated keys/certificate), restart the containers to pick them up.
+If you change the settings in `dev_env.secret` (or delete `.dev_secrets` to rotate
+the generated keys/certificate), restart the containers to pick them up. Before
+this was handled in `docker-compose.yaml`, `dev_env.secret` had to hold the OIDC
+settings; any `AUTH_METHOD`/`OIDC_*` lines left in it are ignored now.
 
 # Backups
 

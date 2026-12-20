@@ -4,7 +4,7 @@
 # it. Mounted into /custom-cont-init.d by docker-compose.yaml, so it runs on
 # every container start.
 
-CERT=/config/dev_secrets/tls_cert.pem
+CERT=/dev_secrets/tls_cert.pem
 
 echo "[trust-dev-oidc-cert] Checking for $CERT"
 
