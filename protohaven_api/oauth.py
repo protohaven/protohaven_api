@@ -9,11 +9,6 @@ from protohaven_api.config import get_config
 
 log = logging.getLogger("oauth")
 
-# Neon account used for local dev logins when NEON_DEV_ACCOUNT_ID isn't set.
-# 8888 is "Tech Lead" in the fake_neon dev data (see ./nocodb/init_or_update_nocodb.sh),
-# which gets the Staff role and Wiki Approver in BookStack.
-DEFAULT_DEV_ACCOUNT_ID = "8888"
-
 
 def is_dev():
     """Return True when running against the fake/dev Neon service"""
@@ -21,11 +16,18 @@ def is_dev():
 
 
 def dev_account_id():
-    """Return the Neon account ID used for logins in dev mode"""
-    return (
-        str(get_config("neon/dev_account_id", DEFAULT_DEV_ACCOUNT_ID) or "")
-        or DEFAULT_DEV_ACCOUNT_ID
-    )
+    """Return the Neon account ID used for logins in dev mode
+
+    Set by neon/dev_account_id ($NEON_DEV_ACCOUNT_ID); see .env.default for the
+    default fake account.
+    """
+    neon_id = str(get_config("neon/dev_account_id", "") or "").strip()
+    if not neon_id or neon_id.startswith("${"):
+        raise RuntimeError(
+            "neon/dev_account_id ($NEON_DEV_ACCOUNT_ID) must be set to log in "
+            "in dev mode; see .env.default"
+        )
+    return neon_id
 
 
 def prep_request(redirect_uri):

@@ -82,9 +82,10 @@ data instead of the real CRM:
 
 - `/authorize` skips the Neon OAuth consent screen and immediately redirects
   back to the client with the Neon account ID from `neon/dev_account_id`
-  (`$NEON_DEV_ACCOUNT_ID`, default `8888`, "Tech Lead" in the fake data) used as
-  the authorization code; `/token` exchanges that code for the same ID. No Neon
-  API credentials are needed locally.
+  (`$NEON_DEV_ACCOUNT_ID`, `8888` = "Tech Lead" in `.env.default`) used as the
+  authorization code; `/token` exchanges that code for the same ID. No Neon API
+  credentials are needed locally. The service refuses to log in if
+  `NEON_DEV_ACCOUNT_ID` is unset.
 - Account details (email, roles, clearances, membership) are fetched through
   `DevConnector`/`dev_neon.py` from the fake data loaded into NocoDB by
   `nocodb/init_or_update_nocodb.sh`.

@@ -162,7 +162,8 @@ docker compose watch oidc   # from the repository root; also brings up NocoDB
 
 Nothing else is needed to get signed in: in dev the OIDC service skips the real
 Neon CRM and logs you in as the fake Neon account `$NEON_DEV_ACCOUNT_ID`
-(`8888`, "Tech Lead", `staff@demo.com`), using the fake data in NocoDB. See
+(`8888` = "Tech Lead", `staff@demo.com`, from `.env.default`), using the fake
+data in NocoDB. See
 [oidc_service/README.md](../oidc_service/README.md#development-mode).
 
 The service serves HTTPS with a self-signed certificate that is generated on

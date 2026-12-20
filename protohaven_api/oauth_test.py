@@ -1,5 +1,7 @@
 """Tests for Neon OAuth helpers"""
 
+import pytest
+
 from protohaven_api import oauth
 
 
@@ -81,11 +83,18 @@ def test_retrieve_token_dev(mocker):
     post.assert_not_called()
 
 
-def test_dev_account_id_defaults(mocker):
-    """The default dev account falls back to the fake data's staff account"""
-    mocker.patch.object(oauth, "get_config", return_value=None)
-    assert oauth.dev_account_id() == oauth.DEFAULT_DEV_ACCOUNT_ID
-    assert oauth.DEFAULT_DEV_ACCOUNT_ID == "8888"
+def test_dev_account_id(mocker):
+    """The dev login account comes from config (.env.default by default)"""
+    mocker.patch.object(oauth, "get_config", return_value="8888")
+    assert oauth.dev_account_id() == "8888"
+
+
+def test_dev_account_id_required(mocker):
+    """An unset dev account is an error rather than a silent fallback"""
+    for value in (None, "", "  ", "${NEON_DEV_ACCOUNT_ID}"):
+        mocker.patch.object(oauth, "get_config", return_value=value)
+        with pytest.raises(RuntimeError, match="NEON_DEV_ACCOUNT_ID"):
+            oauth.dev_account_id()
 
 
 def test_is_dev(mocker):

@@ -6,7 +6,8 @@ set -euo pipefail
 # wiki. BookStack's role sync deliberately leaves Admin alone, so this is a
 # one-time-per-user manual step (also fine to re-run).
 #
-# Usage: ./dev_make_admin.sh [NEON_ID]   (defaults to $NEON_DEV_ACCOUNT_ID/8888)
+# Usage: ./dev_make_admin.sh [NEON_ID]
+# Defaults to $NEON_DEV_ACCOUNT_ID, or NEON_DEV_ACCOUNT_ID from ../.env.default.
 
 echo "This script will:"
 echo "  1. Find the BookStack user linked to the dev Neon account"
@@ -17,8 +18,20 @@ echo "Make sure you've logged into BookStack through OIDC at least once first,"
 echo "otherwise the user won't exist yet."
 echo ""
 
-NEON_ID="${1:-${NEON_DEV_ACCOUNT_ID:-8888}}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONTAINER="${BOOKSTACK_DB_CONTAINER:-bookstack_db}"
+
+NEON_ID="${1:-${NEON_DEV_ACCOUNT_ID:-}}"
+if [[ -z "$NEON_ID" ]]; then
+    # Same default the API and OIDC service use
+    NEON_ID="$(grep -E '^NEON_DEV_ACCOUNT_ID=' "$SCRIPT_DIR/../.env.default" | tail -n1 | cut -d= -f2-)"
+fi
+if [[ -z "$NEON_ID" ]]; then
+    echo "Error: no Neon account ID given and NEON_DEV_ACCOUNT_ID is unset."
+    exit 1
+fi
+echo "Using dev Neon account $NEON_ID"
+echo ""
 
 # BookStack runs its own mariadb container; use the credentials it was given.
 docker exec "$CONTAINER" sh -c "

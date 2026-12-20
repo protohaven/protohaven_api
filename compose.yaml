@@ -118,7 +118,6 @@ services:
       OIDC_NOCODB_CLIENT_ID: "nocodb"
       OIDC_NOCODB_CLIENT_SECRET: "nocodb_dev_secret" # pragma: allowlist secret
       OIDC_NOCODB_REDIRECT_URI: "http://localhost:9090/api/v1/oauth2/callback"
-      NEON_DEV_ACCOUNT_ID: "8888"
     volumes:
       # Shared with bookstack/docker-compose.yaml, which trusts the generated
       # TLS certificate and verifies ID tokens with the generated public key.
