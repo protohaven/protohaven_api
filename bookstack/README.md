@@ -124,10 +124,17 @@ secrets from two gitignored env files in this directory:
   `DB_HOST=bookstack_db`, `DB_PORT=3306`, `DB_DATABASE=bookstackapp`,
   `DB_USERNAME=bookstack` and `DB_PASSWORD` (matching the above).
 
-Ask another Protohaven dev for a copy of these files. Then:
+Don't have them? Generate them (values that are already set are kept):
 
 ```shell
-cd bookstack
+./dev_secrets.sh
+```
+
+That also points BookStack at the local OIDC service (see below).
+
+Then:
+
+```shell
 ./init_or_update_bookstack.sh   # wipe local BookStack data & restore from the snapshot
 ./snapshot_bookstack.sh         # write db_backup.sql.gz + files_backup.tar.gz from the running stack
 ```
@@ -142,6 +149,38 @@ Once the containers are up, browse to http://localhost:6875. The `bookstack`
 service requires the `protohaven` profile (see docker-compose.yaml); a brand new
 (empty) database needs a `no_plugin` profile run first, as described in the
 comments there.
+
+## Logging in (OIDC)
+
+The generated `dev_env.secret` sets `AUTH_METHOD=oidc` and points BookStack at the
+`oidc` service in the repository root [compose.yaml](../compose.yaml), so the
+dev wiki uses the same login flow as production. Start it with:
+
+```shell
+docker compose watch oidc   # from the repository root; also brings up NocoDB
+```
+
+Nothing else is needed to get signed in: in dev the OIDC service skips the real
+Neon CRM and logs you in as the fake Neon account `$NEON_DEV_ACCOUNT_ID`
+(`8888`, "Tech Lead", `staff@demo.com`), using the fake data in NocoDB. See
+[oidc_service/README.md](../oidc_service/README.md#development-mode).
+
+The service serves HTTPS with a self-signed certificate that is generated on
+first start (into the gitignored `.dev_secrets` at the repository root).
+BookStack refuses to talk to OIDC endpoints that aren't HTTPS, so
+`trust_dev_oidc_cert.sh` installs that certificate into the container's trust
+store on startup, and the public key that verifies our ID tokens is mounted at
+`/config/dev_secrets`.
+
+BookStack's role sync leaves the `Admin` role alone (as in production), so your
+dev user won't be an admin. After your first OIDC login, grant yourself Admin:
+
+```shell
+./dev_make_admin.sh   # pass a Neon account ID to promote a different dev user
+```
+
+If you change the settings in `dev_env.secret` (or delete `.dev_secrets` to
+rotate the generated keys/certificate), restart the containers to pick them up.
 
 # Backups
 

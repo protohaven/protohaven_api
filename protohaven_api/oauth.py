@@ -1,14 +1,43 @@
 """OAuth integration with Neon CRM"""
 
+import logging
 import urllib.parse
 
 import requests
 
 from protohaven_api.config import get_config
 
+log = logging.getLogger("oauth")
+
+# Neon account used for local dev logins when NEON_DEV_ACCOUNT_ID isn't set.
+# 8888 is "Tech Lead" in the fake_neon dev data (see ./nocodb/init_or_update_nocodb.sh),
+# which gets the Staff role and Wiki Approver in BookStack.
+DEFAULT_DEV_ACCOUNT_ID = "8888"
+
+
+def is_dev():
+    """Return True when running against the fake/dev Neon service"""
+    return str(get_config("general/server_mode", "prod")).lower() != "prod"
+
+
+def dev_account_id():
+    """Return the Neon account ID used for logins in dev mode"""
+    return (
+        str(get_config("neon/dev_account_id", DEFAULT_DEV_ACCOUNT_ID) or "")
+        or DEFAULT_DEV_ACCOUNT_ID
+    )
+
 
 def prep_request(redirect_uri):
     """Prepare an oauth URI"""
+    if is_dev():
+        # There's no Neon CRM in dev, so skip the consent screen and bounce
+        # straight back to the redirect URI with our dev account ID as the
+        # authorization code. retrieve_token() turns it back into a token.
+        neon_id = dev_account_id()
+        log.info("Dev mode: logging in as fake Neon account %s", neon_id)
+        sep = "&" if urllib.parse.urlparse(redirect_uri).query else "?"
+        return f"{redirect_uri}{sep}code={neon_id}"
     redirect_uri = urllib.parse.quote_plus(
         redirect_uri.replace("localhost", "127.0.0.1")
     )
@@ -22,12 +51,21 @@ def prep_request(redirect_uri):
 
 def logout_uri():
     """Return the Neon CRM SSO logout URL"""
+    if is_dev():
+        # Nothing to log out of upstream in dev; go back to the app root.
+        return "/"
     app_url = get_config("neon/app_url", "https://protohaven.app.neoncrm.com/")
     return f"{app_url.rstrip('/')}/nx/logout"
 
 
 def retrieve_token(redirect_uri, authorization_code):
     """Get the user token (i.e. the user's account_id) after a successful OAuth"""
+    if is_dev():
+        # See prep_request: in dev the authorization code *is* the account ID.
+        log.info(
+            "Dev mode: treating code as fake Neon account ID %s", authorization_code
+        )
+        return {"access_token": authorization_code}
     rep = requests.post(
         "https://app.neoncrm.com/np/oauth/token",
         data={

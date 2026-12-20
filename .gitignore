@@ -124,6 +124,8 @@ celerybeat.pid
 .env.secret
 .env
 .venv
+# Randomly generated dev secrets for the oidc service
+.dev_secrets
 env/
 venv/
 ENV/

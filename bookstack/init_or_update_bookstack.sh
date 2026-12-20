@@ -54,28 +54,12 @@ fi
 
 # Both of these are gitignored because they hold secrets. The DB credentials in
 # db_env.secret double as the BookStack app's DB credentials in dev_env.secret.
-for secret in db_env.secret dev_env.secret; do
-    if [[ ! -f "$SCRIPT_DIR/$secret" ]]; then
-        echo "Error: $SCRIPT_DIR/$secret is missing."
-        echo "Request a copy from another Protohaven dev, or create a local-only one."
-        echo "At minimum it needs:"
-        if [[ "$secret" == db_env.secret ]]; then
-            echo "  MYSQL_ROOT_PASSWORD=..."        # pragma: allowlist secret
-            echo "  MYSQL_DATABASE=bookstackapp"
-            echo "  MYSQL_USER=bookstack"
-            echo "  MYSQL_PASSWORD=..."             # pragma: allowlist secret
-        else
-            echo "  APP_KEY=base64:...  # generate with 'openssl rand -base64 32'"
-            echo "  APP_URL=http://localhost:6875"
-            echo "  DB_HOST=bookstack_db"
-            echo "  DB_PORT=3306"
-            echo "  DB_DATABASE=bookstackapp"
-            echo "  DB_USERNAME=bookstack"
-            echo "  DB_PASSWORD=..."
-        fi
-        exit 1
-    fi
-done
+# dev_secrets.sh generates any that are missing (randomly) so a fresh checkout
+# can be brought up without asking a colleague for their copies.
+if [[ ! -f "$SCRIPT_DIR/db_env.secret" || ! -f "$SCRIPT_DIR/dev_env.secret" ]]; then
+    echo " ====== Generating missing secret files with ./dev_secrets.sh... ====== "
+    "$SCRIPT_DIR/dev_secrets.sh"
+fi
 
 if ! grep -qE '^[[:space:]]*(export[[:space:]]+)?MYSQL_USER=' "$SCRIPT_DIR/db_env.secret"; then
     echo "Error: MYSQL_USER is not set in $SCRIPT_DIR/db_env.secret."

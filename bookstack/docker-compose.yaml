@@ -30,6 +30,10 @@ services:
       - APP_DEBUG=true
     volumes:
       - ./bookstack_app_data:/config
+      # Generated on first start of the oidc service in ../compose.yaml (see
+      # oidc_service/dev_secrets.py). Holds the public key BookStack verifies our
+      # ID tokens with, and the TLS certificate it trusts.
+      - ../.dev_secrets:/config/dev_secrets:ro
     ports:
       - 6875:80
     restart: unless-stopped
@@ -40,10 +44,17 @@ services:
     <<: *base_tmpl
     profiles: ["protohaven"]
     volumes:
+      # NB: setting `volumes` here replaces the list inherited from base_tmpl,
+      # so the base mounts have to be repeated.
+      - ./bookstack_app_data:/config
+      - ../.dev_secrets:/config/dev_secrets:ro
       # This volume mount pre-creates the /config/www directory, which apparently
       # interferes with initial setup and DB creation with obscure errors.
       # bookstack_initial_setup should be run before this service
       - ./theme:/config/www/themes/protohaven
+      # Trusts the self-signed dev TLS certificate that the oidc service serves
+      # HTTPS with. BookStack refuses to talk to non-HTTPS OIDC endpoints.
+      - ./trust_dev_oidc_cert.sh:/custom-cont-init.d/90-trust-dev-oidc-cert:ro
     environment:
       # This is a custom theme that preserves Protohaven role sync after
       # BookStack's built-in OIDC authentication.
