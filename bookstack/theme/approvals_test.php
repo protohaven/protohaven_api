@@ -442,6 +442,76 @@ function testApprovalOverviewFromData() {
   assert_equal($never["approved_rev"], null, "Never-approved page has no approved revision");
   assert_equal($never["needed"], 1, "Never-approved page needs a full approval");
   assert_equal($never["creator_ids"], [1], "Never-approved page records its creator");
+
+  // Per-approver history, including pages that are now fully approved.
+  $past = [];
+  foreach ($got["approved"][1] as $row) {
+    $past[$row["page_id"]] = $row;
+  }
+  assert_equal(array_keys($past), [10, 11], "Approver 1's history holds every page they approved");
+  assert_equal($past[10]["my_rev"], 1, "History records the approved revision");
+  assert_equal($past[10]["needs_approval"], true, "Still-pending page is flagged as such");
+  assert_equal($past[11]["needs_approval"], false, "Fully approved page is flagged as approved");
+  assert_equal($past[11]["name"], "Air Compressor", "History rows carry page details");
+
+  assert_equal(count($got["approved"][2]), 1, "Approver 2 only approved one page");
+  $forever = $got["approved"][3][0];
+  assert_equal($forever["page_id"], 12, "Forever approvals are recorded");
+  assert_equal($forever["my_rev"], "all", "Approve #forever recorded as 'all'");
+  assert_equal($forever["needs_approval"], false, "Forever-approved page needs no approval");
+
+  // Approvers with no approvals have no history.
+  $got = approvalOverviewFromData($pages, $revisions, $comments, $approvers + [4 => true]);
+  assert_equal(isset($got["approved"][4]), false, "Approvers who haven't approved anything have no history");
+}
+
+function testApprovalPastList() {
+  $pages = [
+    [
+      "id" => 20, "name" => "Bandsaw", "url" => "https://wiki.test/books/tools/page/bandsaw",
+      "book" => "Tools", "chapter" => "", "thresh" => 2,
+      "created_by" => 9, "updated_by" => 9, "tags" => [],
+    ],
+    [
+      "id" => 21, "name" => "Air Compressor", "url" => "https://wiki.test/books/tools/page/air",
+      "book" => "Tools", "chapter" => "", "thresh" => 2,
+      "created_by" => 9, "updated_by" => 9, "tags" => [],
+    ],
+  ];
+  $revisions = [
+    20 => [["id" => 200, "revision_number" => 1, "created_by" => 9], ["id" => 201, "revision_number" => 2, "created_by" => 9]],
+    21 => [["id" => 210, "revision_number" => 1, "created_by" => 9]],
+  ];
+  $comments = [
+    20 => [
+      ["html" => "<p>Approve #1</p>", "author" => 1, "timestamp" => 1000],
+      ["html" => "<p>Approve #2</p>", "author" => 1, "timestamp" => 2000],
+    ],
+    21 => [["html" => "<p>Approve #1</p>", "author" => 2, "timestamp" => 500]],
+  ];
+  $approvers = [1 => true, 2 => true];
+
+  $got = approvalOverviewFromData($pages, $revisions, $comments, $approvers);
+  $mine = $got["approved"][1];
+  assert_equal(count($mine), 1, "One history row per page, not per approval comment");
+  assert_equal($mine[0]["my_rev"], 2, "Highest approved revision wins");
+  assert_equal($mine[0]["my_timestamp"], 2000, "Most recent approval timestamp kept");
+  assert_equal($got["helped"][1], 1, "Helped count matches the history");
+
+  // Sorted like the pending lists.
+  $sorted = sortApprovalRows(array_merge($mine, $got["approved"][2]));
+  assert_equal(
+    implode(",", array_column($sorted, "name")),
+    "Air Compressor,Bandsaw",
+    "History rows sort by book, chapter and page name"
+  );
+
+  $blade = file_get_contents(__DIR__ . "/approvals.blade.php");
+  assert_contains($blade, "Past Approvals", "Past approvals section heading present");
+  assert_contains($blade, "No documents.", "Empty sections show a placeholder");
+  assert_contains($blade, "ph-approval-empty", "Placeholder is marked for styling");
+  $source = file_get_contents(__DIR__ . "/approvals.php");
+  assert_contains($source, "\"past\" => \$past", "Approvals route passes the viewer's past approvals");
 }
 
 function testArrangeApprovalRows() {
@@ -551,8 +621,10 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
     testApprovalActionsMenu();
     testApproverStatusBanner();
     testApprovalsNavLink();
+    testCurrentUserId();
     testApprovalListRowLayout();
     testApprovalOverviewFromData();
+    testApprovalPastList();
     testArrangeApprovalRows();
     testApprovalPageContent();
     echo "ALL TESTS PASS";
@@ -585,6 +657,22 @@ function testApprovalListRowLayout() {
     "flex-container-row ph-approval-item",
     "Row itself isn't a flex row"
   );
+}
+
+function testCurrentUserId() {
+  $GLOBALS["protohaven_user"] = null;
+  assert_equal(currentUserId(), 0, "No user means no id");
+  $GLOBALS["protohaven_user"] = (object) ["id" => 5, "name" => "Someone"];
+  assert_equal(currentUserId(), 5, "Logged-in user id returned");
+  // BookStack's guest user is a real row with an id; it must not count as one.
+  $GLOBALS["protohaven_user"] = new class {
+    public $id = 2;
+    public function isGuest() {
+      return true;
+    }
+  };
+  assert_equal(currentUserId(), 0, "BookStack's guest account has no user id");
+  $GLOBALS["protohaven_user"] = null;
 }
 
 function testApprovalsNavLink() {

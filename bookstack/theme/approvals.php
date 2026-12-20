@@ -52,7 +52,15 @@ function currentUserId() {
     return 0;
   }
   $u = user();
-  return $u ? (int) $u->id : 0;
+  if (!$u) {
+    return 0;
+  }
+  // BookStack's guest account is a real `users` row (the "Public" user), so
+  // guests have a non-zero id. Treat them as having no user id at all.
+  if (method_exists($u, "isGuest") && $u->isGuest()) {
+    return 0;
+  }
+  return (int) $u->id;
 }
 
 /**
@@ -553,6 +561,7 @@ function approverStatusBanner($pending, $helped) {
 function approvalOverviewFromData($pages, $revisions, $comments, $approvers) {
   $rows = [];
   $helped = [];
+  $approved = [];
   $pending_count = 0;
 
   foreach ($pages as $p) {
@@ -587,8 +596,10 @@ function approvalOverviewFromData($pages, $revisions, $comments, $approvers) {
     $page_comments = $comments[$pid] ?? [];
     $state = Approval::resolveState($page_comments, $approvers, $thresh);
 
-    // Approvers who have given an approval on this page (any revision), used
-    // to group pages they've previously approved and to count their help.
+    // Approvers who have given an approval on this page (any revision), used to
+    // group pages they've previously approved, to count their help and to build
+    // each approver's "Past Approvals" list. Each entry records the highest
+    // revision that approver approved ("all" for `Approve #forever`) and when.
     $page_approvers = [];
     foreach ($page_comments as $c) {
       $cmd = Approval::extractCommand($c["html"] ?? "");
@@ -596,17 +607,47 @@ function approvalOverviewFromData($pages, $revisions, $comments, $approvers) {
         continue;
       }
       $author = (int) ($c["author"] ?? 0);
-      if (array_key_exists($author, $approvers)) {
-        $page_approvers[$author] = true;
+      if (!array_key_exists($author, $approvers)) {
+        continue;
       }
-    }
-    foreach (array_keys($page_approvers) as $author) {
-      $helped[$author] = ($helped[$author] ?? 0) + 1;
+      $entry = $page_approvers[$author] ?? ["rev" => null, "timestamp" => null];
+      if ($cmd["rev"] === "all") {
+        $entry["rev"] = "all";
+      } elseif ($entry["rev"] !== "all") {
+        $rev_num = (int) $cmd["rev"];
+        if (is_null($entry["rev"]) || $rev_num > $entry["rev"]) {
+          $entry["rev"] = $rev_num;
+        }
+      }
+      $timestamp = $c["timestamp"] ?? null;
+      if (!is_null($timestamp) && (is_null($entry["timestamp"]) || $timestamp > $entry["timestamp"])) {
+        $entry["timestamp"] = $timestamp;
+      }
+      $page_approvers[$author] = $entry;
     }
 
     $approved_rev = $state["approved_revision"];
     $latest_num = (int) $latest["revision_number"];
-    if ($approved_rev === "all" || (is_null($approved_rev) === false && (int) $approved_rev === $latest_num)) {
+    $needs_approval = !($approved_rev === "all" || (is_null($approved_rev) === false && (int) $approved_rev === $latest_num));
+
+    foreach ($page_approvers as $author => $entry) {
+      $helped[$author] = ($helped[$author] ?? 0) + 1;
+      $approved[$author][] = [
+        "page_id" => $pid,
+        "name" => $p["name"] ?? "",
+        "url" => $p["url"] ?? "",
+        "book" => $p["book"] ?? "",
+        "chapter" => $p["chapter"] ?? "",
+        "tags" => $p["tags"] ?? [],
+        "thresh" => $thresh,
+        "latest_rev" => $latest_num,
+        "my_rev" => $entry["rev"],
+        "my_timestamp" => $entry["timestamp"],
+        "needs_approval" => $needs_approval,
+      ];
+    }
+
+    if (!$needs_approval) {
       continue; // Nothing needs approval on this page
     }
 
@@ -634,6 +675,9 @@ function approvalOverviewFromData($pages, $revisions, $comments, $approvers) {
     "pending_count" => $pending_count,
     "helped" => $helped,
     "rows" => $rows,
+    // user id => pages that approver has approved (any revision), including
+    // pages that are now fully approved and so aren't in `rows`.
+    "approved" => $approved,
   ];
 }
 
@@ -654,15 +698,18 @@ function arrangeApprovalRows($rows, $user_id) {
       $others[] = $row;
     }
   }
-  $sort = function ($a, $b) {
+  return ["mine" => sortApprovalRows($mine), "others" => sortApprovalRows($others)];
+}
+
+/** Sort approval rows by book, chapter and page name. */
+function sortApprovalRows($rows) {
+  usort($rows, function ($a, $b) {
     return strcasecmp($a["book"] ?? "", $b["book"] ?? "")
       ?: strcasecmp($a["chapter"] ?? "", $b["chapter"] ?? "")
       ?: strcasecmp($a["name"] ?? "", $b["name"] ?? "")
       ?: ($a["page_id"] ?? 0) <=> ($b["page_id"] ?? 0);
-  };
-  usort($mine, $sort);
-  usort($others, $sort);
-  return ["mine" => $mine, "others" => $others];
+  });
+  return $rows;
 }
 
 function computeApprovalOverview() {
@@ -905,10 +952,12 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
   });
 
   $router->get('/approvals', function () {
+    $user_id = currentUserId();
     $overview = loadApprovalOverview();
-    $groups = arrangeApprovalRows($overview["rows"], currentUserId());
+    $groups = arrangeApprovalRows($overview["rows"], $user_id);
+    $past = sortApprovalRows($overview["approved"][$user_id] ?? []);
     $filter_tags = [];
-    foreach ($overview["rows"] as $row) {
+    foreach (array_merge($overview["rows"], $past) as $row) {
       foreach ($row["tags"] as $tag) {
         $filter_tags["{$tag['name']}={$tag['value']}"] = true;
       }
@@ -916,6 +965,8 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
     ksort($filter_tags);
     return view('approvals', [
       "groups" => $groups,
+      "past" => $past,
+      "signed_in" => $user_id > 0,
       "pending_count" => $overview["pending_count"],
       "filter_tags" => array_keys($filter_tags),
     ]);

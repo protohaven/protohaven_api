@@ -40,11 +40,15 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
     navbar next to Shelves/Books/Settings (`approvals_nav_link.blade.php`,
     rendered after `layouts.parts.header-links`); nobody else sees it.
   * `/approvals` (`approvals.blade.php`) lists pages awaiting approval using
-    BookStack's list styling, with pages the viewer created, edited or previously
-    approved grouped towards the top. Each row links the page title across the
-    full width of the row, with the book/chapter, revision state, approval counts
-    and tags beneath it. The data behind it is cached for 60s and
-    invalidated whenever an approval action is taken.
+    BookStack's list styling, split into **Pages you created, edited, or approved**
+    and **Other pages needing approval**. Both sections are always shown and fall
+    back to a "No documents." placeholder when empty. Below them, **Past
+    Approvals** lists every page the logged-in user has approved (any revision,
+    including pages that are now fully approved), with the revision they
+    approved, when, and whether the page still needs approval. Each row links the
+    page title across the full width of the row, with the book/chapter, revision
+    state, approval counts and tags beneath it. The data behind it is cached for
+    60s and invalidated whenever an approval action is taken.
   * All users get a "Hide approval comments" checkbox (checked by default,
     remembered in `localStorage`) above the comments list, injected by
     `approvals_comments_toggle.blade.php` before `comments.comments`. It only
