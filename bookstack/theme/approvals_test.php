@@ -172,6 +172,54 @@ function testApprovalBannerNotEnrolled() {
   assert_equal(approvalBanner($state, "https://wiki/books/tools/page/foo", "approved"), "", "No banner without revisions");
 }
 
+function testApprovalBannerWithActions() {
+  $url = "https://wiki.protohaven.org/books/tools/page/bandsaw";
+  $menu = "<div class=\"ph-approval-actions\">MENU</div>";
+  $pending = [
+    "approved_revision" => 2,
+    "approved_id" => 12,
+    "latest_revision" => 5,
+    "latest_id" => 15,
+    "approvals" => [5 => [1]],
+    "thresh" => 2,
+  ];
+
+  // The red pending-approval banner holds the action menu.
+  $got = approvalBanner($pending, $url, "latest", $menu);
+  assert_contains($got, "ph-approval-pending-banner", "Pending banner gets the marker class");
+  assert_contains($got, "This revision (#5) is pending approval", "Banner text still shown");
+  assert_contains($got, "1 of 2 approvals given", "Banner still shows the approval count");
+  assert_contains($got, $menu, "Action menu embedded in the banner");
+  assert_contains($got, "<style>", "Styles for the embedded menu included");
+  if (strpos($got, "pending approval") > strpos($got, $menu)) {
+    throw new AssertionError("Menu should follow the banner message, not precede it");
+  }
+  // No menu, no extra wrappers.
+  $alone = approvalBanner($pending, $url, "latest");
+  assert_not_contains($alone, "ph-approval-pending-banner", "Marker class only added with the menu");
+
+  // The blue "showing the approved revision" notice holds it too.
+  $got = approvalBanner($pending, $url, "approved", $menu);
+  assert_contains($got, "ph-approval-pending-banner", "Approved-revision notice is a pending banner");
+  assert_contains($got, $menu, "Action menu embedded in the approved-revision notice");
+  assert_contains($got, "See the latest revision", "Notice still links to the latest revision");
+
+  // The small "Approved" note is not a banner: the menu stays beside it.
+  $approved = [
+    "approved_revision" => 5,
+    "approved_id" => 15,
+    "latest_revision" => 5,
+    "latest_id" => 15,
+    "approvals" => [5 => [1, 2]],
+    "thresh" => 2,
+    "approval_timestamp" => 1735689600,
+  ];
+  $got = approvalBanner($approved, $url, "latest", $menu);
+  assert_contains($got, "Approved", "Approved note still shown");
+  assert_not_contains($got, "ph-approval-pending-banner", "Approved note is not a pending banner");
+  assert_not_contains($got, $menu, "Approved note doesn't swallow the action menu");
+}
+
 /**
  * Build a page with two revisions (rev #1 approved, rev #2 pending).
  * Only usable via run_tests.php, which stubs out BookStack's models.
@@ -408,6 +456,7 @@ function testApprovalPageContent() {
   assert_contains($got, "APPROVED CONTENT", "Approved revision content shown by default");
   assert_not_contains($got, "LATEST CONTENT", "Latest revision content hidden by default");
   assert_contains($got, "/books/tools/page/bandsaw?latest=1", "Banner links to the latest revision");
+  assert_not_contains($got, "ph-approval-pending-banner", "Non-approvers just get the plain notice");
 
   // ...unless the latest revision is explicitly requested.
   $GLOBALS["protohaven_request"] = new ProtohavenRequest("/books/tools/page/bandsaw", ["latest" => "1"]);
@@ -443,6 +492,7 @@ function testApprovalPageContent() {
   assert_contains($got, ">Approve All<", "Approvers can approve all revisions");
   assert_contains($got, ">Unapprove<", "Approvers can unapprove");
   assert_contains($got, "APPROVED CONTENT", "Banner and menu don't hide the approved content");
+  assert_contains($got, "ph-approval-pending-banner", "Action menu rendered inside the pending-approval banner");
   // Viewing the approved revision (#1) while #2 is pending: Approve targets #2,
   // Unapprove targets the revision being viewed (#1).
   assert_contains($got, 'value="approve"><input type="hidden" name="rev" value="2"', "Approve targets the latest revision");
@@ -472,11 +522,14 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
     testApprovalBannerNoApprovals();
     testApprovalBannerLatestApproved();
     testApprovalBannerNotEnrolled();
+    testApprovalBannerWithActions();
     testApprovalActionComment();
     testPlanApprovalAction();
     testApprovalDisplayedRevision();
     testApprovalActionsMenu();
     testApproverStatusBanner();
+    testApprovalsNavLink();
+    testApprovalListRowLayout();
     testApprovalOverviewFromData();
     testArrangeApprovalRows();
     testApprovalPageContent();
@@ -493,6 +546,41 @@ function testApprovalStateWithNeonApprovers() {
   $got = approvalStateWithNeonApprovers($state, [10 => "111", 20 => "222"]);
   assert_equal($got["approvals"], [1 => ["111", "222"], 2 => ["30"]], "Approver IDs mapped to Neon IDs with fallback");
   assert_equal($state["approvals"], [1 => [10, 20], 2 => [30]], "Original state is not modified");
+}
+
+function testApprovalListRowLayout() {
+  $blade = file_get_contents(__DIR__ . "/approvals.blade.php");
+  assert_contains($blade, "ph-approvals-page py-l", "Approvals card is padded away from the header");
+  assert_contains($blade, "display:block; width:100%;", "Page title link spans the full row");
+  $row = substr($blade, strpos($blade, "item-list-row ph-approval-item"));
+  $title = strpos($row, "ph-approval-item-title");
+  $meta = strpos($row, '<div class="text-muted text-small">');
+  if ($title === false || $meta === false || $title > $meta) {
+    throw new AssertionError("Title link should come before the metadata underneath it");
+  }
+  assert_not_contains(
+    substr($row, 0, $meta),
+    "flex-container-row ph-approval-item",
+    "Row itself isn't a flex row"
+  );
+}
+
+function testApprovalsNavLink() {
+  assert_equal(approvalsNavLink(false), "", "Non-approvers don't get the navbar link");
+  assert_equal(approvalsNavLink(0), "", "guests don't get the navbar link");
+  $link = approvalsNavLink(true);
+  assert_contains($link, 'href="/approvals"', "approvers get a link to /approvals");
+  assert_contains($link, "Approvals", "link is labelled Approvals");
+  assert_not_contains(approvalsNavLink(false), "/approvals", "no link for non-approvers");
+
+  $source = file_get_contents(__DIR__ . "/approvals.php");
+  assert_contains(
+    $source,
+    "renderAfter('layouts.parts.header-links', 'approvals_nav_link')",
+    "Approvals link renders in the navbar links row"
+  );
+  $blade = file_get_contents(__DIR__ . "/approvals_nav_link.blade.php");
+  assert_contains($blade, "approvalsNavLink()", "navbar blade view renders the approver-only link");
 }
 
 ?>

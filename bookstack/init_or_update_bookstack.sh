@@ -19,6 +19,7 @@ COMPOSE_FILE="$SCRIPT_DIR/docker-compose.yaml"
 APP_DATA_DIR="$SCRIPT_DIR/bookstack_app_data"
 DB_DATA_DIR="$SCRIPT_DIR/bookstack_db_data"
 FILES_BACKUP="$SCRIPT_DIR/files_backup.tar.gz"
+HEAD_CONTENT_FILE="$SCRIPT_DIR/custom_head_content.html"
 DB_CONTAINER="bookstack_db"
 DOCKER_NETWORK="protohaven_api_default"
 
@@ -104,8 +105,6 @@ rm -rf "$APP_DATA_DIR" "$DB_DATA_DIR"
 echo -e "$HDR Starting MariaDB... $HDR"
 compose up -d bookstack_db
 
-# The MariaDB credentials are expanded inside the container, where db_env.secret's
-# MYSQL_USER, MYSQL_PASSWORD and MYSQL_DATABASE are part of the environment.
 wait_for_db() {
     local deadline=$((SECONDS + 180))
     while (( SECONDS < deadline )); do
@@ -123,13 +122,35 @@ if ! wait_for_db; then
     exit 1
 fi
 
+# Runs the SQL on stdin against the BookStack database. The MariaDB credentials
+# are expanded inside the container, where db_env.secret's MYSQL_USER,
+# MYSQL_PASSWORD and MYSQL_DATABASE are part of the environment.
+db_exec() {
+    docker exec -i "$DB_CONTAINER" sh -c \
+        'exec mariadb -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "${MYSQL_DATABASE:-bookstackapp}"'
+}
+
 echo -e "$HDR Loading database data from $(basename "$DB_BACKUP")... $HDR"
 if [[ "$DB_BACKUP" == *.gz ]]; then
     gzip -dc "$DB_BACKUP"
 else
     cat "$DB_BACKUP"
-fi | docker exec -i "$DB_CONTAINER" sh -c \
-    'exec mariadb -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "${MYSQL_DATABASE:-bookstackapp}"'
+fi | db_exec
+
+# BookStack stores *Settings > Customization > Custom HTML head content* in the
+# `settings` table; apply bookstack/custom_head_content.html so a freshly
+# initialized wiki is styled like production without clicking through the admin
+# UI. This runs before BookStack starts, so there's no cache to invalidate.
+if [[ -f "$HEAD_CONTENT_FILE" ]]; then
+    echo -e "$HDR Applying custom HTML head content... $HDR"
+    {
+        printf "DELETE FROM settings WHERE setting_key = 'app-custom-head';\n"
+        printf "INSERT INTO settings (setting_key, value, type, created_at, updated_at)"
+        printf " VALUES ('app-custom-head', '"
+        sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g" "$HEAD_CONTENT_FILE"
+        printf "', 'string', NOW(), NOW());\n"
+    } | db_exec
+fi
 
 # Load the files into the app volume before BookStack inits it. A production
 # backup tars absolute /config/www paths (stored as config/www/...) while

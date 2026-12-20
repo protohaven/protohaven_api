@@ -1,7 +1,8 @@
 @extends('layouts.simple')
 
 @section('body')
-    <div class="container small ph-approvals-page">
+    {{-- py-l keeps the card clear of the header bar and approver banner --}}
+    <div class="container small ph-approvals-page py-l">
         <main class="card content-wrap">
             <div class="flex-container-row wrap justify-space-between items-center gap-m">
                 <h1 class="list-heading">Page Approvals</h1>
@@ -37,12 +38,16 @@
                         <h2 class="list-heading mt-l">{{ $heading }}</h2>
                         <div class="item-list">
                             @foreach ($groups[$groupKey] as $row)
-                                <div class="item-list-row ph-approval-item flex-container-row wrap items-center gap-m px-m py-s"
+                                {{-- The page title spans the whole row; its book, revision state,
+                                     tags and approval counts sit underneath it. --}}
+                                <div class="item-list-row ph-approval-item px-m py-s"
                                      data-tags="{{ strtolower(implode('|', array_map(function ($tag) { return $tag['name'] . '=' . $tag['value']; }, $row['tags']))) }}">
-                                    <div class="flex-fill">
-                                        <a href="{{ $row['url'] }}?latest=1" target="_blank" class="entity-list-item-name">
-                                            {{ $row['name'] }}
-                                        </a>
+                                    <a href="{{ $row['url'] }}?latest=1" target="_blank"
+                                       class="entity-list-item-name ph-approval-item-title"
+                                       style="display:block; width:100%;">
+                                        {{ $row['name'] }}
+                                    </a>
+                                    <div class="flex-container-row wrap items-center justify-space-between gap-m mt-xs">
                                         <div class="text-muted text-small">
                                             {{ $row['book'] }}@if ($row['chapter']) / {{ $row['chapter'] }}@endif
                                             &middot; revision #{{ $row['latest_rev'] }}
@@ -52,23 +57,23 @@
                                                 &middot; <em>never approved</em>
                                             @endif
                                         </div>
-                                        @if (count($row['tags']) > 0)
-                                            <div class="entity-item-tags mt-xs flex-container-row wrap gap-xs">
-                                                @foreach ($row['tags'] as $tag)
-                                                    <div class="tag-item primary-background-light">
-                                                        <div class="tag-name"><span>@icon('tag'){{ $tag['name'] }}</span></div>
-                                                        @if ($tag['value'] !== '')
-                                                            <div class="tag-value"><span>{{ $tag['value'] }}</span></div>
-                                                        @endif
-                                                    </div>
-                                                @endforeach
-                                            </div>
-                                        @endif
+                                        <div class="text-small">
+                                            <strong>{{ $row['needed'] }}</strong> {{ $row['needed'] == 1 ? 'approval' : 'approvals' }} needed
+                                            <span class="text-muted">&middot; {{ $row['given'] }} of {{ $row['thresh'] }} given</span>
+                                        </div>
                                     </div>
-                                    <div class="text-right">
-                                        <strong>{{ $row['needed'] }}</strong> {{ $row['needed'] == 1 ? 'approval' : 'approvals' }} needed
-                                        <div class="text-muted text-small">{{ $row['given'] }} of {{ $row['thresh'] }} given</div>
-                                    </div>
+                                    @if (count($row['tags']) > 0)
+                                        <div class="entity-item-tags mt-xs flex-container-row wrap gap-xs">
+                                            @foreach ($row['tags'] as $tag)
+                                                <div class="tag-item primary-background-light">
+                                                    <div class="tag-name"><span>@icon('tag'){{ $tag['name'] }}</span></div>
+                                                    @if ($tag['value'] !== '')
+                                                        <div class="tag-value"><span>{{ $tag['value'] }}</span></div>
+                                                    @endif
+                                                </div>
+                                            @endforeach
+                                        </div>
+                                    @endif
                                 </div>
                             @endforeach
                         </div>

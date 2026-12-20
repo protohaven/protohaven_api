@@ -32,10 +32,16 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
   * Approvers see a persistent banner below the header with the number of pages
     awaiting approval, the number of pages they've helped approve, and a link to
     `/approvals` (`approvals_banner.blade.php`, rendered after
-    `layouts.parts.header`).
+    `layouts.parts.header`). Their **Approval Actions** menu is rendered inside
+    the pending-approval banner above the page content rather than beside it.
+    Approvers also get an **Approvals** entry in the top
+    navbar next to Shelves/Books/Settings (`approvals_nav_link.blade.php`,
+    rendered after `layouts.parts.header-links`); nobody else sees it.
   * `/approvals` (`approvals.blade.php`) lists pages awaiting approval using
     BookStack's list styling, with pages the viewer created, edited or previously
-    approved grouped towards the top. The data behind it is cached for 60s and
+    approved grouped towards the top. Each row links the page title across the
+    full width of the row, with the book/chapter, revision state, approval counts
+    and tags beneath it. The data behind it is cached for 60s and
     invalidated whenever an approval action is taken.
   * All users get a "Hide approval comments" checkbox (checked by default,
     remembered in `localStorage`) above the comments list, injected by
@@ -67,6 +73,8 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
     the total number of changes, kept up to date as the page is scrolled.
   * The previous/next buttons scroll the neighbouring change into view and
     flash it. They're disabled at the first/last change.
+  * It floats at the bottom centre of the page, clear of BookStack's "back to
+    top" flyout button in the bottom-right corner.
   * It is only rendered on the changes view (`changeNavIsChangesRequest()` in
     `change_navbar.php`), and stays hidden if a revision has no diff.
 * `tool_tags.blade.php` / `tool_tags.php` add two tabs next to **Page Tags**
@@ -105,9 +113,12 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
 
 ## Custom HTML head content
 
-The contents of [`custom_head_content.html`](./custom_head_content.html) must be
-also pasted into BookStack's admin settings (*Settings > Customization > Custom
-HTML head content*), which is where BookStack reads it from. Approval banners
+The contents of [`custom_head_content.html`](./custom_head_content.html) are also
+stored in BookStack's *Settings > Customization > Custom HTML head content*
+setting, which is where BookStack reads it from.
+`init_or_update_bookstack.sh` applies the file to that setting for you; when
+restoring a production backup by hand (see [Restoring backup](#restoring-backup)),
+paste the contents in yourself. Approval banners
 are rendered server-side by the theme, so the head content no longer contains
 any approval-related JavaScript - if an older version of this file (with the
 `/approvals/...` fetch script) is still in the admin setting, replace it with

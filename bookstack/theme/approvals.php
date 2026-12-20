@@ -261,18 +261,16 @@ function bannerHTML($inner, $style) {
 }
 
 /**
- * Build the notice shown above a page's content, describing the page's
- * approval state and linking to any other revision worth looking at.
- *
- * $displayed is the content actually being rendered: "approved" if the most
- * recent approved revision is shown, "latest" if the latest revision is shown.
- * Returns an empty string when there's nothing to say.
+ * Work out the banner shown above a page's content: its inner HTML, its inline
+ * style, and whether it's a "pending approval" notice (the red warning or the
+ * blue "showing the approved revision" notice) rather than the small
+ * "Approved" note. Returns null when there's nothing to say.
  */
-function approvalBanner($state, $page_url, $displayed) {
+function approvalBannerParts($state, $page_url, $displayed) {
   $approved = $state["approved_revision"] ?? null;
   $latest = $state["latest_revision"] ?? null;
   if ($approved === "all" || is_null($latest)) {
-    return "";
+    return null;
   }
   $url = htmlspecialchars($page_url, ENT_QUOTES);
   $latest_url = htmlspecialchars("{$page_url}?latest=1", ENT_QUOTES);
@@ -282,36 +280,78 @@ function approvalBanner($state, $page_url, $displayed) {
   $warning_style = "color:white; background-color:#D9381E; border-radius:3px; padding:10px 14px; margin-bottom:18px; font-weight:bold;";
 
   if ($displayed === "approved") {
-    return bannerHTML(
-      "Showing <strong>revision #{$approved}</strong>, the most recent approved version of this page. " .
+    return [
+      "inner" => "Showing <strong>revision #{$approved}</strong>, the most recent approved version of this page. " .
         "Revision #{$latest} is pending approval ({$count}). " .
         "<a href=\"{$latest_url}\">See the latest revision</a>.",
-      "background-color:#EEF4FA; border:1px solid #C4D4E4; border-radius:3px; padding:10px 14px; margin-bottom:18px; font-size:0.9em;"
-    );
+      "style" => "background-color:#EEF4FA; border:1px solid #C4D4E4; border-radius:3px; padding:10px 14px; margin-bottom:18px; font-size:0.9em;",
+      "pending" => true,
+    ];
   }
 
   if (is_null($approved)) {
-    return bannerHTML(
-      "This revision (#{$latest}) is pending approval ({$count}).",
-      $warning_style
-    );
+    return [
+      "inner" => "This revision (#{$latest}) is pending approval ({$count}).",
+      "style" => $warning_style,
+      "pending" => true,
+    ];
   }
 
   if ($approved != $latest) {
     // The latest revision is being viewed, but an older one is approved.
-    return bannerHTML(
-      "This revision (#{$latest}) is pending approval ({$count}). " .
+    return [
+      "inner" => "This revision (#{$latest}) is pending approval ({$count}). " .
         "<a href=\"{$url}\">See revision #{$approved}</a> for the most recent approved content.",
-      $warning_style
-    );
+      "style" => $warning_style,
+      "pending" => true,
+    ];
   }
 
   $when = $state["approval_timestamp"] ?? null;
   $label = $when ? "Approved " . date("M j, Y", (int) $when) : "Approved";
-  return bannerHTML(
-    "<em><a href=\"/approvals\">{$label}</a></em>",
-    "float:right; font-size:0.85em;"
-  );
+  return [
+    "inner" => "<em><a href=\"/approvals\">{$label}</a></em>",
+    "style" => "float:right; font-size:0.85em;",
+    "pending" => false,
+  ];
+}
+
+/** Styles letting the approval action menu sit legibly inside a banner. */
+function approvalBannerStyles() {
+  return "<style>"
+    . ".ph-approval-pending-banner .ph-approval-actions { font-weight: normal; }"
+    . ".ph-approval-pending-banner .ph-approval-actions .button {"
+    . " color:inherit; border-color:currentColor; background-color:transparent; }"
+    . ".ph-approval-pending-banner .ph-approval-actions .button:hover {"
+    . " background-color:rgba(255,255,255,0.25); }"
+    . "</style>";
+}
+
+/**
+ * Build the notice shown above a page's content, describing the page's
+ * approval state and linking to any other revision worth looking at.
+ *
+ * $displayed is the content actually being rendered: "approved" if the most
+ * recent approved revision is shown, "latest" if the latest revision is shown.
+ * When given, $actions (the approvers' action menu) is placed inside the
+ * pending-approval banner rather than beside it. Returns an empty string when
+ * there's nothing to say.
+ */
+function approvalBanner($state, $page_url, $displayed, $actions = "") {
+  $parts = approvalBannerParts($state, $page_url, $displayed);
+  if (is_null($parts)) {
+    return "";
+  }
+  if ($parts["pending"] && $actions !== "") {
+    return approvalBannerStyles()
+      . "<div class=\"ph-approval-pending-banner\" style=\"{$parts["style"]}"
+      . " display:flex; flex-wrap:wrap; gap:10px; align-items:center;"
+      . " justify-content:space-between;\">"
+      . "<div style=\"flex:1 1 260px; min-width:0;\">{$parts["inner"]}</div>"
+      . "<div style=\"flex:none;\">{$actions}</div>"
+      . "</div>";
+  }
+  return bannerHTML($parts["inner"], $parts["style"]);
 }
 
 /* ------------------------------------------------------------------
@@ -717,10 +757,33 @@ function approverStats($user_id) {
   ];
 }
 
+/**
+ * Navbar link to the approvals overview, next to Shelves/Books/Settings.
+ * Returns an empty string for anyone who isn't a wiki approver, and for
+ * guests (who have no user id).
+ */
+function approvalsNavLink($is_approver = null) {
+  if (is_null($is_approver)) {
+    $is_approver = userIsApprover(currentUserId());
+  }
+  if (!$is_approver) {
+    return "";
+  }
+  return "<a href=\"/approvals\" class=\"ph-approvals-nav-link\">"
+    . approvalIcon("check-circle")
+    . "Approvals</a>";
+}
+
 function approvalPageHeader($page, $state, $mode) {
-  $banner = approvalBanner($state, $page->getUrl(), $mode);
   $menu = approvalActionsMenu($page, $state, null, approvalDisplayedRevision($state, $mode));
+  // The menu is passed to the banner so it can be rendered inside a
+  // pending-approval notice; it's only placed beside the small "Approved" note.
+  $banner = approvalBanner($state, $page->getUrl(), $mode, $menu);
   if ($menu === "") {
+    return $banner;
+  }
+  $parts = approvalBannerParts($state, $page->getUrl(), $mode);
+  if ($parts && $parts["pending"]) {
     return $banner;
   }
   $left = $banner === "" ? "" : "<div style=\"flex:1 1 360px; min-width:0;\">{$banner}</div>";
@@ -814,6 +877,8 @@ Theme::listen(ThemeEvents::ACTIVITY_LOGGED, function ($type, $detail) {
 // comments" toggle to the comments section of pages.
 Theme::listen(ThemeEvents::THEME_REGISTER_VIEWS, function (ThemeViews $themeViews) {
   $themeViews->renderAfter('layouts.parts.header', 'approvals_banner');
+  // Approvals link in the "Shelves / Books / Settings" row of the navbar
+  $themeViews->renderAfter('layouts.parts.header-links', 'approvals_nav_link');
   $themeViews->renderBefore('comments.comments', 'approvals_comments_toggle');
 });
 
