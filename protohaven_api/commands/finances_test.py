@@ -87,6 +87,40 @@ def test_transaction_alerts_active_with_unpaid_invoice(mocker, cli):
     assert "inv2_id" not in got[0]["body"]
 
 
+def test_transaction_alerts_untaxed_links_suppress_embeds(mocker, cli):
+    """Square dashboard links must be angle-bracketed so Discord doesn't embed them"""
+    mocker.patch.object(
+        f.sales,
+        "get_customer_name_map",
+        return_value={"cust_id": ("Test Customer", "test@example.com")},
+    )
+    mocker.patch.object(
+        f.sales,
+        "get_subscription_plan_map",
+        return_value={"plan_id": ("Test Plan", 1000)},
+    )
+    mocker.patch.object(f.sales, "get_unpaid_invoices_by_id", return_value=[])
+    mock_sub = {
+        "id": "sub_id",
+        "status": "ACTIVE",
+        "plan_variation_id": "plan_id",
+        "customer_id": "cust_id",
+        "invoice_ids": [],
+        "charged_through_date": d(10).isoformat(),
+    }
+    mocker.patch.object(f.sales, "get_subscriptions", return_value=[mock_sub])
+    mocker.patch.object(f.sales, "subscription_tax_pct", return_value=0.0)
+    mocker.patch.object(f, "tznow", return_value=d(0))
+
+    got = cli("transaction_alerts", [])
+
+    assert got and len(got) == 1
+    assert (
+        "([link](<https://squareup.com/dashboard/subscriptions-list/sub_id>))"
+        in got[0]["body"]
+    )
+
+
 def test_validate_memberships_empty(mocker):
     """Empty search shoud pass by default"""
     mocker.patch.object(neon, "search_active_members", return_value=[])
