@@ -1,5 +1,6 @@
 """Tests for the standalone OIDC provider."""
 
+import logging
 from unittest.mock import MagicMock
 from urllib.parse import parse_qs, urlparse
 
@@ -281,6 +282,58 @@ def test_parse_clients_ignores_unsubstituted_env_placeholders():
         ]
     )
     assert [c["client_id"] for c in parsed] == ["ok"]
+
+
+def test_parse_clients_warns_about_incomplete_client(caplog):
+    """Skipped clients are reported so misconfigured env vars are visible."""
+    with caplog.at_level(logging.WARNING, logger="oidc_service.clients"):
+        clients.parse_clients(
+            [
+                {
+                    "client_id": "half-configured",
+                    "client_secret": "${OIDC_NOCODB_CLIENT_SECRET}",
+                    "redirect_uris": ["http://localhost/callback"],
+                }
+            ]
+        )
+
+    assert "Ignoring OIDC client 'half-configured'" in caplog.text
+
+
+def test_startup_logs_configured_clients(mocker, caplog):
+    """Startup logs each configured client without leaking its secret."""
+    cfg = _config()
+    mocker.patch.object(
+        oidc_app,
+        "get_config",
+        side_effect=lambda path, default=None: cfg.get(path, default),
+    )
+    mocker.patch.object(
+        oidc_app.clients,
+        "load_clients",
+        return_value=clients.parse_clients(cfg["oidc/clients"]),
+    )
+
+    with caplog.at_level(logging.INFO, logger="oidc_service"):
+        oidc_app.create_app()
+
+    assert "Configured 1 OIDC client(s)" in caplog.text
+    assert f"bookstack -> {REDIRECT_URI}" in caplog.text
+    assert "bookstack-secret" not in caplog.text
+
+
+def test_describe_client_omits_secret():
+    """The client summary is safe to print on startup."""
+    summary = clients.describe_client(
+        {
+            "client_id": "bookstack",
+            "client_secret": "super-secret",  # pragma: allowlist secret
+            "redirect_uris": [REDIRECT_URI],
+        }
+    )
+
+    assert summary == f"bookstack -> {REDIRECT_URI}"
+    assert "super-secret" not in summary
 
 
 def test_jwks_contains_rsa_key(client):

@@ -67,6 +67,11 @@ Each client requires `client_id`, `client_secret`, and at least one
 `redirect_uris` entry. The file uses the same `${ENV_VAR}` substitution as
 `config.yaml`.
 
+On startup the service logs the path of the client config file, each usable
+client's `client_id` and registered `redirect_uris` (never its secret), and a
+warning for any entry skipped because a value was missing or an env var was
+left unsubstituted.
+
 For production, set `OIDC_ISSUER` to the externally reachable URL and configure
 a persistent `OIDC_RSA_PRIVATE_KEY` (use `\n` for line breaks in env files) and
 `OIDC_SESSION_SECRET`.
