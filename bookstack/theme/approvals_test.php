@@ -371,7 +371,20 @@ function testApproverStatusBanner() {
   $blade = file_get_contents(__DIR__ . "/approvals_banner.blade.php");
   assert_contains($blade, "ph-approver-banner-hidden-until", "Dismissal stored in localStorage");
   assert_contains($blade, "14 * 24 * 60 * 60 * 1000", "Dismissal lasts 14 days");
-  assert_contains($blade, "banner.remove()", "Banner is removed from the page when dismissed");
+  assert_contains($blade, "banner.hidden = true", "Banner is hidden when dismissed");
+  assert_contains($blade, "banner.hidden = false", "Banner can be restored by the toast's undo");
+
+  // Dismissing pops a toast explaining the 14 day window, offering to hide the
+  // banner forever on this device and letting that be undone.
+  assert_contains($blade, "ph-approver-toast", "Toast element present");
+  assert_contains($blade, 'role="status"', "Toast is announced to screen readers");
+  assert_contains($blade, "Approver banner hidden for 14 days.", "Toast states the 14 day duration");
+  assert_contains($blade, "Hide forever on this device", "Toast offers a permanent hide");
+  assert_contains($blade, "ph-approver-banner-hidden-forever", "Permanent hide stored separately");
+  assert_contains($blade, "Approver banner hidden forever on this device.", "Toast confirms the permanent hide");
+  assert_contains($blade, "'Undo'", "Permanent hide can be undone");
+  assert_contains($blade, "Approver banner restored.", "Undo confirms the banner is back");
+  assert_contains($blade, "print-hidden", "Toast is not printed");
 }
 
 function testApprovalOverviewFromData() {

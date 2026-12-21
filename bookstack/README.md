@@ -33,7 +33,10 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
     awaiting approval, the number of pages they've helped approve, and a link to
     `/approvals` (`approvals_banner.blade.php`, rendered after
     `layouts.parts.header`). An **X** on the right of that banner hides it for 14
-    days (remembered in `localStorage`) before it shows up again. Their
+    days (remembered in `localStorage`) before it shows up again, and pops a
+    toast at the bottom of the page saying so. The toast offers **Hide forever on
+    this device**, which stores a permanent flag instead and swaps the toast for
+    a confirmation with an **Undo** that brings the banner straight back. Their
     **Approval Actions** menu is rendered inside
     the pending-approval banner above the page content rather than beside it.
     Approvers also get an **Approvals** entry in the top
