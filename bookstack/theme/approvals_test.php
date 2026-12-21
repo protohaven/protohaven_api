@@ -117,6 +117,11 @@ function testApprovalBannerApprovedShown() {
   assert_contains($got, "2 of 3 approvals given", "Banner shows approval count");
   assert_contains($got, "{$url}?latest=1", "Banner links to the latest revision");
   assert_not_contains($got, "#D9381E", "Banner is not the warning style");
+  assert_contains(
+    $got,
+    "the most recent approved version of this page.<br>Revision #5 is pending approval",
+    "Pending revision starts on its own line"
+  );
 }
 
 function testApprovalBannerLatestPending() {
@@ -135,6 +140,11 @@ function testApprovalBannerLatestPending() {
   assert_contains($got, "href=\"{$url}\"", "Banner links back to the approved content");
   assert_contains($got, "revision #2", "Banner names the approved revision");
   assert_not_contains($got, "latest=1", "Banner doesn't link to itself");
+  assert_contains(
+    $got,
+    "is pending approval (<a href=\"/approvals\">1 of 2 approvals given</a>).<br><a href=\"{$url}\">See revision #2</a>",
+    "Link to the approved content starts on its own line"
+  );
 }
 
 function testApprovalBannerNoApprovals() {
@@ -170,6 +180,54 @@ function testApprovalBannerNotEnrolled() {
   assert_equal(approvalBanner($state, "https://wiki/books/tools/page/foo", "latest"), "", "No banner on permanent approval");
   $state = ["approved_revision" => null, "latest_revision" => null];
   assert_equal(approvalBanner($state, "https://wiki/books/tools/page/foo", "approved"), "", "No banner without revisions");
+}
+
+function testApprovalBannerWithActions() {
+  $url = "https://wiki.protohaven.org/books/tools/page/bandsaw";
+  $menu = "<div class=\"ph-approval-actions\">MENU</div>";
+  $pending = [
+    "approved_revision" => 2,
+    "approved_id" => 12,
+    "latest_revision" => 5,
+    "latest_id" => 15,
+    "approvals" => [5 => [1]],
+    "thresh" => 2,
+  ];
+
+  // The red pending-approval banner holds the action menu.
+  $got = approvalBanner($pending, $url, "latest", $menu);
+  assert_contains($got, "ph-approval-pending-banner", "Pending banner gets the marker class");
+  assert_contains($got, "This revision (#5) is pending approval", "Banner text still shown");
+  assert_contains($got, "1 of 2 approvals given", "Banner still shows the approval count");
+  assert_contains($got, $menu, "Action menu embedded in the banner");
+  assert_contains($got, "<style>", "Styles for the embedded menu included");
+  if (strpos($got, "pending approval") > strpos($got, $menu)) {
+    throw new AssertionError("Menu should follow the banner message, not precede it");
+  }
+  // No menu, no extra wrappers.
+  $alone = approvalBanner($pending, $url, "latest");
+  assert_not_contains($alone, "ph-approval-pending-banner", "Marker class only added with the menu");
+
+  // The blue "showing the approved revision" notice holds it too.
+  $got = approvalBanner($pending, $url, "approved", $menu);
+  assert_contains($got, "ph-approval-pending-banner", "Approved-revision notice is a pending banner");
+  assert_contains($got, $menu, "Action menu embedded in the approved-revision notice");
+  assert_contains($got, "See the latest revision", "Notice still links to the latest revision");
+
+  // The small "Approved" note is not a banner: the menu stays beside it.
+  $approved = [
+    "approved_revision" => 5,
+    "approved_id" => 15,
+    "latest_revision" => 5,
+    "latest_id" => 15,
+    "approvals" => [5 => [1, 2]],
+    "thresh" => 2,
+    "approval_timestamp" => 1735689600,
+  ];
+  $got = approvalBanner($approved, $url, "latest", $menu);
+  assert_contains($got, "Approved", "Approved note still shown");
+  assert_not_contains($got, "ph-approval-pending-banner", "Approved note is not a pending banner");
+  assert_not_contains($got, $menu, "Approved note doesn't swallow the action menu");
 }
 
 /**
@@ -302,6 +360,31 @@ function testApproverStatusBanner() {
   $got = approverStatusBanner(4, 12);
   assert_contains($got, "4 pages need approval", "Plural pending count");
   assert_contains($got, "you've helped approve 12 pages", "Plural helped count");
+
+  // The banner can be dismissed; everything else sits left of the "X".
+  assert_contains($got, "ph-approver-banner-dismiss", "Banner has a dismiss button");
+  assert_contains($got, "Hide approver banner for 14 days", "Dismiss button is labelled");
+  if (strpos($got, "Review approvals") > strpos($got, "ph-approver-banner-dismiss")) {
+    throw new AssertionError("Dismiss button should be to the right of the approvals link");
+  }
+
+  $blade = file_get_contents(__DIR__ . "/approvals_banner.blade.php");
+  assert_contains($blade, "ph-approver-banner-hidden-until", "Dismissal stored in localStorage");
+  assert_contains($blade, "14 * 24 * 60 * 60 * 1000", "Dismissal lasts 14 days");
+  assert_contains($blade, "banner.hidden = true", "Banner is hidden when dismissed");
+  assert_contains($blade, "banner.hidden = false", "Banner can be restored by the toast's undo");
+
+  // Dismissing pops a toast explaining the 14 day window, offering to hide the
+  // banner forever on this device and letting that be undone.
+  assert_contains($blade, "ph-approver-toast", "Toast element present");
+  assert_contains($blade, 'role="status"', "Toast is announced to screen readers");
+  assert_contains($blade, "Approver banner hidden for 14 days.", "Toast states the 14 day duration");
+  assert_contains($blade, "Hide forever on this device", "Toast offers a permanent hide");
+  assert_contains($blade, "ph-approver-banner-hidden-forever", "Permanent hide stored separately");
+  assert_contains($blade, "Approver banner hidden forever on this device.", "Toast confirms the permanent hide");
+  assert_contains($blade, "'Undo'", "Permanent hide can be undone");
+  assert_contains($blade, "Approver banner restored.", "Undo confirms the banner is back");
+  assert_contains($blade, "print-hidden", "Toast is not printed");
 }
 
 function testApprovalOverviewFromData() {
@@ -372,6 +455,76 @@ function testApprovalOverviewFromData() {
   assert_equal($never["approved_rev"], null, "Never-approved page has no approved revision");
   assert_equal($never["needed"], 1, "Never-approved page needs a full approval");
   assert_equal($never["creator_ids"], [1], "Never-approved page records its creator");
+
+  // Per-approver history, including pages that are now fully approved.
+  $past = [];
+  foreach ($got["approved"][1] as $row) {
+    $past[$row["page_id"]] = $row;
+  }
+  assert_equal(array_keys($past), [10, 11], "Approver 1's history holds every page they approved");
+  assert_equal($past[10]["my_rev"], 1, "History records the approved revision");
+  assert_equal($past[10]["needs_approval"], true, "Still-pending page is flagged as such");
+  assert_equal($past[11]["needs_approval"], false, "Fully approved page is flagged as approved");
+  assert_equal($past[11]["name"], "Air Compressor", "History rows carry page details");
+
+  assert_equal(count($got["approved"][2]), 1, "Approver 2 only approved one page");
+  $forever = $got["approved"][3][0];
+  assert_equal($forever["page_id"], 12, "Forever approvals are recorded");
+  assert_equal($forever["my_rev"], "all", "Approve #forever recorded as 'all'");
+  assert_equal($forever["needs_approval"], false, "Forever-approved page needs no approval");
+
+  // Approvers with no approvals have no history.
+  $got = approvalOverviewFromData($pages, $revisions, $comments, $approvers + [4 => true]);
+  assert_equal(isset($got["approved"][4]), false, "Approvers who haven't approved anything have no history");
+}
+
+function testApprovalPastList() {
+  $pages = [
+    [
+      "id" => 20, "name" => "Bandsaw", "url" => "https://wiki.test/books/tools/page/bandsaw",
+      "book" => "Tools", "chapter" => "", "thresh" => 2,
+      "created_by" => 9, "updated_by" => 9, "tags" => [],
+    ],
+    [
+      "id" => 21, "name" => "Air Compressor", "url" => "https://wiki.test/books/tools/page/air",
+      "book" => "Tools", "chapter" => "", "thresh" => 2,
+      "created_by" => 9, "updated_by" => 9, "tags" => [],
+    ],
+  ];
+  $revisions = [
+    20 => [["id" => 200, "revision_number" => 1, "created_by" => 9], ["id" => 201, "revision_number" => 2, "created_by" => 9]],
+    21 => [["id" => 210, "revision_number" => 1, "created_by" => 9]],
+  ];
+  $comments = [
+    20 => [
+      ["html" => "<p>Approve #1</p>", "author" => 1, "timestamp" => 1000],
+      ["html" => "<p>Approve #2</p>", "author" => 1, "timestamp" => 2000],
+    ],
+    21 => [["html" => "<p>Approve #1</p>", "author" => 2, "timestamp" => 500]],
+  ];
+  $approvers = [1 => true, 2 => true];
+
+  $got = approvalOverviewFromData($pages, $revisions, $comments, $approvers);
+  $mine = $got["approved"][1];
+  assert_equal(count($mine), 1, "One history row per page, not per approval comment");
+  assert_equal($mine[0]["my_rev"], 2, "Highest approved revision wins");
+  assert_equal($mine[0]["my_timestamp"], 2000, "Most recent approval timestamp kept");
+  assert_equal($got["helped"][1], 1, "Helped count matches the history");
+
+  // Sorted like the pending lists.
+  $sorted = sortApprovalRows(array_merge($mine, $got["approved"][2]));
+  assert_equal(
+    implode(",", array_column($sorted, "name")),
+    "Air Compressor,Bandsaw",
+    "History rows sort by book, chapter and page name"
+  );
+
+  $blade = file_get_contents(__DIR__ . "/approvals.blade.php");
+  assert_contains($blade, "Past Approvals", "Past approvals section heading present");
+  assert_contains($blade, "No documents.", "Empty sections show a placeholder");
+  assert_contains($blade, "ph-approval-empty", "Placeholder is marked for styling");
+  $source = file_get_contents(__DIR__ . "/approvals.php");
+  assert_contains($source, "\"past\" => \$past", "Approvals route passes the viewer's past approvals");
 }
 
 function testArrangeApprovalRows() {
@@ -408,6 +561,7 @@ function testApprovalPageContent() {
   assert_contains($got, "APPROVED CONTENT", "Approved revision content shown by default");
   assert_not_contains($got, "LATEST CONTENT", "Latest revision content hidden by default");
   assert_contains($got, "/books/tools/page/bandsaw?latest=1", "Banner links to the latest revision");
+  assert_not_contains($got, "ph-approval-pending-banner", "Non-approvers just get the plain notice");
 
   // ...unless the latest revision is explicitly requested.
   $GLOBALS["protohaven_request"] = new ProtohavenRequest("/books/tools/page/bandsaw", ["latest" => "1"]);
@@ -443,6 +597,7 @@ function testApprovalPageContent() {
   assert_contains($got, ">Approve All<", "Approvers can approve all revisions");
   assert_contains($got, ">Unapprove<", "Approvers can unapprove");
   assert_contains($got, "APPROVED CONTENT", "Banner and menu don't hide the approved content");
+  assert_contains($got, "ph-approval-pending-banner", "Action menu rendered inside the pending-approval banner");
   // Viewing the approved revision (#1) while #2 is pending: Approve targets #2,
   // Unapprove targets the revision being viewed (#1).
   assert_contains($got, 'value="approve"><input type="hidden" name="rev" value="2"', "Approve targets the latest revision");
@@ -472,12 +627,17 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
     testApprovalBannerNoApprovals();
     testApprovalBannerLatestApproved();
     testApprovalBannerNotEnrolled();
+    testApprovalBannerWithActions();
     testApprovalActionComment();
     testPlanApprovalAction();
     testApprovalDisplayedRevision();
     testApprovalActionsMenu();
     testApproverStatusBanner();
+    testApprovalsNavLink();
+    testCurrentUserId();
+    testApprovalListRowLayout();
     testApprovalOverviewFromData();
+    testApprovalPastList();
     testArrangeApprovalRows();
     testApprovalPageContent();
     echo "ALL TESTS PASS";
@@ -493,6 +653,57 @@ function testApprovalStateWithNeonApprovers() {
   $got = approvalStateWithNeonApprovers($state, [10 => "111", 20 => "222"]);
   assert_equal($got["approvals"], [1 => ["111", "222"], 2 => ["30"]], "Approver IDs mapped to Neon IDs with fallback");
   assert_equal($state["approvals"], [1 => [10, 20], 2 => [30]], "Original state is not modified");
+}
+
+function testApprovalListRowLayout() {
+  $blade = file_get_contents(__DIR__ . "/approvals.blade.php");
+  assert_contains($blade, "ph-approvals-page py-l", "Approvals card is padded away from the header");
+  assert_contains($blade, "display:block; width:100%;", "Page title link spans the full row");
+  $row = substr($blade, strpos($blade, "item-list-row ph-approval-item"));
+  $title = strpos($row, "ph-approval-item-title");
+  $meta = strpos($row, '<div class="text-muted text-small">');
+  if ($title === false || $meta === false || $title > $meta) {
+    throw new AssertionError("Title link should come before the metadata underneath it");
+  }
+  assert_not_contains(
+    substr($row, 0, $meta),
+    "flex-container-row ph-approval-item",
+    "Row itself isn't a flex row"
+  );
+}
+
+function testCurrentUserId() {
+  $GLOBALS["protohaven_user"] = null;
+  assert_equal(currentUserId(), 0, "No user means no id");
+  $GLOBALS["protohaven_user"] = (object) ["id" => 5, "name" => "Someone"];
+  assert_equal(currentUserId(), 5, "Logged-in user id returned");
+  // BookStack's guest user is a real row with an id; it must not count as one.
+  $GLOBALS["protohaven_user"] = new class {
+    public $id = 2;
+    public function isGuest() {
+      return true;
+    }
+  };
+  assert_equal(currentUserId(), 0, "BookStack's guest account has no user id");
+  $GLOBALS["protohaven_user"] = null;
+}
+
+function testApprovalsNavLink() {
+  assert_equal(approvalsNavLink(false), "", "Non-approvers don't get the navbar link");
+  assert_equal(approvalsNavLink(0), "", "guests don't get the navbar link");
+  $link = approvalsNavLink(true);
+  assert_contains($link, 'href="/approvals"', "approvers get a link to /approvals");
+  assert_contains($link, "Approvals", "link is labelled Approvals");
+  assert_not_contains(approvalsNavLink(false), "/approvals", "no link for non-approvers");
+
+  $source = file_get_contents(__DIR__ . "/approvals.php");
+  assert_contains(
+    $source,
+    "renderAfter('layouts.parts.header-links', 'approvals_nav_link')",
+    "Approvals link renders in the navbar links row"
+  );
+  $blade = file_get_contents(__DIR__ . "/approvals_nav_link.blade.php");
+  assert_contains($blade, "approvalsNavLink()", "navbar blade view renders the approver-only link");
 }
 
 ?>

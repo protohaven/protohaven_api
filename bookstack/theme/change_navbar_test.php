@@ -50,6 +50,14 @@ function testChangeNavbarViewRegistered() {
   $source = file_get_contents(__DIR__ . "/change_navbar.php");
   assert_contains($source, "renderAfter('pages.parts.page-display', 'change_navbar')", "navbar renders after the page display partial");
   assert_equal(file_exists(__DIR__ . "/change_navbar.blade.php"), true, "navbar view exists");
+
+  // It floats bottom centre, where BookStack's "back to top" flyout (bottom
+  // right, shown on corner hover) can't cover it.
+  $blade = file_get_contents(__DIR__ . "/change_navbar.blade.php");
+  assert_contains($blade, "left: 50%;", "navbar is horizontally centred");
+  assert_contains($blade, "transform: translateX(-50%);", "centred via translate");
+  assert_contains($blade, "bottom: 16px;", "navbar sits near the bottom");
+  assert_not_contains($blade, "inset-inline-end: 16px;", "navbar isn't pinned to the bottom right");
 }
 
 ?>

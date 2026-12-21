@@ -57,6 +57,8 @@ neon:
   oauth_client_secret: ${NEON_OAUTH_CLIENT_SECRET}
   api_key1: ${NEON_API_KEY1}
   api_key2: ${NEON_API_KEY2}
+  # Account used for logins against the fake Neon data in dev mode
+  dev_account_id: ${NEON_DEV_ACCOUNT_ID}
   waiver_expiration_days: 60
   waiver_published_date: "2023-03-14"
   member_agreement_expiration_days: 60

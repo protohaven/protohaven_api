@@ -318,6 +318,56 @@ def test_authorize_redirects_to_neon_and_stores_request(mocker, client):
         assert stored["scope"] == "openid profile email"
 
 
+def test_authorize_dev_skips_neon_oauth(mocker, client):
+    """In dev, /authorize bounces straight back to our own /callback instead of Neon"""
+    mocker.patch.object(oidc_app.oauth, "is_dev", return_value=True)
+    mocker.patch.object(oidc_app.oauth, "dev_account_id", return_value="8888")
+
+    rep = client.get(
+        "/authorize",
+        query_string={
+            "client_id": "bookstack",
+            "redirect_uri": REDIRECT_URI,
+            "response_type": "code",
+            "scope": "openid profile email",
+            "state": "xyz",
+        },
+    )
+
+    assert rep.status_code == 302
+    location = urlparse(rep.location)
+    assert location.path == "/callback"
+    assert parse_qs(location.query)["code"] == ["8888"]
+    with client.session_transaction() as session:
+        assert session["oidc_request"]["client_id"] == "bookstack"
+
+
+def test_dev_login_round_trip(mocker, client):
+    """Following the dev redirect logs in as the fake Neon account"""
+    mocker.patch.object(oidc_app.oauth, "is_dev", return_value=True)
+    mocker.patch.object(oidc_app.oauth, "dev_account_id", return_value="8888")
+    mocker.patch.object(oidc_app.claims, "fetch_neon_member", return_value=_member())
+
+    rep = client.get(
+        "/authorize",
+        query_string={
+            "client_id": "bookstack",
+            "redirect_uri": REDIRECT_URI,
+            "response_type": "code",
+            "scope": "openid profile email",
+            "state": "xyz",
+        },
+    )
+    callback = urlparse(rep.location)
+    rep = client.get(f"{callback.path}?{callback.query}")
+
+    assert rep.status_code == 302
+    params = parse_qs(urlparse(rep.location).query)
+    assert params["state"] == ["xyz"]
+    # An OIDC auth code is issued; the dev Neon account ID is not leaked to the client
+    assert params["code"][0] != "8888"
+
+
 def test_authorize_rejects_unknown_client(client):
     """Authorization rejects clients that are not configured."""
     rep = client.get(

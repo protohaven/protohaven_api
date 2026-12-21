@@ -18,7 +18,10 @@
     <style>
         .ph-change-nav {
             position: fixed;
-            inset-inline-end: 16px;
+            /* Bottom centre: BookStack's "back to top" flyout appears in the
+               bottom-right corner on hover and would cover the controls there. */
+            left: 50%;
+            transform: translateX(-50%);
             bottom: 16px;
             z-index: 90;
             display: flex;

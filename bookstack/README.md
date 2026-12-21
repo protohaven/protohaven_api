@@ -32,11 +32,26 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
   * Approvers see a persistent banner below the header with the number of pages
     awaiting approval, the number of pages they've helped approve, and a link to
     `/approvals` (`approvals_banner.blade.php`, rendered after
-    `layouts.parts.header`).
+    `layouts.parts.header`). An **X** on the right of that banner hides it for 14
+    days (remembered in `localStorage`) before it shows up again, and pops a
+    toast at the bottom of the page saying so. The toast offers **Hide forever on
+    this device**, which stores a permanent flag instead and swaps the toast for
+    a confirmation with an **Undo** that brings the banner straight back. Their
+    **Approval Actions** menu is rendered inside
+    the pending-approval banner above the page content rather than beside it.
+    Approvers also get an **Approvals** entry in the top
+    navbar next to Shelves/Books/Settings (`approvals_nav_link.blade.php`,
+    rendered after `layouts.parts.header-links`); nobody else sees it.
   * `/approvals` (`approvals.blade.php`) lists pages awaiting approval using
-    BookStack's list styling, with pages the viewer created, edited or previously
-    approved grouped towards the top. The data behind it is cached for 60s and
-    invalidated whenever an approval action is taken.
+    BookStack's list styling, split into **Pages you created, edited, or approved**
+    and **Other pages needing approval**. Both sections are always shown and fall
+    back to a "No documents." placeholder when empty. Below them, **Past
+    Approvals** lists every page the logged-in user has approved (any revision,
+    including pages that are now fully approved), with the revision they
+    approved, when, and whether the page still needs approval. Each row links the
+    page title across the full width of the row, with the book/chapter, revision
+    state, approval counts and tags beneath it. The data behind it is cached for
+    60s and invalidated whenever an approval action is taken.
   * All users get a "Hide approval comments" checkbox (checked by default,
     remembered in `localStorage`) above the comments list, injected by
     `approvals_comments_toggle.blade.php` before `comments.comments`. It only
@@ -67,6 +82,8 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
     the total number of changes, kept up to date as the page is scrolled.
   * The previous/next buttons scroll the neighbouring change into view and
     flash it. They're disabled at the first/last change.
+  * It floats at the bottom centre of the page, clear of BookStack's "back to
+    top" flyout button in the bottom-right corner.
   * It is only rendered on the changes view (`changeNavIsChangesRequest()` in
     `change_navbar.php`), and stays hidden if a revision has no diff.
 * `tool_tags.blade.php` / `tool_tags.php` add two tabs next to **Page Tags**
@@ -105,13 +122,89 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
 
 ## Custom HTML head content
 
-The contents of [`custom_head_content.html`](./custom_head_content.html) must be
-also pasted into BookStack's admin settings (*Settings > Customization > Custom
-HTML head content*), which is where BookStack reads it from. Approval banners
+The contents of [`custom_head_content.html`](./custom_head_content.html) are also
+stored in BookStack's *Settings > Customization > Custom HTML head content*
+setting, which is where BookStack reads it from.
+`init_or_update_bookstack.sh` applies the file to that setting for you; when
+restoring a production backup by hand (see [Restoring backup](#restoring-backup)),
+paste the contents in yourself. Approval banners
 are rendered server-side by the theme, so the head content no longer contains
 any approval-related JavaScript - if an older version of this file (with the
 `/approvals/...` fetch script) is still in the admin setting, replace it with
 this file's contents.
+
+# Local development
+
+BookStack runs via [docker-compose.yaml](./docker-compose.yaml), which reads
+secrets from two gitignored env files in this directory:
+
+* `db_env.secret` - `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE=bookstackapp`,
+  `MYSQL_USER=bookstack` and `MYSQL_PASSWORD` for the MariaDB container.
+* `dev_env.secret` - the BookStack app config: `APP_KEY`, `APP_URL`,
+  `DB_HOST=bookstack_db`, `DB_PORT=3306`, `DB_DATABASE=bookstackapp`,
+  `DB_USERNAME=bookstack` and `DB_PASSWORD` (matching the above).
+
+Don't have them? Generate them (values that are already set are kept):
+
+```shell
+./dev_secrets.sh
+```
+
+Then:
+
+```shell
+./init_or_update_bookstack.sh   # wipe local BookStack data & restore from the snapshot
+./snapshot_bookstack.sh         # write db_backup.sql.gz + files_backup.tar.gz from the running stack
+```
+
+`snapshot_bookstack.sh` writes the same two files as the production `backup_wiki`
+CLI command (see [Backups](#backups)) into this directory; they're gitignored
+since they contain wiki data and API keys. `init_or_update_bookstack.sh` wipes
+`bookstack_app_data`/`bookstack_db_data` and restores BookStack from them (it
+also accepts a production backup dropped into this directory).
+
+Once the containers are up, browse to http://localhost:6875. The `bookstack`
+service requires the `protohaven` profile (see docker-compose.yaml); a brand new
+(empty) database needs a `no_plugin` profile run first, as described in the
+comments there.
+
+## Logging in (OIDC)
+
+[docker-compose.yaml](./docker-compose.yaml) sets `AUTH_METHOD=oidc` and the
+`OIDC_*` variables for the `bookstack` service, pointing it at the `oidc` service
+in the repository root [compose.yaml](../compose.yaml), so the dev wiki uses the
+same login flow as production. They live in the compose file (rather than in
+`dev_env.secret`) so the local stack always uses the local provider, even if your
+copy of `dev_env.secret` has the production values in it. Start the service with:
+
+```shell
+docker compose watch oidc   # from the repository root; also brings up NocoDB
+```
+
+Nothing else is needed to get signed in: in dev the OIDC service skips the real
+Neon CRM and logs you in as the fake Neon account `$NEON_DEV_ACCOUNT_ID`
+(`8888` = "Tech Lead", `staff@demo.com`, from `.env.default`), using the fake
+data in NocoDB. See
+[oidc_service/README.md](../oidc_service/README.md#development-mode).
+
+The service serves HTTPS with a self-signed certificate that is generated on
+first start (into the gitignored `.dev_secrets` at the repository root).
+BookStack refuses to talk to OIDC endpoints that aren't HTTPS, so
+`trust_dev_oidc_cert.sh` installs that certificate into the container's trust
+store on startup, and the public key that verifies our ID tokens is mounted at
+`/dev_secrets`.
+
+BookStack's role sync leaves the `Admin` role alone (as in production), so your
+dev user won't be an admin. After your first OIDC login, grant yourself Admin:
+
+```shell
+./dev_make_admin.sh   # pass a Neon account ID to promote a different dev user
+```
+
+If you change the settings in `dev_env.secret` (or delete `.dev_secrets` to rotate
+the generated keys/certificate), restart the containers to pick them up. Before
+this was handled in `docker-compose.yaml`, `dev_env.secret` had to hold the OIDC
+settings; any `AUTH_METHOD`/`OIDC_*` lines left in it are ignored now.
 
 # Backups
 
@@ -148,5 +241,8 @@ tar -xvf /tmp/files_backup.tar.gz
 # This should have created a /tmp/config folder. This gets mounted as /config in the container, so
 # we just need to move everything inside that folder into the volume.
 cp -rT /tmp/config/* ./bookstack_app_data/
-
 ```
+
+For a dev environment, `./init_or_update_bookstack.sh` automates all of the above
+(stop containers, wipe `bookstack_app_data`/`bookstack_db_data`, load the dump
+and file archive, then start BookStack).
