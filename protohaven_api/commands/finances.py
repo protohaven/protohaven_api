@@ -82,7 +82,7 @@ class Commands:
             max_tax = get_config("square/tax_rate/max_percent", 7.1)
             if (tax_pct < min_tax or tax_pct > max_tax) and status == "ACTIVE":
                 untaxed.append(
-                    f"- {cust_name} ({cust_email}) - {plan} - {tax_pct}% tax ([link]({url}))"
+                    f"- {cust_name} ({cust_email}) - {plan} - {tax_pct}% tax ([link](<{url}>))"
                 )
                 log.info(untaxed[-1])
 
