@@ -57,6 +57,14 @@ def create_app():  # pylint: disable=too-many-statements
         app.logger.warning(
             "No OIDC clients configured; all authorization requests will fail."
         )
+    else:
+        app.logger.info(
+            "Configured %d OIDC client(s) for issuer %s:",
+            len(app.config["OIDC_CLIENTS"]),
+            issuer,
+        )
+        for client in app.config["OIDC_CLIENTS"]:
+            app.logger.info("  %s", clients.describe_client(client))
     app.config["OIDC_ACCESS_TOKEN_TTL"] = int(
         get_config("oidc/access_token_ttl_sec", 3600)
     )
