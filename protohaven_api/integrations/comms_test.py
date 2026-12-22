@@ -342,10 +342,26 @@ def test_intercept_onduty_techs_no_techs_on_duty(mocker):
     assert c.intercept_onduty_techs("@_TECHS_ONDUTY") == c.TECHS_FALLBACK_MENTION
 
 
-def test_intercept_onduty_techs_error_leaves_placeholder(mocker):
-    """Lookup failures shouldn't prevent the message from being sent."""
+def test_intercept_onduty_techs_error_falls_back_and_reports(mocker):
+    """Lookup failures fall back to @Techs and are reported to #tech-automation."""
     mocker.patch.object(tech_forecast, "generate", side_effect=RuntimeError("boom"))
-    assert c.intercept_onduty_techs("hi @_TECHS_ONDUTY") == "hi @_TECHS_ONDUTY"
+    send = mocker.patch.object(c, "send_discord_message")
+    assert c.intercept_onduty_techs("hi @_TECHS_ONDUTY") == "hi @Techs"
+    send.assert_called_once()  # pylint: disable=no-member
+    args, call_kwargs = send.call_args  # pylint: disable=no-member
+    assert args[1] == "#tech-automation"
+    assert call_kwargs == {"blocking": False}
+    assert "boom" in args[0]
+    assert "Error looking up on-duty techs" in args[0]
+
+
+def test_intercept_onduty_techs_error_report_failure_ignored(mocker):
+    """A failure to send the error report doesn't stop the original message."""
+    mocker.patch.object(tech_forecast, "generate", side_effect=RuntimeError("boom"))
+    mocker.patch.object(
+        c, "send_discord_message", side_effect=RuntimeError("report failed")
+    )
+    assert c.intercept_onduty_techs("hi @_TECHS_ONDUTY") == "hi @Techs"
 
 
 def test_intercept_onduty_techs_noop_without_placeholder(mocker):

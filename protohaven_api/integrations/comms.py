@@ -329,11 +329,33 @@ def onduty_tech_mentions(now=None) -> str:
     return ", ".join(mentions)
 
 
+def _report_onduty_lookup_error() -> None:
+    """Notify #tech-automation that on-duty tech mentions couldn't be resolved.
+
+    Sent with `blocking=False` and swallowed on failure, as the original
+    message still needs to go out even if this report can't be delivered.
+    """
+    try:
+        send_discord_message(
+            f"Error looking up on-duty techs for `{TECHS_ONDUTY_PLACEHOLDER}` "
+            "mentions; falling back to "
+            f"`{TECHS_FALLBACK_MENTION}`:\n"
+            + traceback.format_exc()
+            + "\nCheck Cronicle logs for details",
+            "#tech-automation",
+            blocking=False,
+        )
+    except Exception:  # pylint: disable=broad-exception-caught
+        traceback.print_exc()
+        log.info("Failed to report on-duty tech mention failure; continuing...")
+
+
 def intercept_onduty_techs(content: str) -> str:
     """Replace `TECHS_ONDUTY_PLACEHOLDER` with @mentions of on-duty techs.
 
-    Resolution failures are logged and the placeholder is left untouched, as
-    we don't want to prevent a Discord message from being sent.
+    Resolution failures fall back to `TECHS_FALLBACK_MENTION` and are reported
+    to #tech-automation, as we don't want to prevent a Discord message from
+    being sent.
     """
     if TECHS_ONDUTY_PLACEHOLDER not in content:
         return content
@@ -343,9 +365,10 @@ def intercept_onduty_techs(content: str) -> str:
         traceback.print_exc()
         log.info(
             f"Ignoring failure to resolve {TECHS_ONDUTY_PLACEHOLDER} mentions; "
-            "continuing anyways..."
+            f"falling back to {TECHS_FALLBACK_MENTION}..."
         )
-        return content
+        _report_onduty_lookup_error()
+        mentions = TECHS_FALLBACK_MENTION
 
     if not mentions:
         log.info(
