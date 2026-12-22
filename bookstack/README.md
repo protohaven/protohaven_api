@@ -88,7 +88,9 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
       `approvals.php`).
   * **Tool Association** sets `tool_code` tags using a filterable multi-select
     list of tools loaded from Airtable. Selected tools are shown as removable
-    chips; codes no longer in Airtable are kept and flagged as unknown.
+    chips; codes no longer in Airtable are kept and flagged as unknown. These
+    tags tell maintenance scheduling which tools a task covers, so tasks can be
+    matched against the clearances and area leads of the on-duty techs.
   * `maint_*` and `tool_code` rows are hidden from the generic **Page Tags**
     tab (with a note pointing at the new tabs) so each tag is edited in exactly
     one place; the tabs submit hidden `tags[...]` inputs with the page form so

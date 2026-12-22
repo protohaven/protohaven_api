@@ -1015,3 +1015,25 @@ def test_membership_without_end_date_is_not_lapsed():
 def test_clearance_keys(value, expected):
     """Clearance keys normalize values and expose short/full variants"""
     assert models.clearance_keys(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("SBL1", "sbl"),
+        ("SBL: Sandblaster", "sbl"),
+        ("LASER", "laser"),
+        ("", None),
+        (None, None),
+        ("  FRG2  ", "frg"),
+    ],
+)
+def test_clearance_short(value, expected):
+    """Tool codes and Neon clearances reduce to the same short code"""
+    assert models.clearance_short(value) == expected
+
+
+def test_tool_clearance_keys():
+    """Tool codes map to the clearance keys held by cleared members"""
+    assert models.tool_clearance_keys("SBL1") == {"sbl"}
+    assert models.tool_clearance_keys("") == set()

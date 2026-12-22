@@ -251,11 +251,14 @@ Then switch in the new plugin:
 
 ## Maintenance tasks
 
-Maintenance tasks are hosted in Airtable (See 'Tools & Equipment' base, 'Recurring Tasks' sheet). When tasks come due, they are transfered
+Maintenance tasks are defined in Bookstack (see the wiki pages tagged with `maint_*`; see
+[`bookstack/README.md`](./bookstack/README.md)). When tasks come due, they are transfered
 to the ['Shop & Maintenance Tasks' asana project](https://app.asana.com/0/1202469740885594/1204138662113052).
 
-The following command picks up to three tasks that are due to be scheduled and schedules them in Asana, then generates a post to Discord's #techs-live
-channel announcing the new tasks plus the three oldest tasks.
+The following command schedules **every** task that's due in Asana, then generates a post
+to Discord's #techs-live channel announcing a limited number (`--num`, default 4) of the
+open tasks. Tasks are picked for the techs on duty that day using a combination of
+their clearances, their area lead assignments, and how recently each task was created.
 
 ```
 PH_SERVER_MODE=prod python3 -m protohaven_api.cli gen_maintenance_tasks > comms.yaml

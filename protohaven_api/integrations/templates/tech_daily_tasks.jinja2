@@ -1,6 +1,6 @@
 {% if subject %}
 {{salutation}} {% if new_count > 0 %}
-Today we have {{new_count+1}} tech_ready tasks:
+{% if open_count > new_count %}{{new_count}} of {{open_count}} open maintenance tasks picked for today's shift:{% else %}Today's {{new_count}} maintenance task{% if new_count != 1 %}s{% endif %}:{% endif %}
 {% else %}
 We're caught up on scheduling new tasks, but we still have work to do:
 {% endif %}

@@ -6,13 +6,26 @@ use Illuminate\Routing\Router;
 use Illuminate\Http\Request;
 
 function loadToolData($page) {
-  $TOOL_TAGS = ["maint_task", "tool_code", "maint_freq_days", "maint_asana_section", "maint_ref", "maint_level"];
+  $TOOL_TAGS = ["maint_task", "maint_freq_days", "maint_asana_section", "maint_ref", "maint_level"];
   $tags = $page->tags()->get()->all();
   $result = [];
+  $toolCodes = [];
   foreach ($tags as $t) {
+    if ($t['name'] === "tool_code") {
+      // A page can cover several tools; each is stored as its own tag.
+      $code = trim((string) $t['value']);
+      if ($code !== "" && !in_array($code, $toolCodes, true)) {
+        $toolCodes[] = $code;
+      }
+      continue;
+    }
     if (in_array($t['name'], $TOOL_TAGS)) {
       $result[$t['name']] = $t['value'];
     }
+  }
+  if ($toolCodes) {
+    $result['tool_codes'] = $toolCodes;
+    $result['tool_code'] = $toolCodes[0];  // Backwards compatibility
   }
   return $result;
 }

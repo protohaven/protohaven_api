@@ -100,7 +100,7 @@ class Commands:
         ),
         arg(
             "--num",
-            help="Max tasks to create",
+            help="Max maintenance tasks to advertise to on-duty techs",
             type=int,
             default=4,
         ),
@@ -111,10 +111,12 @@ class Commands:
             default=None,
         ),
     )
-    def gen_maintenance_tasks(self, args, _):
-        """Check recurring tasks list in Airtable, add new tasks to asana
-        and notify techs about new/stale tech_ready tasks plus recent tool
-        status changes."""
+    def gen_maintenance_tasks(
+        self, args, _
+    ):  # pylint: disable=too-many-locals,too-many-statements
+        """Check recurring maintenance tasks in Bookstack, add an Asana task for
+        each one that's due, and notify on-duty techs about a limited selection
+        of the open tasks plus recent tool status changes."""
         if not args.apply:
             log.warning("===========================================")
             log.warning("--no-apply is set; no tasks will be created")
@@ -122,14 +124,18 @@ class Commands:
 
         assert args.num > 0
         filt = {f.strip() for f in args.filter.split(",")} if args.filter else None
-        tt = manager.get_maintenance_needed_tasks()
+        candidates = manager.get_maintenance_candidates()
+        tt = manager.get_maintenance_needed_tasks(candidates=candidates)
         if filt:
             tt = [t for t in tt if str(t.get("id")) in filt]
         log.info(f"Found {len(tt)} needed maintenance tasks")
         tt.sort(key=lambda t: t["next_schedule"])
         errs = []
-        scheduled = []
+        created = []
 
+        # Every task that has come due is created in Asana right away; holding
+        # tasks back delays the maintenance cycle. The number of tasks shown to
+        # techs in the daily message is limited separately, below.
         for t in tt:
             log.info(
                 f"Applying {t['id']} {t['name']} (section={t['section']}, level={t['level']})"
@@ -143,7 +149,7 @@ class Commands:
                         t["level"],
                         section=t["section"],
                     )
-                    scheduled.append(t)
+                    created.append(t)
                 except Exception as e:  # pylint: disable=broad-exception-caught
                     traceback.print_exc()
                     errs.append(
@@ -151,10 +157,7 @@ class Commands:
                     )
             else:
                 t["gid"] = "NO_APPLY"  # Appease the templater
-                scheduled.append(t)
-
-            if len(scheduled) >= args.num:
-                break
+                created.append(t)
 
         tasks_str = "\n".join([str(e) for e in errs]).strip()
         if tasks_str:
@@ -170,8 +173,12 @@ class Commands:
         )[0]
         am_tech_discord = []
         pm_tech_discord = []
+        onduty_techs = []
         if techs_on_duty:
             try:
+                onduty_techs = list(techs_on_duty["AM"]["people"]) + list(
+                    techs_on_duty["PM"]["people"]
+                )
                 name_to_discord_dict = {
                     m.name: f"@{m.discord_user}"
                     for m in neon.search_members_with_discord_association(
@@ -206,6 +213,26 @@ class Commands:
                     blocking=False,
                 )
 
+        # Many more tasks may be open in Asana than techs should be shown at
+        # once; pick the ones best suited to the techs on duty today.
+        try:
+            advertised = manager.select_tasks_to_advertise(
+                onduty_techs,
+                args.num,
+                catalog={c["id"]: c for c in candidates},
+                maint_refs=filt,
+            )
+        except Exception:  # pylint: disable=broad-exception-caught
+            comms.send_discord_message(
+                "Error selecting maintenance tasks to advertise in "
+                "`gen_maintenance_tasks`:\n"
+                + traceback.format_exc()
+                + "\nCheck Cronicle logs for details",
+                "#tech-automation",
+                blocking=False,
+            )
+            advertised = {"tasks": created[: args.num], "open_count": len(created)}
+
         try:
             tool_status = manager.get_recent_tool_status_changes()
         except Exception:  # pylint: disable=broad-exception-caught
@@ -223,8 +250,9 @@ class Commands:
                 "tech_daily_tasks",
                 salutation=random.choice(SALUTATIONS),
                 closing=random.choice(CLOSINGS),
-                new_count=len(scheduled),
-                new_tasks=scheduled,
+                new_count=len(advertised["tasks"]),
+                new_tasks=advertised["tasks"],
+                open_count=advertised["open_count"],
                 id="daily_maintenance",
                 target="#techs-live",
                 am_tech_discord=am_tech_discord,

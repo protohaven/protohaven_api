@@ -9,7 +9,12 @@ from protohaven_api.config import safe_parse_datetime, tznow
 from protohaven_api.integrations import airtable, eventbrite
 from protohaven_api.integrations.data.warm_cache import WarmDict
 from protohaven_api.integrations.eventbrite import EventbriteID
-from protohaven_api.integrations.models import Attendee, Event, clearance_keys
+from protohaven_api.integrations.models import (
+    Attendee,
+    Event,
+    clearance_keys,
+    clearance_short,
+)
 
 
 def fetch_upcoming_events(
@@ -90,12 +95,8 @@ def _clearance_short(value):
     Normalizing all of these to their non-numeric prefix allows comparisons
     across Neon, Airtable classes, and Airtable tools.
     """
-    value = _norm(value)
-    if not value:
-        return None
-    if ":" in value:
-        value = value.split(":")[0]
-    return re.sub(r"\d+$", "", value).strip().upper() or None
+    short = clearance_short(value)
+    return short.upper() if short else None
 
 
 def _as_list(value):

@@ -1,6 +1,7 @@
 """Tests for maintenance manager module"""
 
 from protohaven_api.automation.maintenance import manager as m
+from protohaven_api.integrations.models import Member
 from protohaven_api.testing import d
 
 
@@ -523,3 +524,280 @@ def test_get_recent_tool_status_changes_bad_timestamp_skipped(mocker):
     got = m.get_recent_tool_status_changes(now=d(0, h=12), hours=24)
 
     assert got == {"changed": [], "counts": {"red": 0, "yellow": 0, "green": 0}}
+
+
+def _tech(name, clearances="", area_lead=""):
+    """Build a Member as returned by a Neon search for a shop tech."""
+    return Member.from_neon_search(
+        {
+            "First Name": name,
+            "Clearances": clearances,
+            "Area Lead": area_lead,
+        }
+    )
+
+
+AREA_BY_CODE = {"LAS1": "Lasers", "LAS2": "Lasers", "SAW1": "Woodshop"}
+CATALOG = {
+    "las-old": {
+        "id": "las-old",
+        "name": "Clean laser lens",
+        "section": "Lasers",
+        "tool_codes": ["LAS1"],
+    },
+    "las-new": {
+        "id": "las-new",
+        "name": "Clean laser honeycomb",
+        "section": "Lasers",
+        "tool_codes": ["LAS2"],
+    },
+    "saw-new": {
+        "id": "saw-new",
+        "name": "Vacuum table saw",
+        "section": "Woodshop",
+        "tool_codes": ["SAW1"],
+    },
+}
+
+
+def _open_tasks(mocker, tasks):
+    """Patch the Asana lookup of open maintenance tasks."""
+    return mocker.patch.object(
+        m.tasks, "get_open_maintenance_tasks", return_value=tasks
+    )
+
+
+def _select(mocker, techs, max_tasks, open_tasks, **kwargs):
+    """Run select_tasks_to_advertise against mocked Asana data."""
+    _open_tasks(mocker, open_tasks)
+    kwargs.setdefault("catalog", CATALOG)
+    kwargs.setdefault("area_by_code", AREA_BY_CODE)
+    return m.select_tasks_to_advertise(techs, max_tasks, **kwargs)
+
+
+def test_select_tasks_prefers_recently_created(mocker):
+    """Newer tasks (those that just came due) are advertised before older ones."""
+    got = _select(
+        mocker,
+        [],
+        1,
+        [
+            {
+                "gid": "1",
+                "name": "Clean laser lens",
+                "maint_ref": "las-old",
+                "created_at": d(-10),
+            },
+            {
+                "gid": "2",
+                "name": "Vacuum table saw",
+                "maint_ref": "saw-new",
+                "created_at": d(-1),
+            },
+        ],
+    )
+    assert [t["gid"] for t in got["tasks"]] == ["2"]
+    assert got["open_count"] == 2
+
+
+def test_select_tasks_prefers_tasks_matching_onduty_clearances(mocker):
+    """A task an on-duty tech is cleared for beats a newer task they aren't."""
+    tech = _tech("Laser Tech", clearances="LAS: Laser Cutting")
+    got = _select(
+        mocker,
+        [tech],
+        1,
+        [
+            {
+                "gid": "1",
+                "name": "Clean laser lens",
+                "maint_ref": "las-old",
+                "created_at": d(-10),
+            },
+            {
+                "gid": "2",
+                "name": "Vacuum table saw",
+                "maint_ref": "saw-new",
+                "created_at": d(-1),
+            },
+        ],
+    )
+    assert [t["gid"] for t in got["tasks"]] == ["1"]
+    assert got["tasks"][0]["clearance_score"] == m.EXACT_CLEARANCE_WEIGHT
+
+
+def test_select_tasks_matches_clearance_from_area_only(mocker):
+    """A tech cleared for another tool in the same area still ranks the task up."""
+    tech = _tech("Laser Tech", clearances="LAS2: Laser Cutting")
+    got = _select(
+        mocker,
+        [tech],
+        1,
+        [
+            {
+                "gid": "1",
+                "name": "Clean laser lens",
+                "maint_ref": "las-old",
+                "created_at": d(-10),
+            },
+        ],
+        area_by_code={"XYZ9": "Lasers", "LAS1": "Lasers"},
+        catalog={**CATALOG, "las-old": {**CATALOG["las-old"], "tool_codes": []}},
+    )
+    # No tool codes on the task, but its Asana section names a known area.
+    assert [t["gid"] for t in got["tasks"]] == ["1"]
+    assert got["tasks"][0]["clearance_score"] == 1
+
+
+def test_select_tasks_reserves_slots_for_onduty_area_leads(mocker):
+    """Area leads on duty always see some work for their own area."""
+    lead = _tech("Wood Lead", area_lead="Woodshop")
+    got = _select(
+        mocker,
+        [lead],
+        2,
+        [
+            {
+                "gid": "1",
+                "name": "Clean laser lens",
+                "maint_ref": "las-old",
+                "created_at": d(-1),
+            },
+            {
+                "gid": "2",
+                "name": "Clean laser honeycomb",
+                "maint_ref": "las-new",
+                "created_at": d(0),
+            },
+            {
+                "gid": "3",
+                "name": "Vacuum table saw",
+                "maint_ref": "saw-new",
+                "created_at": d(-30),
+            },
+        ],
+    )
+    gids = [t["gid"] for t in got["tasks"]]
+    assert "3" in gids
+    assert len(gids) == 2
+    assert "2" in gids  # Newest remaining task fills the other slot
+
+
+def test_select_tasks_limits_advertised_count(mocker):
+    """More open tasks than slots results in only the limit being advertised."""
+    got = _select(
+        mocker,
+        [],
+        2,
+        [
+            {
+                "gid": str(i),
+                "name": f"Task {i}",
+                "maint_ref": "las-old",
+                "created_at": d(-i),
+            }
+            for i in range(6)
+        ],
+    )
+    assert len(got["tasks"]) == 2
+    assert got["open_count"] == 6
+
+
+def test_select_tasks_restricts_to_filtered_refs(mocker):
+    """--filter keeps advertising scoped to the maintenance refs it names."""
+    got = _select(
+        mocker,
+        [],
+        4,
+        [
+            {
+                "gid": "1",
+                "name": "Clean laser lens",
+                "maint_ref": "las-old",
+                "created_at": d(-1),
+            },
+            {
+                "gid": "2",
+                "name": "Vacuum table saw",
+                "maint_ref": "saw-new",
+                "created_at": d(0),
+            },
+        ],
+        maint_refs={"saw-new"},
+    )
+    assert [t["gid"] for t in got["tasks"]] == ["2"]
+    assert got["open_count"] == 1
+
+
+def test_select_tasks_handles_task_missing_from_catalog(mocker):
+    """Tasks whose Bookstack definition vanished are still eligible by recency."""
+    got = _select(
+        mocker,
+        [],
+        1,
+        [
+            {
+                "gid": "9",
+                "name": "Orphaned task",
+                "maint_ref": "gone",
+                "created_at": d(0),
+            }
+        ],
+    )
+    assert [t["gid"] for t in got["tasks"]] == ["9"]
+
+
+def test_select_tasks_none_when_limit_zero(mocker):
+    """A zero limit advertises nothing without touching Asana."""
+    open_tasks = _open_tasks(mocker, [])
+    assert m.select_tasks_to_advertise([], 0, catalog=CATALOG) == {
+        "tasks": [],
+        "open_count": 0,
+    }
+    open_tasks.assert_not_called()
+
+
+def test_get_maintenance_needed_tasks_accepts_preloaded_candidates(mocker):
+    """Candidates loaded once can be reused for due-ness and task selection."""
+    mocker.patch.object(m.tasks, "last_maintenance_completion_map", return_value={})
+    wiki = mocker.patch.object(m.wiki, "get_maintenance_data")
+    candidates = [
+        {
+            "id": "task_1",
+            "origin": "Bookstack",
+            "name": "Clean laser lens",
+            "detail": "details",
+            "level": "tech_ready",
+            "freq": 7,
+            "section": "Lasers",
+            "tool_codes": ["LAS1"],
+        }
+    ]
+    got = m.get_maintenance_needed_tasks(d(0), candidates=candidates)
+    assert [t["id"] for t in got] == ["task_1"]
+    wiki.assert_not_called()
+
+
+def test_wiki_candidate_includes_tool_codes(mocker):
+    """Tool codes tagged on the wiki page are carried onto the candidate."""
+    mocker.patch.object(m, "tznow", return_value=d(0))
+    mocker.patch.object(m.tasks, "last_maintenance_completion_map", return_value={})
+    mocker.patch.object(m, "get_config", return_value=["book-slug"])
+    mocker.patch.object(
+        m.wiki,
+        "get_maintenance_data",
+        return_value=[
+            {
+                "maint_ref": "task_1",
+                "maint_task": "Clean laser lens",
+                "book_slug": "maintenance",
+                "page_slug": "laser-lens",
+                "approval_state": {"approved_revision": "rev_1"},
+                "maint_freq_days": 7,
+                "maint_level": "tech_ready",
+                "tool_codes": ["las1", " LAS2 "],
+            }
+        ],
+    )
+    got = m.get_maintenance_needed_tasks(d(0))
+    assert got[0]["tool_codes"] == ["LAS1", "LAS2"]

@@ -24,6 +24,37 @@ def _patch_tool_status(mocker, changed=None, counts=None):
     )
 
 
+def _task(rec_id, name, next_schedule=None):
+    """Build a maintenance task candidate as returned by the manager."""
+    return {
+        "id": rec_id,
+        "section": "foo",
+        "name": name,
+        "detail": "details",
+        "level": "tech_ready",
+        "tool_codes": [],
+        "next_schedule": next_schedule or d(1),
+    }
+
+
+def _patch_candidates(mocker, needed, advertised=None):
+    """Patch Bookstack/Asana lookups used to schedule & advertise tasks.
+
+    `advertised` defaults to advertising every task that was created, with the
+    Asana gid `add_maintenance_task_if_not_exists` is mocked to return.
+    """
+    mocker.patch.object(m.manager, "get_maintenance_candidates", return_value=needed)
+    mocker.patch.object(m.manager, "get_maintenance_needed_tasks", return_value=needed)
+    if advertised is None:
+        advertised = {
+            "tasks": [{**t, "gid": "123"} for t in needed],
+            "open_count": len(needed),
+        }
+    return mocker.patch.object(
+        m.manager, "select_tasks_to_advertise", return_value=advertised
+    )
+
+
 def test_tool_maintenance_reminder(mocker, cli):
     """The reminder lists red/yellow tools and links to the techs tools page."""
     mocker.patch.object(
@@ -70,20 +101,7 @@ def test_gen_maintenance_tasks(mocker, cli):
         m.neon, "search_members_with_discord_association", return_value={}
     )
     _patch_tool_status(mocker)
-    mocker.patch.object(
-        m.manager,
-        "get_maintenance_needed_tasks",
-        return_value=[
-            {
-                "id": "rec345",
-                "section": "foo",
-                "name": "test task",
-                "detail": "details",
-                "level": "tech_ready",
-                "next_schedule": d(1),
-            }
-        ],
-    )
+    _patch_candidates(mocker, [_task("rec345", "test task")])
     mocker.patch.object(
         m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
     )
@@ -101,20 +119,9 @@ def test_gen_maintenance_tasks_corrupted(mocker, cli):
         m.neon, "search_members_with_discord_association", return_value={}
     )
     _patch_tool_status(mocker)
-    mocker.patch.object(
-        m.manager,
-        "get_maintenance_needed_tasks",
-        return_value=[
-            {
-                "id": "rec345",
-                "section": "foo",
-                "name": "test task",
-                "level": "tech_ready",
-                # Note no details section
-                "next_schedule": d(1),
-            }
-        ],
-    )
+    corrupted = _task("rec345", "test task")
+    del corrupted["detail"]  # Note no details section
+    _patch_candidates(mocker, [corrupted], advertised={"tasks": [], "open_count": 0})
     mocker.patch.object(
         m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
     )
@@ -132,27 +139,14 @@ def test_gen_maintenance_tasks_filter(mocker, cli):
         m.neon, "search_members_with_discord_association", return_value={}
     )
     _patch_tool_status(mocker)
-    mocker.patch.object(
-        m.manager,
-        "get_maintenance_needed_tasks",
-        return_value=[
-            {
-                "id": "rec1",
-                "section": "foo",
-                "name": "task one",
-                "detail": "details",
-                "level": "tech_ready",
-                "next_schedule": d(1),
-            },
-            {
-                "id": "rec2",
-                "section": "foo",
-                "name": "task two",
-                "detail": "details",
-                "level": "tech_ready",
-                "next_schedule": d(2),
-            },
-        ],
+    needed = [
+        _task("rec1", "task one", d(1)),
+        _task("rec2", "task two", d(2)),
+    ]
+    _patch_candidates(
+        mocker,
+        needed,
+        advertised={"tasks": [{**needed[0], "gid": "123"}], "open_count": 1},
     )
     add_task = mocker.patch.object(
         m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
@@ -163,6 +157,90 @@ def test_gen_maintenance_tasks_filter(mocker, cli):
     add_task.assert_called_once_with(
         "task one", "details", "rec1", "tech_ready", section="foo"
     )
+
+
+def test_gen_maintenance_tasks_creates_all_due_tasks(mocker, cli):
+    """Every due task is created in Asana; only --num are advertised to techs."""
+    mocker.patch.object(m.forecast, "generate", return_value={})
+    mocker.patch.object(
+        m.neon, "search_members_with_discord_association", return_value={}
+    )
+    _patch_tool_status(mocker)
+    needed = [_task(f"rec{i}", f"task {i}", d(i)) for i in range(6)]
+    select = _patch_candidates(
+        mocker,
+        needed,
+        advertised={"tasks": [{**needed[0], "gid": "123"}], "open_count": 6},
+    )
+    add_task = mocker.patch.object(
+        m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
+    )
+    mocker.patch.object(m.comms, "send_discord_message")
+
+    got = cli("gen_maintenance_tasks", ["--apply", "--num=1"])
+
+    assert add_task.call_count == 6  # All due tasks scheduled, not just --num
+    assert select.call_args.args[1] == 1  # --num only limits advertising
+    assert "[task 0](https://app.asana.com/0/1202469740885594/123)" in got[0]["body"]
+    assert "1 of 6 open maintenance tasks" in got[0]["subject"]
+
+
+def test_gen_maintenance_tasks_passes_onduty_techs_to_selection(mocker, cli):
+    """The on-duty techs (with clearances/area leads) drive task selection."""
+    am_tech = mocker.MagicMock(discord_user="am")
+    am_tech.name = "AM Tech"
+    pm_tech = mocker.MagicMock(discord_user="pm")
+    pm_tech.name = "PM Tech"
+    mocker.patch.object(
+        m.forecast,
+        "generate",
+        return_value={
+            "calendar_view": [
+                {"AM": {"people": [am_tech]}, "PM": {"people": [pm_tech]}}
+            ]
+        },
+    )
+    mocker.patch.object(
+        m.neon, "search_members_with_discord_association", return_value=[]
+    )
+    _patch_tool_status(mocker)
+    needed = [_task("rec1", "task one")]
+    select = _patch_candidates(mocker, needed)
+    mocker.patch.object(
+        m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
+    )
+    mocker.patch.object(m.comms, "send_discord_message")
+
+    cli("gen_maintenance_tasks", ["--apply"])
+
+    assert select.call_args.args[0] == [am_tech, pm_tech]
+
+
+def test_gen_maintenance_tasks_selection_error_advertises_created(mocker, cli):
+    """If advertisement selection fails, fall back to the tasks just created."""
+    mocker.patch.object(m.forecast, "generate", return_value={})
+    mocker.patch.object(
+        m.neon, "search_members_with_discord_association", return_value={}
+    )
+    _patch_tool_status(mocker)
+    needed = [_task("rec1", "task one"), _task("rec2", "task two", d(2))]
+    mocker.patch.object(m.manager, "get_maintenance_candidates", return_value=needed)
+    mocker.patch.object(m.manager, "get_maintenance_needed_tasks", return_value=needed)
+    mocker.patch.object(
+        m.manager,
+        "select_tasks_to_advertise",
+        side_effect=RuntimeError("cannot read asana"),
+    )
+    mocker.patch.object(
+        m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
+    )
+    send = mocker.patch.object(m.comms, "send_discord_message")
+
+    got = cli("gen_maintenance_tasks", ["--apply", "--num=1"])
+
+    assert "[task one](https://app.asana.com/0/1202469740885594/123)" in got[0]["body"]
+    assert "task two" not in got[0]["body"]
+    assert "#tech-automation" in str(send.call_args_list)
 
 
 def test_tech_discord_mapping(mocker, cli):
@@ -193,20 +271,7 @@ def test_tech_discord_mapping(mocker, cli):
         "search_members_with_discord_association",
         return_value=[t1, t2, t3],
     )
-    mocker.patch.object(
-        m.manager,
-        "get_maintenance_needed_tasks",
-        return_value=[
-            {
-                "id": "rec345",
-                "section": "foo",
-                "name": "test task",
-                "detail": "details",
-                "level": "tech_ready",
-                "next_schedule": d(1),
-            }
-        ],
-    )
+    _patch_candidates(mocker, [_task("rec345", "test task")])
     mocker.patch.object(
         m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
     )
@@ -231,20 +296,7 @@ def test_tech_discord_exception(mocker, cli):
         "search_members_with_discord_association",
         return_value=[],
     )
-    mocker.patch.object(
-        m.manager,
-        "get_maintenance_needed_tasks",
-        return_value=[
-            {
-                "id": "rec345",
-                "section": "foo",
-                "name": "test task",
-                "detail": "details",
-                "level": "tech_ready",
-                "next_schedule": d(1),
-            }
-        ],
-    )
+    _patch_candidates(mocker, [_task("rec345", "test task")])
     mocker.patch.object(
         m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
     )
@@ -261,20 +313,7 @@ def test_gen_maintenance_tasks_lists_few_status_changes(mocker, cli):
     mocker.patch.object(
         m.neon, "search_members_with_discord_association", return_value={}
     )
-    mocker.patch.object(
-        m.manager,
-        "get_maintenance_needed_tasks",
-        return_value=[
-            {
-                "id": "rec345",
-                "section": "foo",
-                "name": "test task",
-                "detail": "details",
-                "level": "tech_ready",
-                "next_schedule": d(1),
-            }
-        ],
-    )
+    _patch_candidates(mocker, [_task("rec345", "test task")])
     mocker.patch.object(
         m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
     )
@@ -299,20 +338,7 @@ def test_gen_maintenance_tasks_aggregates_many_status_changes(mocker, cli):
     mocker.patch.object(
         m.neon, "search_members_with_discord_association", return_value={}
     )
-    mocker.patch.object(
-        m.manager,
-        "get_maintenance_needed_tasks",
-        return_value=[
-            {
-                "id": "rec345",
-                "section": "foo",
-                "name": "test task",
-                "detail": "details",
-                "level": "tech_ready",
-                "next_schedule": d(1),
-            }
-        ],
-    )
+    _patch_candidates(mocker, [_task("rec345", "test task")])
     mocker.patch.object(
         m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
     )
