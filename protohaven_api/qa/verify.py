@@ -2,7 +2,7 @@
 
 import logging
 
-from protohaven_api.integrations import comms
+from protohaven_api.automation import comms
 from protohaven_api.qa.base import QA_CHANNEL
 from protohaven_api.qa.fixtures import neon as neon_fixture
 

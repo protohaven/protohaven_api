@@ -10,11 +10,11 @@ from typing import Any
 import yaml
 from discord.errors import Forbidden as ForbiddenError
 
+from protohaven_api.automation import comms
 from protohaven_api.automation.classes import events as eauto
 from protohaven_api.commands.decorator import arg, command
 from protohaven_api.integrations import (  # pylint: disable=import-error
     airtable,
-    comms,
     headscale,
     tasks,
 )

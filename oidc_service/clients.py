@@ -1,8 +1,11 @@
 """OIDC client configuration helpers."""
 
+import logging
 import os
 
 from protohaven_api.config import load_yaml_with_env_substitution
+
+log = logging.getLogger(__name__)
 
 OIDC_CONFIG_YAML_PATH = "oidc_config.yaml"
 OIDC_CONFIG_YAML_ENV = "OIDC_CONFIG"
@@ -39,6 +42,13 @@ def parse_clients(raw_clients):
                     "redirect_uris": redirect_uris,
                 }
             )
+        else:
+            log.warning(
+                "Ignoring OIDC client %r: client_id, client_secret and at least one "
+                "redirect_uri are required (unsubstituted env placeholders are "
+                "treated as unset)",
+                client_id or "(missing client_id)",
+            )
     return result
 
 
@@ -54,12 +64,22 @@ def load_clients(config_path=None):
             os.path.dirname(__file__), "..", OIDC_CONFIG_YAML_PATH
         )
 
+    log.info("Loading OIDC clients from %s", config_path)
     raw_config = load_yaml_with_env_substitution(config_path)
     if isinstance(raw_config, dict):
         raw_clients = raw_config.get("clients")
     else:
         raw_clients = raw_config
     return parse_clients(raw_clients)
+
+
+def describe_client(client):
+    """Return a log-safe summary of a configured client.
+
+    The client secret is deliberately omitted so startup logs can be shared
+    without leaking credentials.
+    """
+    return f"{client['client_id']} -> {', '.join(client['redirect_uris'])}"
 
 
 def find_client(app, client_id):

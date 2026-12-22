@@ -7,10 +7,11 @@ import re
 import traceback
 from typing import Any
 
+from protohaven_api.automation import comms
 from protohaven_api.automation.classes import events as eauto
 from protohaven_api.automation.membership.membership import PLACEHOLDER_START_DATE
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
-from protohaven_api.integrations import airtable, booked, comms, forms, neon, neon_base
+from protohaven_api.integrations import airtable, booked, forms, neon, neon_base
 from protohaven_api.integrations.data.models import SignInEvent
 
 log = logging.getLogger("automation.membership.sign_in")

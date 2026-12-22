@@ -10,14 +10,14 @@ from dateutil import parser as dateparser
 from dateutil.relativedelta import relativedelta
 from flask import Blueprint, Response, current_app, redirect, request
 
-from protohaven_api.automation import instructor_docs
+from protohaven_api.automation import comms, instructor_docs
 from protohaven_api.automation.classes import events as eauto
 from protohaven_api.automation.classes import scheduler
 from protohaven_api.automation.classes import validation as val
 from protohaven_api.commands.classes import Commands as ClassesCommands
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
 from protohaven_api.handlers.auth import user_email, user_fullname, user_id
-from protohaven_api.integrations import airtable, booked, comms, neon, neon_base, sheets
+from protohaven_api.integrations import airtable, booked, neon, neon_base, sheets
 from protohaven_api.integrations.cronicle import CronicleClient
 from protohaven_api.integrations.models import Role
 from protohaven_api.integrations.sheets import CLEARANCE_HDR, PASS_HDR, TOOLS_HDR

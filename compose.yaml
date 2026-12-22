@@ -88,6 +88,71 @@ services:
       retries: 10
       test: "curl localhost:5000"
       timeout: 2s
+  oidc:
+    build:
+      context: .
+      dockerfile: protohaven_api.Dockerfile
+    container_name: protohaven_api_oidc
+    command: "/usr/local/bin/python3 -m oidc_service.main"
+    ports:
+      - "5002:5002"
+    environment:
+      # Dev mode uses the fake Neon data in NocoDB (see dev_neon.py), so no real
+      # Neon CRM account is needed to log in. Any secrets not set here are
+      # randomly generated into ./.dev_secrets on first start; see
+      # oidc_service/dev_secrets.py.
+      LOG_LEVEL: "debug"
+      PH_CONFIG: "config.yaml"
+      PH_SERVER_MODE: "dev"
+      NOCODB_HOST: "nocodb_frontend"
+      NOCODB_PORT: "8080"
+      NOCODB_SCHEME: "http"
+      NOCODB_TABLES: ""
+      PH_DB_MODE: "nocodb"
+      OIDC_CONFIG: "oidc_config.yaml"
+      OIDC_ISSUER: "https://localhost:5002"
+      OIDC_DEV_SECRETS_DIR: "/dev_secrets"
+      OIDC_BOOKSTACK_CLIENT_ID: "bookstack"
+      OIDC_BOOKSTACK_CLIENT_SECRET: "bookstack_dev_secret" # pragma: allowlist secret
+      OIDC_BOOKSTACK_REDIRECT_URI: "http://localhost:6875/oidc/callback"
+      OIDC_NOCODB_CLIENT_ID: "nocodb"
+      OIDC_NOCODB_CLIENT_SECRET: "nocodb_dev_secret" # pragma: allowlist secret
+      OIDC_NOCODB_REDIRECT_URI: "http://localhost:9090/api/v1/oauth2/callback"
+    volumes:
+      # Shared with bookstack/docker-compose.yaml, which trusts the generated
+      # TLS certificate and verifies ID tokens with the generated public key.
+      - ./.dev_secrets:/dev_secrets
+    configs:
+      - source: ph-config
+        target: /config.yaml
+    depends_on:
+      nocodb_frontend:
+        condition: service_healthy
+    develop:
+      watch:
+        - action: sync+restart
+          path: .
+          ignore:
+            - .devenv
+            - .direnv
+            - .git
+            - requirements.txt
+            - Dockerfile
+            - svelte
+            - bookstack
+            - wordpress
+            - docs
+          target: /code
+        - action: rebuild
+          path: requirements.txt
+        - action: rebuild
+          path: protohaven_api.Dockerfile
+    healthcheck:
+      interval: 10s
+      retries: 10
+      # -k because the dev service uses a self-signed certificate
+      test: "curl -k https://localhost:5002/health"
+      timeout: 2s
   svelte:
     build:
       context: ./svelte
@@ -277,3 +342,10 @@ configs:
   ph-config:
     # external: true
     file: config.yaml
+
+networks:
+  # bookstack/docker-compose.yaml joins this network by name to reach the
+  # services here (e.g. PH_API_URL=protohaven_api_flask, the oidc service), so
+  # pin the name rather than letting docker derive it from the directory name.
+  default:
+    name: protohaven_api_default

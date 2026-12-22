@@ -52,7 +52,15 @@ function currentUserId() {
     return 0;
   }
   $u = user();
-  return $u ? (int) $u->id : 0;
+  if (!$u) {
+    return 0;
+  }
+  // BookStack's guest account is a real `users` row (the "Public" user), so
+  // guests have a non-zero id. Treat them as having no user id at all.
+  if (method_exists($u, "isGuest") && $u->isGuest()) {
+    return 0;
+  }
+  return (int) $u->id;
 }
 
 /**
@@ -261,18 +269,16 @@ function bannerHTML($inner, $style) {
 }
 
 /**
- * Build the notice shown above a page's content, describing the page's
- * approval state and linking to any other revision worth looking at.
- *
- * $displayed is the content actually being rendered: "approved" if the most
- * recent approved revision is shown, "latest" if the latest revision is shown.
- * Returns an empty string when there's nothing to say.
+ * Work out the banner shown above a page's content: its inner HTML, its inline
+ * style, and whether it's a "pending approval" notice (the red warning or the
+ * blue "showing the approved revision" notice) rather than the small
+ * "Approved" note. Returns null when there's nothing to say.
  */
-function approvalBanner($state, $page_url, $displayed) {
+function approvalBannerParts($state, $page_url, $displayed) {
   $approved = $state["approved_revision"] ?? null;
   $latest = $state["latest_revision"] ?? null;
   if ($approved === "all" || is_null($latest)) {
-    return "";
+    return null;
   }
   $url = htmlspecialchars($page_url, ENT_QUOTES);
   $latest_url = htmlspecialchars("{$page_url}?latest=1", ENT_QUOTES);
@@ -282,36 +288,78 @@ function approvalBanner($state, $page_url, $displayed) {
   $warning_style = "color:white; background-color:#D9381E; border-radius:3px; padding:10px 14px; margin-bottom:18px; font-weight:bold;";
 
   if ($displayed === "approved") {
-    return bannerHTML(
-      "Showing <strong>revision #{$approved}</strong>, the most recent approved version of this page. " .
-        "Revision #{$latest} is pending approval ({$count}). " .
+    return [
+      "inner" => "Showing <strong>revision #{$approved}</strong>, the most recent approved version of this page." .
+        "<br>Revision #{$latest} is pending approval ({$count}). " .
         "<a href=\"{$latest_url}\">See the latest revision</a>.",
-      "background-color:#EEF4FA; border:1px solid #C4D4E4; border-radius:3px; padding:10px 14px; margin-bottom:18px; font-size:0.9em;"
-    );
+      "style" => "background-color:#EEF4FA; border:1px solid #C4D4E4; border-radius:3px; padding:10px 14px; margin-bottom:18px; font-size:0.9em;",
+      "pending" => true,
+    ];
   }
 
   if (is_null($approved)) {
-    return bannerHTML(
-      "This revision (#{$latest}) is pending approval ({$count}).",
-      $warning_style
-    );
+    return [
+      "inner" => "This revision (#{$latest}) is pending approval ({$count}).",
+      "style" => $warning_style,
+      "pending" => true,
+    ];
   }
 
   if ($approved != $latest) {
     // The latest revision is being viewed, but an older one is approved.
-    return bannerHTML(
-      "This revision (#{$latest}) is pending approval ({$count}). " .
-        "<a href=\"{$url}\">See revision #{$approved}</a> for the most recent approved content.",
-      $warning_style
-    );
+    return [
+      "inner" => "This revision (#{$latest}) is pending approval ({$count})." .
+        "<br><a href=\"{$url}\">See revision #{$approved}</a> for the most recent approved content.",
+      "style" => $warning_style,
+      "pending" => true,
+    ];
   }
 
   $when = $state["approval_timestamp"] ?? null;
   $label = $when ? "Approved " . date("M j, Y", (int) $when) : "Approved";
-  return bannerHTML(
-    "<em><a href=\"/approvals\">{$label}</a></em>",
-    "float:right; font-size:0.85em;"
-  );
+  return [
+    "inner" => "<em><a href=\"/approvals\">{$label}</a></em>",
+    "style" => "float:right; font-size:0.85em;",
+    "pending" => false,
+  ];
+}
+
+/** Styles letting the approval action menu sit legibly inside a banner. */
+function approvalBannerStyles() {
+  return "<style>"
+    . ".ph-approval-pending-banner .ph-approval-actions { font-weight: normal; }"
+    . ".ph-approval-pending-banner .ph-approval-actions .button {"
+    . " color:inherit; border-color:currentColor; background-color:transparent; }"
+    . ".ph-approval-pending-banner .ph-approval-actions .button:hover {"
+    . " background-color:rgba(255,255,255,0.25); }"
+    . "</style>";
+}
+
+/**
+ * Build the notice shown above a page's content, describing the page's
+ * approval state and linking to any other revision worth looking at.
+ *
+ * $displayed is the content actually being rendered: "approved" if the most
+ * recent approved revision is shown, "latest" if the latest revision is shown.
+ * When given, $actions (the approvers' action menu) is placed inside the
+ * pending-approval banner rather than beside it. Returns an empty string when
+ * there's nothing to say.
+ */
+function approvalBanner($state, $page_url, $displayed, $actions = "") {
+  $parts = approvalBannerParts($state, $page_url, $displayed);
+  if (is_null($parts)) {
+    return "";
+  }
+  if ($parts["pending"] && $actions !== "") {
+    return approvalBannerStyles()
+      . "<div class=\"ph-approval-pending-banner\" style=\"{$parts["style"]}"
+      . " display:flex; flex-wrap:wrap; gap:10px; align-items:center;"
+      . " justify-content:space-between;\">"
+      . "<div style=\"flex:1 1 260px; min-width:0;\">{$parts["inner"]}</div>"
+      . "<div style=\"flex:none;\">{$actions}</div>"
+      . "</div>";
+  }
+  return bannerHTML($parts["inner"], $parts["style"]);
 }
 
 /* ------------------------------------------------------------------
@@ -489,7 +537,12 @@ function approverStatusBanner($pending, $helped) {
   return "<div class=\"ph-approver-banner print-hidden flex-container-row wrap items-center justify-space-between gap-m px-l py-s\""
     . " style=\"background-color:var(--color-primary-light); border-bottom:1px solid var(--color-primary); font-size:0.9em;\">"
     . "<span>" . approvalIcon("check-circle") . " You are a <strong>Wiki Approver</strong> &mdash; {$pending_text}, and {$helped_text}.</span>"
+    . "<div class=\"flex-container-row items-center gap-m\">"
     . "<a href=\"/approvals\" class=\"button outline small my-none\">Review approvals &raquo;</a>"
+    // Dismissal is remembered in localStorage by approvals_banner.blade.php.
+    . "<button type=\"button\" class=\"ph-approver-banner-dismiss\" title=\"Hide this banner for 14 days\""
+    . " aria-label=\"Hide approver banner for 14 days\">" . approvalIcon("close") . "</button>"
+    . "</div>"
     . "</div>";
 }
 
@@ -508,6 +561,7 @@ function approverStatusBanner($pending, $helped) {
 function approvalOverviewFromData($pages, $revisions, $comments, $approvers) {
   $rows = [];
   $helped = [];
+  $approved = [];
   $pending_count = 0;
 
   foreach ($pages as $p) {
@@ -542,8 +596,10 @@ function approvalOverviewFromData($pages, $revisions, $comments, $approvers) {
     $page_comments = $comments[$pid] ?? [];
     $state = Approval::resolveState($page_comments, $approvers, $thresh);
 
-    // Approvers who have given an approval on this page (any revision), used
-    // to group pages they've previously approved and to count their help.
+    // Approvers who have given an approval on this page (any revision), used to
+    // group pages they've previously approved, to count their help and to build
+    // each approver's "Past Approvals" list. Each entry records the highest
+    // revision that approver approved ("all" for `Approve #forever`) and when.
     $page_approvers = [];
     foreach ($page_comments as $c) {
       $cmd = Approval::extractCommand($c["html"] ?? "");
@@ -551,17 +607,47 @@ function approvalOverviewFromData($pages, $revisions, $comments, $approvers) {
         continue;
       }
       $author = (int) ($c["author"] ?? 0);
-      if (array_key_exists($author, $approvers)) {
-        $page_approvers[$author] = true;
+      if (!array_key_exists($author, $approvers)) {
+        continue;
       }
-    }
-    foreach (array_keys($page_approvers) as $author) {
-      $helped[$author] = ($helped[$author] ?? 0) + 1;
+      $entry = $page_approvers[$author] ?? ["rev" => null, "timestamp" => null];
+      if ($cmd["rev"] === "all") {
+        $entry["rev"] = "all";
+      } elseif ($entry["rev"] !== "all") {
+        $rev_num = (int) $cmd["rev"];
+        if (is_null($entry["rev"]) || $rev_num > $entry["rev"]) {
+          $entry["rev"] = $rev_num;
+        }
+      }
+      $timestamp = $c["timestamp"] ?? null;
+      if (!is_null($timestamp) && (is_null($entry["timestamp"]) || $timestamp > $entry["timestamp"])) {
+        $entry["timestamp"] = $timestamp;
+      }
+      $page_approvers[$author] = $entry;
     }
 
     $approved_rev = $state["approved_revision"];
     $latest_num = (int) $latest["revision_number"];
-    if ($approved_rev === "all" || (is_null($approved_rev) === false && (int) $approved_rev === $latest_num)) {
+    $needs_approval = !($approved_rev === "all" || (is_null($approved_rev) === false && (int) $approved_rev === $latest_num));
+
+    foreach ($page_approvers as $author => $entry) {
+      $helped[$author] = ($helped[$author] ?? 0) + 1;
+      $approved[$author][] = [
+        "page_id" => $pid,
+        "name" => $p["name"] ?? "",
+        "url" => $p["url"] ?? "",
+        "book" => $p["book"] ?? "",
+        "chapter" => $p["chapter"] ?? "",
+        "tags" => $p["tags"] ?? [],
+        "thresh" => $thresh,
+        "latest_rev" => $latest_num,
+        "my_rev" => $entry["rev"],
+        "my_timestamp" => $entry["timestamp"],
+        "needs_approval" => $needs_approval,
+      ];
+    }
+
+    if (!$needs_approval) {
       continue; // Nothing needs approval on this page
     }
 
@@ -589,6 +675,9 @@ function approvalOverviewFromData($pages, $revisions, $comments, $approvers) {
     "pending_count" => $pending_count,
     "helped" => $helped,
     "rows" => $rows,
+    // user id => pages that approver has approved (any revision), including
+    // pages that are now fully approved and so aren't in `rows`.
+    "approved" => $approved,
   ];
 }
 
@@ -609,15 +698,18 @@ function arrangeApprovalRows($rows, $user_id) {
       $others[] = $row;
     }
   }
-  $sort = function ($a, $b) {
+  return ["mine" => sortApprovalRows($mine), "others" => sortApprovalRows($others)];
+}
+
+/** Sort approval rows by book, chapter and page name. */
+function sortApprovalRows($rows) {
+  usort($rows, function ($a, $b) {
     return strcasecmp($a["book"] ?? "", $b["book"] ?? "")
       ?: strcasecmp($a["chapter"] ?? "", $b["chapter"] ?? "")
       ?: strcasecmp($a["name"] ?? "", $b["name"] ?? "")
       ?: ($a["page_id"] ?? 0) <=> ($b["page_id"] ?? 0);
-  };
-  usort($mine, $sort);
-  usort($others, $sort);
-  return ["mine" => $mine, "others" => $others];
+  });
+  return $rows;
 }
 
 function computeApprovalOverview() {
@@ -717,10 +809,33 @@ function approverStats($user_id) {
   ];
 }
 
+/**
+ * Navbar link to the approvals overview, next to Shelves/Books/Settings.
+ * Returns an empty string for anyone who isn't a wiki approver, and for
+ * guests (who have no user id).
+ */
+function approvalsNavLink($is_approver = null) {
+  if (is_null($is_approver)) {
+    $is_approver = userIsApprover(currentUserId());
+  }
+  if (!$is_approver) {
+    return "";
+  }
+  return "<a href=\"/approvals\" class=\"ph-approvals-nav-link\">"
+    . approvalIcon("check-circle")
+    . "Approvals</a>";
+}
+
 function approvalPageHeader($page, $state, $mode) {
-  $banner = approvalBanner($state, $page->getUrl(), $mode);
   $menu = approvalActionsMenu($page, $state, null, approvalDisplayedRevision($state, $mode));
+  // The menu is passed to the banner so it can be rendered inside a
+  // pending-approval notice; it's only placed beside the small "Approved" note.
+  $banner = approvalBanner($state, $page->getUrl(), $mode, $menu);
   if ($menu === "") {
+    return $banner;
+  }
+  $parts = approvalBannerParts($state, $page->getUrl(), $mode);
+  if ($parts && $parts["pending"]) {
     return $banner;
   }
   $left = $banner === "" ? "" : "<div style=\"flex:1 1 360px; min-width:0;\">{$banner}</div>";
@@ -814,6 +929,8 @@ Theme::listen(ThemeEvents::ACTIVITY_LOGGED, function ($type, $detail) {
 // comments" toggle to the comments section of pages.
 Theme::listen(ThemeEvents::THEME_REGISTER_VIEWS, function (ThemeViews $themeViews) {
   $themeViews->renderAfter('layouts.parts.header', 'approvals_banner');
+  // Approvals link in the "Shelves / Books / Settings" row of the navbar
+  $themeViews->renderAfter('layouts.parts.header-links', 'approvals_nav_link');
   $themeViews->renderBefore('comments.comments', 'approvals_comments_toggle');
 });
 
@@ -835,10 +952,12 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
   });
 
   $router->get('/approvals', function () {
+    $user_id = currentUserId();
     $overview = loadApprovalOverview();
-    $groups = arrangeApprovalRows($overview["rows"], currentUserId());
+    $groups = arrangeApprovalRows($overview["rows"], $user_id);
+    $past = sortApprovalRows($overview["approved"][$user_id] ?? []);
     $filter_tags = [];
-    foreach ($overview["rows"] as $row) {
+    foreach (array_merge($overview["rows"], $past) as $row) {
       foreach ($row["tags"] as $tag) {
         $filter_tags["{$tag['name']}={$tag['value']}"] = true;
       }
@@ -846,6 +965,8 @@ Theme::listen(ThemeEvents::ROUTES_REGISTER_WEB, function (Router $router) {
     ksort($filter_tags);
     return view('approvals', [
       "groups" => $groups,
+      "past" => $past,
+      "signed_in" => $user_id > 0,
       "pending_count" => $overview["pending_count"],
       "filter_tags" => array_keys($filter_tags),
     ]);

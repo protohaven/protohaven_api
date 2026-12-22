@@ -4,8 +4,9 @@ import datetime
 import logging
 import re
 
+from protohaven_api.automation import comms
 from protohaven_api.config import get_config, safe_parse_datetime, tz, tznow
-from protohaven_api.integrations import airtable, comms, tasks, wiki
+from protohaven_api.integrations import airtable, tasks, wiki
 from protohaven_api.integrations.models import clearance_keys, tool_clearance_keys
 
 log = logging.getLogger("maintenance.manager")
