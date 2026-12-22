@@ -10,6 +10,7 @@ from typing import Any, Iterable
 
 import markdown
 
+from protohaven_api.automation import comms
 from protohaven_api.automation.classes import builder
 from protohaven_api.commands.decorator import arg, command, print_yaml
 from protohaven_api.config import (  # pylint: disable=import-error
@@ -19,7 +20,6 @@ from protohaven_api.config import (  # pylint: disable=import-error
 from protohaven_api.integrations import (  # pylint: disable=import-error
     airtable,
     booked,
-    comms,
     eventbrite,
     neon_base,
 )

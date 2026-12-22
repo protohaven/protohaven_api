@@ -6,11 +6,12 @@ from typing import TypedDict, cast
 
 from flask import Blueprint, Response, request, session
 
+from protohaven_api.automation import comms
 from protohaven_api.automation.membership import clearances as mclearance
 from protohaven_api.automation.membership import membership as memauto
 from protohaven_api.config import get_config
 from protohaven_api.handlers.auth import login_with_neon_id
-from protohaven_api.integrations import airtable, comms, mqtt, neon, neon_base, tasks
+from protohaven_api.integrations import airtable, mqtt, neon, neon_base, tasks
 from protohaven_api.integrations.models import Email
 from protohaven_api.rbac import (
     Role,

@@ -13,12 +13,12 @@ from typing import Any
 from flask import Blueprint, Response, current_app, redirect, request, session
 from flask_sock import Sock
 
+from protohaven_api.automation import comms
 from protohaven_api.automation.classes import events as eauto
 from protohaven_api.automation.techs import techs as tauto
 from protohaven_api.config import get_config, safe_parse_datetime, tz, tznow
 from protohaven_api.integrations import (
     airtable,
-    comms,
     eventbrite,
     neon,
     sales,

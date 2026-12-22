@@ -3,7 +3,7 @@
 import logging
 from typing import Any
 
-from protohaven_api.integrations import comms
+from protohaven_api.automation import comms
 from protohaven_api.qa.base import QA_CHANNEL, QA_EMAIL, QAContext
 
 log = logging.getLogger("qa.comms")

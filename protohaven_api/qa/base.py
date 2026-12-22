@@ -6,7 +6,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Deque
 
-from protohaven_api.integrations import comms
+from protohaven_api.automation import comms
 from protohaven_api.integrations.cronicle import CronicleClient, JobResult
 
 log = logging.getLogger("qa.base")
