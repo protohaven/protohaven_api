@@ -47,6 +47,7 @@ def _patch_candidates(mocker, needed, advertised=None):
     mocker.patch.object(m.manager, "get_maintenance_needed_tasks", return_value=needed)
     if advertised is None:
         advertised = {
+            "lead_tasks": [],
             "tasks": [{**t, "gid": "123"} for t in needed],
             "open_count": len(needed),
         }
@@ -121,7 +122,11 @@ def test_gen_maintenance_tasks_corrupted(mocker, cli):
     _patch_tool_status(mocker)
     corrupted = _task("rec345", "test task")
     del corrupted["detail"]  # Note no details section
-    _patch_candidates(mocker, [corrupted], advertised={"tasks": [], "open_count": 0})
+    _patch_candidates(
+        mocker,
+        [corrupted],
+        advertised={"lead_tasks": [], "tasks": [], "open_count": 0},
+    )
     mocker.patch.object(
         m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
     )
@@ -146,7 +151,11 @@ def test_gen_maintenance_tasks_filter(mocker, cli):
     _patch_candidates(
         mocker,
         needed,
-        advertised={"tasks": [{**needed[0], "gid": "123"}], "open_count": 1},
+        advertised={
+            "lead_tasks": [],
+            "tasks": [{**needed[0], "gid": "123"}],
+            "open_count": 1,
+        },
     )
     add_task = mocker.patch.object(
         m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
@@ -170,7 +179,11 @@ def test_gen_maintenance_tasks_creates_all_due_tasks(mocker, cli):
     select = _patch_candidates(
         mocker,
         needed,
-        advertised={"tasks": [{**needed[0], "gid": "123"}], "open_count": 6},
+        advertised={
+            "lead_tasks": [],
+            "tasks": [{**needed[0], "gid": "123"}],
+            "open_count": 6,
+        },
     )
     add_task = mocker.patch.object(
         m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
@@ -241,6 +254,48 @@ def test_gen_maintenance_tasks_selection_error_advertises_created(mocker, cli):
     assert "[task one](https://app.asana.com/0/1202469740885594/123)" in got[0]["body"]
     assert "task two" not in got[0]["body"]
     assert "#tech-automation" in str(send.call_args_list)
+
+
+def test_gen_maintenance_tasks_lists_area_lead_tasks_separately(mocker, cli):
+    """Area lead tasks are called out separately from general tech tasks."""
+    mocker.patch.object(m.forecast, "generate", return_value={})
+    mocker.patch.object(
+        m.neon, "search_members_with_discord_association", return_value={}
+    )
+    _patch_tool_status(mocker)
+    needed = [_task("rec1", "task one")]
+    _patch_candidates(
+        mocker,
+        needed,
+        advertised={
+            "lead_tasks": [
+                {
+                    **needed[0],
+                    "gid": "111",
+                    "area": "Lasers",
+                    "area_leads": ["Laser Lead"],
+                }
+            ],
+            "tasks": [{**needed[0], "name": "task two", "gid": "222", "area": "Shop"}],
+            "open_count": 2,
+        },
+    )
+    mocker.patch.object(
+        m.tasks, "add_maintenance_task_if_not_exists", return_value="123"
+    )
+    mocker.patch.object(m.comms, "send_discord_message")
+
+    got = cli("gen_maintenance_tasks", ["--apply"])
+
+    body = got[0]["body"]
+    assert "**Area lead tasks**" in body
+    assert (
+        "task one](https://app.asana.com/0/1202469740885594/111) - Lasers "
+        "(area lead: Laser Lead)" in body
+    )
+    assert "**Other tech tasks**" in body
+    assert "task two](https://app.asana.com/0/1202469740885594/222) - Shop" in body
+    assert "Today's 2 maintenance tasks:" in got[0]["subject"]
 
 
 def test_tech_discord_mapping(mocker, cli):

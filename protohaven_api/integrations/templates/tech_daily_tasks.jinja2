@@ -11,8 +11,15 @@ Tools that changed status in the last 24h: {{ sc|length }} tools (Red: {{ tool_s
 {% elif sc %}
 Tools that changed status in the last 24h:{% for c in sc %} {{ c.name }}: {{ c.previous|default('unknown') }} -> {{ c.status }}{% if not loop.last %};{% endif %}{% endfor %}. See #maintenance for details.
 {% endif %}
+{% if lead_tasks|default([]) %}
+**Area lead tasks**
+{% for t in lead_tasks %}
+- [{{ t['name'] }}](https://app.asana.com/0/1202469740885594/{{ t['gid'] }}) - {{ t['area']|default('unknown area') }} (area lead: {{ t['area_leads']|join(', ') }})
+{% endfor %}
+**Other tech tasks**
+{% endif %}
 {% for t in new_tasks %}
-- [{{ t['name'] }}](https://app.asana.com/0/1202469740885594/{{ t['gid'] }})
+- [{{ t['name'] }}](https://app.asana.com/0/1202469740885594/{{ t['gid'] }}){{ ' - ' + t['area'] if t['area']|default(false) else '' }}
 {% endfor %}
 - [Shop & Maintenance Tasks](https://app.asana.com/0/1202469740885594/1204138662113052) - please help with `TECH_READY` and `TRAINING_REQUIRED` as you're able.
 {% if am_tech_discord != [] or pm_tech_discord != [] %}

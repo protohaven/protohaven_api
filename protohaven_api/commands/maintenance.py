@@ -231,7 +231,14 @@ class Commands:
                 "#tech-automation",
                 blocking=False,
             )
-            advertised = {"tasks": created[: args.num], "open_count": len(created)}
+            advertised = {
+                "lead_tasks": [],
+                "tasks": [
+                    {**t, "area": t.get("section"), "area_leads": []}
+                    for t in created[: args.num]
+                ],
+                "open_count": len(created),
+            }
 
         try:
             tool_status = manager.get_recent_tool_status_changes()
@@ -250,7 +257,8 @@ class Commands:
                 "tech_daily_tasks",
                 salutation=random.choice(SALUTATIONS),
                 closing=random.choice(CLOSINGS),
-                new_count=len(advertised["tasks"]),
+                new_count=len(advertised["lead_tasks"]) + len(advertised["tasks"]),
+                lead_tasks=advertised["lead_tasks"],
                 new_tasks=advertised["tasks"],
                 open_count=advertised["open_count"],
                 id="daily_maintenance",

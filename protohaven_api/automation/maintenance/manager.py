@@ -370,47 +370,67 @@ def _area_maps(area_by_code) -> tuple[set[str], dict[str, set[str]]]:
     return known_areas, clearance_keys_by_area
 
 
-def _task_signals(
-    task, profiles, area_by_code, maps
-):  # pylint: disable=too-many-locals
-    """Score how well a maintenance task matches the on-duty techs.
-
-    Returns a dict with the normalized ``areas`` the task belongs to, the
-    number of on-duty techs that could work on it (``clearance_score``) and
-    the number of on-duty techs that are area leads for one of its areas
-    (``lead_matches``).
-    """
-    known_areas, clearance_keys_by_area = maps
+def _task_areas(task, area_by_code, known_areas):
+    """Return the clearance keys and area display names a task covers."""
     tool_keys = set()
-    areas = set()
+    areas: dict[str, str] = {}  # normalized area -> display name
     for code in task.get("tool_codes") or []:
         tool_keys.update(tool_clearance_keys(code))
         area = (area_by_code or {}).get(str(code).strip().upper())
         if area:
-            areas.add(_norm_area(area))
+            areas.setdefault(_norm_area(area), str(area).strip())
     # The Asana section often names the shop area a task belongs to (e.g.
     # "Lasers"); treat it as an area when it matches a known one.
-    section = _norm_area(task.get("section"))
-    if section and section in known_areas:
-        areas.add(section)
+    section = str(task.get("section") or "").strip()
+    if _norm_area(section) in known_areas:
+        areas.setdefault(_norm_area(section), section)
+    return tool_keys, areas
 
-    area_keys = set()
-    for area in areas:
-        area_keys.update(clearance_keys_by_area.get(area, set()))
 
+def _match_profiles(profiles, tool_keys, area_keys, areas):
+    """Count on-duty techs able to do a task, and those leading its area."""
     clearance_score = 0
-    lead_matches = 0
+    lead_names = []
+    led_area = None
     for p in profiles:
         if tool_keys & p["clearance_keys"]:
             clearance_score += EXACT_CLEARANCE_WEIGHT
         elif area_keys & p["clearance_keys"]:
             clearance_score += 1
-        if areas & p["lead_areas"]:
-            lead_matches += 1
+        led = [a for a in areas if a in p["lead_areas"]]
+        if led:
+            lead_names.append(p["name"])
+            led_area = led_area or areas[led[0]]
+    return clearance_score, lead_names, led_area
+
+
+def _task_signals(task, profiles, area_by_code, maps):
+    """Score how well a maintenance task matches the on-duty techs.
+
+    Returns a dict with the normalized ``areas`` the task belongs to, the
+    display name of the task's ``area``, the names of on-duty techs that lead
+    one of those areas (``area_leads``/``lead_matches``), how many on-duty
+    techs could work on it (``clearance_score``) and whether the task needs
+    training (``training_required``).
+    """
+    known_areas, clearance_keys_by_area = maps
+    tool_keys, areas = _task_areas(task, area_by_code, known_areas)
+    area_keys = set()
+    for area in areas:
+        area_keys.update(clearance_keys_by_area.get(area, set()))
+    clearance_score, lead_names, led_area = _match_profiles(
+        profiles, tool_keys, area_keys, areas
+    )
+    section = str(task.get("section") or "").strip()
     return {
-        "areas": areas,
+        "areas": set(areas),
+        # Lead area first, so area lead tasks show the area the lead owns.
+        "area": led_area or next(iter(areas.values()), None) or section or None,
+        "area_leads": lead_names,
+        "lead_matches": len(lead_names),
         "clearance_score": clearance_score,
-        "lead_matches": lead_matches,
+        "training_required": str(task.get("level") or "").strip().lower()
+        == "training_required",
     }
 
 
@@ -425,14 +445,24 @@ def _created_at(task):
 
 
 def _score_task(task):
-    """Sort key for advertising tasks.
+    """Sort key for advertising tasks, best first.
 
-    Lead and clearance matches outrank recency; recency is the tiebreaker
-    between tasks the on-duty techs are equally able to do, so tasks that just
-    came due are shown before ones that have been open a while.
+    Area lead matches outrank everything, then tasks that fit what the on-duty
+    techs are able to do, then recency (tasks that just came due are shown
+    before ones that have been open a while).
+
+    `training_required` work belongs to area leads: it's promoted for the area
+    a lead on duty owns and demoted for techs who aren't that area's lead, so
+    techs aren't pointed at work they'd need training for while tech_ready
+    work is available.
     """
+    if task["training_required"]:
+        fit = 2 if task["lead_matches"] else 0
+    else:
+        fit = 1
     return (
         task["lead_matches"],
+        fit,
         task["clearance_score"],
         _created_at(task),
         str(task.get("name") or ""),
@@ -506,15 +536,20 @@ def select_tasks_to_advertise(
        cleared for are preferred over ones they'd need training to do.
     3. Area leads - some slots are reserved for the areas led by techs on
        duty, so a lead sees work for their own area during their shift.
+       `training_required` tasks are shown to those leads rather than to techs
+       who aren't the area lead.
 
     `catalog` maps maintenance refs to their Bookstack definitions (see
     `get_maintenance_candidates`); `maint_refs` optionally restricts the pool
-    to a specific set of refs. Returns a dict with the selected ``tasks`` (each
-    with ``gid``, ``name``, ``maint_ref``, ``areas`` and signal scores) and the
-    ``open_count`` of open tasks they were chosen from.
+    to a specific set of refs. Returns a dict with:
+
+      * ``lead_tasks``: selected tasks in an area led by an on-duty tech, each
+        annotated with its ``area`` and the on-duty ``area_leads``
+      * ``tasks``: the remaining selected tasks for the shift
+      * ``open_count``: how many open tasks they were chosen from
     """
     if max_tasks <= 0:
-        return {"tasks": [], "open_count": 0}
+        return {"lead_tasks": [], "tasks": [], "open_count": 0}
     if catalog is None:
         catalog = {c["id"]: c for c in get_maintenance_candidates()}
     if area_by_code is None:
@@ -538,8 +573,14 @@ def select_tasks_to_advertise(
         open_tasks, catalog, profiles, area_by_code, _area_maps(area_by_code)
     )
     selected = _pick_tasks(ranked, lead_counts, max_tasks)
+    lead_tasks = [t for t in selected if t["area_leads"]]
     log.info(
         f"Selected {len(selected)} of {len(open_tasks)} open maintenance tasks "
-        f"to advertise to on-duty techs {[p['name'] for p in profiles]}"
+        f"({len(lead_tasks)} for area leads) to advertise to on-duty techs "
+        f"{[p['name'] for p in profiles]}"
     )
-    return {"tasks": selected, "open_count": len(open_tasks)}
+    return {
+        "lead_tasks": lead_tasks,
+        "tasks": [t for t in selected if not t["area_leads"]],
+        "open_count": len(open_tasks),
+    }
