@@ -5,11 +5,12 @@ import logging
 import random
 import traceback
 
+from protohaven_api.automation import comms
 from protohaven_api.automation.maintenance import manager
 from protohaven_api.automation.techs import techs as forecast
 from protohaven_api.commands.decorator import arg, command, print_yaml
 from protohaven_api.config import get_config, tznow
-from protohaven_api.integrations import comms, neon, tasks, wyze
+from protohaven_api.integrations import neon, tasks, wyze
 from protohaven_api.integrations.comms import Msg
 
 log = logging.getLogger("cli.maintenance")

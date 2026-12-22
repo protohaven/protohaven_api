@@ -7,8 +7,9 @@ from dataclasses import asdict, dataclass, replace
 
 import rapidfuzz
 
+from protohaven_api.automation import comms
 from protohaven_api.config import safe_parse_datetime, tznow
-from protohaven_api.integrations import airtable, comms, neon, neon_base
+from protohaven_api.integrations import airtable, neon, neon_base
 from protohaven_api.integrations.comms import Msg
 from protohaven_api.integrations.models import Member, Role
 

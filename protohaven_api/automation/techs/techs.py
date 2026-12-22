@@ -305,7 +305,7 @@ def generate(
             "Preferred Name",
             neon.CustomField.PRONOUNS,
             # Used to @mention on-duty techs in Discord messages
-            # (see `comms.intercept_onduty_techs`)
+            # (see `automation.comms.intercept_onduty_techs`)
             neon.CustomField.DISCORD_USER,
         ]
     if include_contact_info:
