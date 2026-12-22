@@ -433,6 +433,75 @@ def techs_list():
     return {"tech_lead": am_lead_role(), "techs": techs_results}
 
 
+TECH_SHIFT_DAYS = (
+    "sunday",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+)
+
+DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _valid_shift(value: Any) -> bool:
+    """Verify a shop tech shift is blank or a weekday (optionally abbreviated,
+    as seen in older data) followed by AM or PM"""
+    if isinstance(value, list):
+        value = " ".join(str(v) for v in value if v)
+    if not isinstance(value, str):
+        return False
+    parts = value.split()
+    if len(parts) == 0:
+        return True  # Blank shift ("None" in the roster UI) clears the field
+    if len(parts) != 2 or parts[1].upper() not in ("AM", "PM"):
+        return False
+    day = parts[0].lower()
+    return any(
+        day == d or (len(day) >= 3 and d.startswith(day)) for d in TECH_SHIFT_DAYS
+    )
+
+
+def _valid_date(value: Any) -> bool:
+    """Verify a value is blank or a YYYY-MM-DD date"""
+    if not isinstance(value, str):
+        return False
+    if not value.strip():
+        return True
+    if not DATE_ONLY_RE.match(value.strip()):
+        return False
+    try:
+        datetime.datetime.strptime(value.strip(), "%Y-%m-%d")
+    except ValueError:
+        return False
+    return True
+
+
+def validate_tech_fields(body: dict[str, Any]) -> str | None:
+    """Returns an error message if any tech field value is malformed, else None.
+    The roster UI restricts these fields to dropdowns and date pickers, but the
+    API can be called directly, so the same constraints apply here."""
+    if "shop_tech_shift" in body and not _valid_shift(body["shop_tech_shift"]):
+        return (
+            "Invalid shop tech shift; expected a weekday and AM/PM (e.g. 'Sunday AM')"
+        )
+
+    for field, label in (
+        ("shop_tech_first_day", "first day"),
+        ("shop_tech_last_day", "last day"),
+    ):
+        if field in body and not _valid_date(body[field]):
+            return f"Invalid {label}; expected YYYY-MM-DD or blank"
+
+    first_day = str(body.get("shop_tech_first_day") or "").strip()
+    last_day = str(body.get("shop_tech_last_day") or "").strip()
+    if first_day and last_day and last_day < first_day:
+        return "Last day cannot be before first day"
+    return None
+
+
 @page.route("/techs/update", methods=["POST"])
 @require_login_role(
     Role.SHOP_TECH_LEAD,
@@ -463,6 +532,9 @@ def tech_update():
             return Response("Access Denied", status=401)
 
     body = {k: v for k, v in data.items() if k in editable_fields}
+    err = validate_tech_fields(body)
+    if err:
+        return Response(err, status=400)
     return neon.set_tech_custom_fields(nid, **body)
 
 

@@ -108,6 +108,50 @@ def test_tech_update_as_tech(tech_client, mocker):
     tl.neon.set_tech_custom_fields.assert_called_with("1234", interest="stuff")
 
 
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"shop_tech_shift": ["Funday", "AM"]},
+        {"shop_tech_shift": ["Sunday"]},
+        {"shop_tech_shift": ["Sunday", "XM"]},
+        {"shop_tech_shift": "Tue PM extra"},
+        {"shop_tech_first_day": "01/02/2024"},
+        {"shop_tech_last_day": "2024-02-30"},
+        {"shop_tech_first_day": 1234},
+        {"shop_tech_first_day": "2024-06-01", "shop_tech_last_day": "2024-01-01"},
+    ],
+)
+def test_tech_update_rejects_invalid_fields(lead_client, mocker, fields):
+    """The roster UI uses dropdowns and date pickers, but the API is directly
+    callable; reject malformed values instead of storing them"""
+    mocker.patch.object(
+        tl.neon, "set_tech_custom_fields", return_value=(mocker.MagicMock(), None)
+    )
+    rep = lead_client.post("/techs/update", json={"neon_id": "123", **fields})
+    assert rep.status_code == 400
+    tl.neon.set_tech_custom_fields.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"shop_tech_shift": ["Sunday", "AM"]},
+        {"shop_tech_shift": ["Sat", "PM"]},
+        {"shop_tech_shift": []},
+        {"shop_tech_shift": ""},
+        {"shop_tech_first_day": "2024-06-01", "shop_tech_last_day": "2024-06-01"},
+        {"shop_tech_first_day": "", "shop_tech_last_day": "2025-01-01"},
+    ],
+)
+def test_tech_update_accepts_valid_fields(lead_client, mocker, fields):
+    mocker.patch.object(
+        tl.neon, "set_tech_custom_fields", return_value=(mocker.MagicMock(), None)
+    )
+    rep = lead_client.post("/techs/update", json={"neon_id": "123", **fields})
+    assert rep.status_code == 200
+    tl.neon.set_tech_custom_fields.assert_called_once()
+
+
 def test_techs_enroll(lead_client, mocker):
     mocker.patch.object(
         tl.neon, "patch_member_role", return_value=(mocker.MagicMock(), None)

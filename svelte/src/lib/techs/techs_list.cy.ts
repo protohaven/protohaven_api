@@ -8,7 +8,7 @@ const ada = {
 	shop_tech_shift: ['Sun', 'AM'],
 	shop_tech_first_day: '2024-01-01',
 	shop_tech_last_day: '2025-01-01',
-	area_lead: 'Woodshop',
+	area_lead: ['Woodshop'],
 	interest: 'CNC',
 	expertise: 'Welding',
 	volunteer_bio: 'Mathematician and proto-shop-tech.',
@@ -23,15 +23,26 @@ const grace = {
 	shop_tech_shift: ['Mon', 'PM'],
 	shop_tech_first_day: '2024-02-01',
 	shop_tech_last_day: '2025-02-01',
-	area_lead: 'Metal Shop',
+	area_lead: ['Metal Shop'],
 	interest: 'CNC',
 	expertise: 'Programming'
+};
+
+// Ada leads Woodshop; Grace leads Laser Shop
+const areaLeads = {
+	area_leads: {
+		Woodshop: [{ name: 'Ada Lovelace', email: 'ada@example.com', shift: ['Sun', 'AM'] }],
+		'Metal Shop': [],
+		'Laser Shop': [{ name: 'Grace Hopper', email: 'grace@example.com', shift: ['Mon', 'PM'] }]
+	},
+	other_leads: {}
 };
 
 function mountTechsList(overrides: Record<string, unknown> = {}) {
 	cy.intercept('GET', '**/techs/list', {
 		body: { techs: [ada, grace], tech_lead: false, ...overrides }
 	}).as('techs');
+	cy.intercept('GET', '**/techs/area_leads', { body: areaLeads }).as('areaLeads');
 
 	cy.mount(TechsList, {
 		props: {
@@ -116,10 +127,11 @@ describe('techs roster', () => {
 
 		cy.contains('.card', 'Ada Lovelace').within(() => {
 			cy.get('button[aria-label="Edit Ada Lovelace"]').click();
-			cy.get('input[aria-label="Shift"]').clear().type('Tue PM');
-			cy.get('input[aria-label="First Day"]').clear().type('2024-06-01');
-			cy.get('input[aria-label="Last Day"]').clear().type('2025-06-01');
-			cy.get('input[aria-label="Area Lead"]').clear().type('Metal Shop');
+			cy.get('select[aria-label="Shift Day"]').select('Tuesday');
+			cy.get('select[aria-label="Shift AM/PM"]').select('PM');
+			cy.get('input[aria-label="First Day"]').type('2024-06-01');
+			cy.get('input[aria-label="Last Day"]').type('2025-06-01');
+			cy.get('select[aria-label="Area Lead"]').select('Metal Shop');
 			cy.get('input[aria-label="Interest"]').clear().type('Lathe');
 			cy.get('input[aria-label="Expertise"]').clear().type('Painting');
 			cy.get('button[aria-label="Save Ada Lovelace"]').click();
@@ -130,13 +142,113 @@ describe('techs roster', () => {
 				neon_id: '1',
 				name: 'Ada Lovelace',
 				email: 'ada@example.com',
-				shop_tech_shift: ['Tue', 'PM'],
+				shop_tech_shift: ['Tuesday', 'PM'],
 				shop_tech_first_day: '2024-06-01',
 				shop_tech_last_day: '2025-06-01',
 				area_lead: 'Metal Shop',
 				interest: 'Lathe',
 				expertise: 'Painting'
 			});
+		});
+	});
+
+	it('uses dropdowns for the shift and shows AM/PM only with a day selected', () => {
+		mountTechsList({ tech_lead: true });
+
+		cy.contains('.card', 'Ada Lovelace').within(() => {
+			cy.get('button[aria-label="Edit Ada Lovelace"]').click();
+			cy.get('select[aria-label="Shift Day"]').should('have.value', 'Sunday');
+			cy.get('select[aria-label="Shift AM/PM"]').should('have.value', 'AM');
+
+			cy.get('select[aria-label="Shift Day"]').select('');
+			cy.get('select[aria-label="Shift AM/PM"]').should('not.exist');
+
+			cy.get('select[aria-label="Shift Day"]').select('Friday');
+			cy.get('select[aria-label="Shift AM/PM"]').should('have.value', 'AM');
+		});
+	});
+
+	it('clears the shift when None is selected', () => {
+		cy.intercept('POST', '**/techs/update', { body: { status: 'ok' } }).as('update');
+		mountTechsList({ tech_lead: true });
+
+		cy.contains('.card', 'Ada Lovelace').within(() => {
+			cy.get('button[aria-label="Edit Ada Lovelace"]').click();
+			cy.get('select[aria-label="Shift Day"]').select('');
+			cy.get('button[aria-label="Save Ada Lovelace"]').click();
+		});
+
+		cy.wait('@update').then((interception) => {
+			expect(interception.request.body.shop_tech_shift).to.deep.equal([]);
+		});
+	});
+
+	it('uses date pickers for the first and last day', () => {
+		mountTechsList({ tech_lead: true });
+
+		cy.contains('.card', 'Ada Lovelace').within(() => {
+			cy.get('button[aria-label="Edit Ada Lovelace"]').click();
+			cy.get('input[aria-label="First Day"]')
+				.should('have.attr', 'type', 'date')
+				.and('have.value', '2024-01-01');
+			cy.get('input[aria-label="Last Day"]')
+				.should('have.attr', 'type', 'date')
+				.and('have.value', '2025-01-01');
+		});
+	});
+
+	it('lists Airtable areas, disabling those with an existing lead', () => {
+		mountTechsList({ tech_lead: true });
+
+		cy.contains('.card', 'Ada Lovelace').within(() => {
+			cy.get('button[aria-label="Edit Ada Lovelace"]').click();
+			cy.get('select[aria-label="Area Lead"]')
+				.find('option')
+				.should((options) => {
+					const labels = [...options].map((o) => o.textContent);
+					expect(labels).to.deep.equal([
+						'None',
+						'Laser Shop (Grace Hopper)',
+						'Metal Shop',
+						'Woodshop (Ada Lovelace)',
+						'Custom'
+					]);
+				});
+			// Grace leads Laser Shop, so Ada can't take it over
+			cy.get('select[aria-label="Area Lead"] option[value="Laser Shop"]').should('be.disabled');
+			// Ada already leads Woodshop, and Metal Shop is unclaimed
+			cy.get('select[aria-label="Area Lead"] option[value="Woodshop"]').should('not.be.disabled');
+			cy.get('select[aria-label="Area Lead"] option[value="Metal Shop"]').should('not.be.disabled');
+			cy.get('select[aria-label="Area Lead"]').should('have.value', 'Woodshop');
+		});
+	});
+
+	it('supports a custom area lead and requires text for it', () => {
+		cy.intercept('POST', '**/techs/update', { body: { status: 'ok' } }).as('update');
+		mountTechsList({ tech_lead: true });
+
+		cy.contains('.card', 'Ada Lovelace').within(() => {
+			cy.get('button[aria-label="Edit Ada Lovelace"]').click();
+			cy.get('select[aria-label="Area Lead"]').select('Custom');
+			// Custom without text can't be saved
+			cy.get('button[aria-label="Save Ada Lovelace"]').should('be.disabled');
+			cy.get('input[aria-label="Custom Area Lead"]').type('Bike Shop');
+			cy.get('button[aria-label="Save Ada Lovelace"]').should('not.be.disabled');
+			cy.get('button[aria-label="Save Ada Lovelace"]').click();
+		});
+
+		cy.wait('@update').then((interception) => {
+			expect(interception.request.body.area_lead).to.equal('Bike Shop');
+		});
+	});
+
+	it('shows areas not in the Airtable list as a custom area lead', () => {
+		mountTechsList({ tech_lead: true, techs: [{ ...ada, area_lead: ['Bike Shop'] }] });
+
+		cy.contains('.card', 'Ada Lovelace').within(() => {
+			cy.get('button[aria-label="Edit Ada Lovelace"]').click();
+			cy.get('select[aria-label="Area Lead"]').should('have.value', '__custom__');
+			cy.get('input[aria-label="Custom Area Lead"]').should('have.value', 'Bike Shop');
 		});
 	});
 
