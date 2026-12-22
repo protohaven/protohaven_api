@@ -1,6 +1,6 @@
 {% if subject %}
 {{salutation}} {% if new_count > 0 %}
-{% if open_count > new_count %}{{new_count}} of {{open_count}} open maintenance tasks picked for today's shift:{% else %}Today's {{new_count}} maintenance task{% if new_count != 1 %}s{% endif %}:{% endif %}
+{% if open_count > new_count %}{{new_count}} of {{open_count}} open maintenance tasks to consider today:{% else %}{{new_count}} open maintenance task{% if new_count != 1 %}s{% endif %} to consider today:{% endif %}
 {% else %}
 We're caught up on scheduling new tasks, but we still have work to do:
 {% endif %}
@@ -21,7 +21,7 @@ Tools that changed status in the last 24h:{% for c in sc %} {{ c.name }}: {{ c.p
 {% for t in new_tasks %}
 - [{{ t['name'] }}](https://app.asana.com/0/1202469740885594/{{ t['gid'] }})
 {% endfor %}
-- [Shop & Maintenance Tasks](https://app.asana.com/0/1202469740885594/1204138662113052) - please help with `TECH_READY` and `TRAINING_REQUIRED` as you're able.
+- [Shop & Maintenance Tasks](https://app.asana.com/0/1202469740885594/1204138662113052) - the tasks above are just a few options to get you started; help with any `TECH_READY` or `TRAINING_REQUIRED` task in that project as you're able.
 {% if am_tech_discord != [] or pm_tech_discord != [] %}
 
 -AM Shift: {{am_tech_discord|join(', ')}}

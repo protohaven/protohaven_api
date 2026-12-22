@@ -256,12 +256,14 @@ Maintenance tasks are defined in Bookstack (see the wiki pages tagged with `main
 to the ['Shop & Maintenance Tasks' asana project](https://app.asana.com/0/1202469740885594/1204138662113052).
 
 The following command schedules **every** task that's due in Asana, then generates a post
-to Discord's #techs-live channel announcing a limited number (`--num`, default 4) of the
-open tasks. Tasks are picked for the techs on duty that day using a combination of
-their clearances, their area lead assignments, and how recently each task was created.
-Tasks for areas led by an on-duty tech are listed separately under a header naming
-those area leads (e.g. `Area tasks (Lasers Lead: Jane Smith)`), and `training_required`
-tasks are preferred for those leads over techs who aren't the area lead.
+to Discord's #techs-live channel suggesting a limited number (`--num`, default 4) of the
+open tasks as options for the shift. The suggestions aren't assigned work - the post says
+as much and points techs at the whole Asana project - and they're chosen for the techs on
+duty that day using a combination of their clearances, their area lead assignments, and
+how recently each task was created. Tasks for areas led by an on-duty tech are listed
+separately under a header naming those area leads (e.g.
+`Area tasks (Lasers Lead: Jane Smith)`), and `training_required` tasks are preferred for
+those leads over techs who aren't the area lead.
 
 ```
 PH_SERVER_MODE=prod python3 -m protohaven_api.cli gen_maintenance_tasks > comms.yaml
