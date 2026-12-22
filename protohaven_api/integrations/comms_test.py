@@ -1,13 +1,17 @@
 """Testing comms integration methods"""
 
+# pylint: disable=too-many-lines
+
 import hashlib
 import logging
 from unittest.mock import MagicMock
 
 import pytest
 
+from protohaven_api.automation.techs import techs as tech_forecast
 from protohaven_api.integrations import comms as c
-from protohaven_api.testing import MatchStr, d
+from protohaven_api.integrations.models import Member
+from protohaven_api.testing import MatchStr, d, t
 
 
 def test_send_discord_message_with_role_embed(mocker):
@@ -274,6 +278,108 @@ def test_send_discord_message_dm(mocker):
     c.get_connector().discord_bot_fn.assert_called_with(  # pylint: disable=no-member
         "send_dm", "testuser", "Test content"
     )
+
+
+def _mk_tech(name, discord_user=None):
+    """Build a Member tech with (optionally) an associated Discord username."""
+    return Member.from_neon_search({"First Name": name, "Discord User": discord_user})
+
+
+def _patch_forecast(mocker, am=(), pm=()):
+    """Mock the tech shift forecast for a single day's AM/PM shifts."""
+    return mocker.patch.object(
+        tech_forecast,
+        "generate",
+        return_value={
+            "calendar_view": [
+                {
+                    "date": "2025-01-01",
+                    "is_holiday": False,
+                    "AM": {"people": list(am)},
+                    "PM": {"people": list(pm)},
+                }
+            ]
+        },
+    )
+
+
+def test_intercept_onduty_techs_am_shift(mocker):
+    """The placeholder becomes @mentions of the techs on duty this shift."""
+    mocker.patch.object(c, "tznow", return_value=t(11))
+    _patch_forecast(
+        mocker,
+        am=[_mk_tech("Alice", "alice"), _mk_tech("Bob", "bob")],
+        pm=[_mk_tech("Carol", "carol")],
+    )
+    assert (
+        c.intercept_onduty_techs("Ping @_TECHS_ONDUTY please")
+        == "Ping @alice, @bob please"
+    )
+
+
+def test_intercept_onduty_techs_pm_shift(mocker):
+    """After 4PM, the PM shift's techs are mentioned instead of the AM techs."""
+    mocker.patch.object(c, "tznow", return_value=t(17))
+    _patch_forecast(
+        mocker,
+        am=[_mk_tech("Alice", "alice")],
+        pm=[_mk_tech("Carol", "carol")],
+    )
+    assert c.intercept_onduty_techs("@_TECHS_ONDUTY") == "@carol"
+
+
+def test_intercept_onduty_techs_no_discord_user(mocker):
+    """Techs without a Discord association are mentioned by name."""
+    mocker.patch.object(c, "tznow", return_value=t(11))
+    _patch_forecast(mocker, am=[_mk_tech("Alice"), _mk_tech("Bob", "bob")])
+    assert c.intercept_onduty_techs("@_TECHS_ONDUTY") == "Alice, @bob"
+
+
+def test_intercept_onduty_techs_no_techs_on_duty(mocker):
+    """With nobody scheduled (e.g. a holiday), the Techs role is mentioned."""
+    mocker.patch.object(c, "tznow", return_value=t(11))
+    _patch_forecast(mocker)
+    assert c.intercept_onduty_techs("@_TECHS_ONDUTY") == c.TECHS_FALLBACK_MENTION
+
+
+def test_intercept_onduty_techs_error_leaves_placeholder(mocker):
+    """Lookup failures shouldn't prevent the message from being sent."""
+    mocker.patch.object(tech_forecast, "generate", side_effect=RuntimeError("boom"))
+    assert c.intercept_onduty_techs("hi @_TECHS_ONDUTY") == "hi @_TECHS_ONDUTY"
+
+
+def test_intercept_onduty_techs_noop_without_placeholder(mocker):
+    """Forecasts are only fetched when the placeholder is present."""
+    gen = _patch_forecast(mocker)
+    assert c.intercept_onduty_techs("hi @Techs") == "hi @Techs"
+    gen.assert_not_called()  # pylint: disable=no-member
+
+
+def test_send_discord_message_intercepts_onduty_techs(mocker):
+    """End to end: on-duty techs are mentioned by Discord user ID."""
+    mocker.patch.object(c, "tznow", return_value=t(11))
+    _patch_forecast(
+        mocker,
+        am=[_mk_tech("Alice", "alice"), _mk_tech("Bob", "bob")],
+    )
+    mocker.patch.object(c, "get_connector")
+    c.get_connector().discord_bot_fn.side_effect = [  # pylint: disable=no-member
+        "111",
+        "222",
+    ]
+    c.send_discord_message("Ping @_TECHS_ONDUTY!", "#techs-live")
+    c.get_connector().discord_webhook.assert_called_with(  # pylint: disable=no-member
+        mocker.ANY, "Ping <@111>, <@222>!"
+    )
+
+
+def test_send_discord_message_dm_intercepts_onduty_techs(mocker):
+    """The placeholder is also substituted for direct messages."""
+    mocker.patch.object(c, "tznow", return_value=t(11))
+    _patch_forecast(mocker, am=[_mk_tech("Alice", "alice")])
+    mock_bot = mocker.patch.object(c, "get_connector").return_value.discord_bot_fn
+    c.send_discord_message("Ping @_TECHS_ONDUTY!", "@tech_lead")
+    mock_bot.assert_called_once_with("send_dm", "tech_lead", "Ping @alice!")
 
 
 def test_comms_render():
