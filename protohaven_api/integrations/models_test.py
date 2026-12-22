@@ -1020,12 +1020,13 @@ def test_clearance_keys(value, expected):
 @pytest.mark.parametrize(
     "value,expected",
     [
-        ("SBL1", "sbl"),
-        ("SBL: Sandblaster", "sbl"),
-        ("LASER", "laser"),
+        ("SBL1", "SBL"),
+        ("SBL: Sandblaster", "SBL"),
+        ("sbl: Sandblaster", "SBL"),
+        ("LASER", "LASER"),
         ("", None),
         (None, None),
-        ("  FRG2  ", "frg"),
+        ("  FRG2  ", "FRG"),
     ],
 )
 def test_clearance_short(value, expected):

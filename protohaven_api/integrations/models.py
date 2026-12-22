@@ -52,19 +52,22 @@ def clearance_keys(value) -> set[str]:
 
 
 def clearance_short(value) -> str | None:
-    """Return the canonical short clearance code for a value.
+    """Return the canonical, uppercase short clearance code for a value.
 
     Neon clearance values look like ``SBL: Sandblaster``, while Airtable tool
     codes look like ``SBL1`` and class clearance fields look like ``SBL``.
-    Normalizing all of these to their non-numeric prefix allows comparisons
-    across Neon, Airtable classes, and Airtable tools.
+    Normalizing all of these to their uppercased, non-numeric prefix allows
+    comparisons across Neon, Airtable classes, and Airtable tools.
+
+    Comparison keys for a clearance are built with `clearance_keys`; this is
+    for the display/identity form of the clearance code itself.
     """
-    value = re.sub(r"\s+", " ", str(value or "")).strip().lower()
+    value = re.sub(r"\s+", " ", str(value or "")).strip()
     if not value:
         return None
     if ":" in value:
         value = value.split(":")[0]
-    return re.sub(r"\d+$", "", value).strip() or None
+    return re.sub(r"\d+$", "", value).strip().upper() or None
 
 
 def tool_clearance_keys(code) -> set[str]:

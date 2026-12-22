@@ -87,18 +87,6 @@ def _norm(s):
     return re.sub(r"\s+", " ", str(s or "")).strip().lower()
 
 
-def _clearance_short(value):
-    """Return the canonical short clearance code for a value.
-
-    Neon clearance values look like ``SBL: Sandblaster``, while Airtable tool
-    codes look like ``SBL1`` and class clearance fields look like ``SBL``.
-    Normalizing all of these to their non-numeric prefix allows comparisons
-    across Neon, Airtable classes, and Airtable tools.
-    """
-    short = clearance_short(value)
-    return short.upper() if short else None
-
-
 def _as_list(value):
     """Return `value` as a list of non-empty strings."""
     if value is None:
@@ -269,7 +257,7 @@ class EventbriteCache(WarmDict):
         clearance_areas: dict[str, set[str]] = {}
         for row in airtable.get_tools():
             fields = row.get("fields", {})
-            short = _clearance_short(fields.get("Tool Code"))
+            short = clearance_short(fields.get("Tool Code"))
             if not short:
                 continue
             clearance_areas.setdefault(short, set()).update(_tool_areas(fields))
@@ -321,7 +309,7 @@ class EventbriteCache(WarmDict):
         cleared_areas = set()
         for clearance in clearances or []:
             member_clearance_keys.update(clearance_keys(clearance))
-            short = _clearance_short(clearance)
+            short = clearance_short(clearance)
             if short:
                 cleared_areas.update(clearance_areas.get(short, set()))
         has_clearances = bool(member_clearance_keys)
