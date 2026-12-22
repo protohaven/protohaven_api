@@ -4,6 +4,7 @@ import argparse
 import logging
 import random
 import traceback
+from typing import Any, Iterable, Mapping
 
 from protohaven_api.automation import comms
 from protohaven_api.automation.maintenance import manager
@@ -68,7 +69,7 @@ CLOSINGS = [
 MAX_STALE_TASKS = 3
 
 
-def lead_areas_label(lead_tasks):
+def lead_areas_label(lead_tasks: Iterable[Mapping[str, Any]]) -> str:
     """Describe the area leads that the advertised area tasks belong to.
 
     e.g. ``"Lasers Lead: Jane Smith, Woodshop Lead: John Doe"``.
@@ -247,11 +248,7 @@ class Commands:
                 "#tech-automation",
                 blocking=False,
             )
-            advertised = {
-                "lead_tasks": [],
-                "tasks": created[: args.num],
-                "open_count": len(created),
-            }
+            advertised = manager.advertise_created(created, args.num)
 
         try:
             tool_status = manager.get_recent_tool_status_changes()

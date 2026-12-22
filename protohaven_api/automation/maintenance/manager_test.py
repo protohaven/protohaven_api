@@ -1,6 +1,7 @@
 """Tests for maintenance manager module"""
 
 from protohaven_api.automation.maintenance import manager as m
+from protohaven_api.automation.maintenance import scoring
 from protohaven_api.integrations.models import Member
 from protohaven_api.testing import d
 
@@ -526,6 +527,37 @@ def test_get_recent_tool_status_changes_bad_timestamp_skipped(mocker):
     assert got == {"changed": [], "counts": {"red": 0, "yellow": 0, "green": 0}}
 
 
+def test_advertise_created_marks_tasks_for_advertising():
+    """Created tasks are advertised without on-duty tech signals."""
+    got = m.advertise_created(
+        [
+            {"id": "rec1", "name": "task one", "gid": "111", "level": "tech_ready"},
+            {
+                "id": "rec2",
+                "name": "task two",
+                "gid": "222",
+                "level": "training_required",
+            },
+        ],
+        1,
+    )
+    assert not got["lead_tasks"]
+    assert got["open_count"] == 2
+    assert got["tasks"] == [
+        {
+            "gid": "111",
+            "name": "task one",
+            "maint_ref": "rec1",
+            "created_at": None,
+            "areas": set(),
+            "area_leads": {},
+            "lead_matches": 0,
+            "clearance_score": 0,
+            "training_required": False,
+        }
+    ]
+
+
 def _tech(name, clearances="", area_lead=""):
     """Build a Member as returned by a Neon search for a shop tech."""
     return Member.from_neon_search(
@@ -633,7 +665,7 @@ def test_select_tasks_prefers_tasks_matching_onduty_clearances(mocker):
         ],
     )
     assert [t["gid"] for t in got["tasks"]] == ["1"]
-    assert got["tasks"][0]["clearance_score"] == m.EXACT_CLEARANCE_WEIGHT
+    assert got["tasks"][0]["clearance_score"] == scoring.EXACT_CLEARANCE_WEIGHT
 
 
 def test_select_tasks_matches_clearance_from_area_only(mocker):
