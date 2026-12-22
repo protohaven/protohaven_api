@@ -3,8 +3,10 @@
 import datetime
 import logging
 import re
+from typing import Any, Iterable, Mapping, TypedDict
 
 from protohaven_api.automation import comms
+from protohaven_api.automation.maintenance import scoring
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
 from protohaven_api.integrations import airtable, tasks, wiki
 
@@ -20,7 +22,7 @@ REQUIRED_FIELDS = (
 )
 
 
-def _task_label(m):
+def _task_label(m: Mapping[str, Any]) -> str:
     """Return a human-readable label for a wiki maintenance task, even
     when some identifying tags are missing."""
     return (
@@ -31,7 +33,7 @@ def _task_label(m):
     )
 
 
-def _wiki_record_to_candidate(m):
+def _wiki_record_to_candidate(m: Mapping[str, Any]) -> dict[str, Any] | None:
     """Convert one Bookstack maintenance record into a scheduling candidate.
 
     Returns None for unapproved records. Raises KeyError when required
@@ -62,23 +64,31 @@ def _wiki_record_to_candidate(m):
         "level": m["maint_level"],
         "freq": freq,
         "section": m.get("maint_asana_section"),
+        "tool_codes": _tool_codes(m),
     }
 
 
-def get_maintenance_needed_tasks(now=None):
-    """Fetches a list of recurring tasks from Bookstack that are due to be
-    scheduled into asana for action.
+def _tool_codes(m: Mapping[str, Any]) -> list[str]:
+    """Return the normalized tool codes a maintenance task covers.
 
-    "Due"-ness is determined by the last completion of an Asana task with the same
-    reference to the origin of that task.
+    Bookstack stores one `tool_code` tag per associated tool, which the wiki
+    API surfaces as either a `tool_codes` list or a comma-separated
+    `tool_code` string.
     """
-    if not now:
-        now = tznow()
+    raw = m.get("tool_codes")
+    if not raw:
+        raw = m.get("tool_code") or []
+    if isinstance(raw, str):
+        raw = re.split(r"[,\n]", raw)
+    return sorted({str(c).strip().upper() for c in raw if str(c).strip()})
 
-    log.info("Loading maintenance completion dates")
-    last_completions = tasks.last_maintenance_completion_map()
-    log.info(f"{len(last_completions.keys())} tasks with known last completion dates")
 
+def get_maintenance_candidates() -> list[dict[str, Any]]:
+    """Loads all approved recurring maintenance task definitions from Bookstack.
+
+    Malformed records are logged and reported to #tech-automation; they are
+    skipped so one bad page can't block scheduling the rest.
+    """
     log.info("Loading candidate tasks from Bookstack wiki")
     candidates = []
     errors = []
@@ -102,6 +112,28 @@ def get_maintenance_needed_tasks(now=None):
         )
 
     log.info(f"Loaded {len(candidates)} task(s)")
+    return candidates
+
+
+def get_maintenance_needed_tasks(
+    now: datetime.datetime | None = None,
+    candidates: Iterable[Mapping[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Fetches a list of recurring tasks from Bookstack that are due to be
+    scheduled into asana for action.
+
+    "Due"-ness is determined by the last completion of an Asana task with the same
+    reference to the origin of that task.
+    """
+    if not now:
+        now = tznow()
+
+    log.info("Loading maintenance completion dates")
+    last_completions = tasks.last_maintenance_completion_map()
+    log.info(f"{len(last_completions.keys())} tasks with known last completion dates")
+
+    if candidates is None:
+        candidates = get_maintenance_candidates()
 
     needed = []
     for c in candidates:
@@ -123,14 +155,14 @@ def get_maintenance_needed_tasks(now=None):
     return needed
 
 
-def _status_color(status):
+def _status_color(status: str | None) -> str:
     """Normalize an Airtable status string to red, yellow, or green."""
     if not status:
         return ""
     return status.strip().split()[0].lower()
 
 
-def get_tools_needing_maintenance():
+def get_tools_needing_maintenance() -> list[dict[str, Any]]:
     """Return all tools whose current status is red or yellow.
 
     Tools are sorted by status (red first) and then by name. Each entry
@@ -170,8 +202,8 @@ def get_tools_needing_maintenance():
 
 
 def get_recent_tool_status_changes(  # pylint: disable=too-many-locals
-    now=None, hours=24
-):
+    now: datetime.datetime | None = None, hours: int = 24
+) -> dict[str, Any]:
     """Return tools whose red/yellow/green status changed within `hours`.
 
     Status changes are identified by the Airtable tools table's
@@ -239,7 +271,12 @@ def get_recent_tool_status_changes(  # pylint: disable=too-many-locals
     return {"changed": changed, "counts": counts}
 
 
-def _previous_status(tool_id, modified_at, current_color, counts):
+def _previous_status(
+    tool_id: str,
+    modified_at: datetime.datetime,
+    current_color: str,
+    counts: Mapping[str, int],
+) -> str | None:
     """Return the status before `modified_at`.
 
     Airtable's ``Status last modified`` is stamped by an automation that runs
@@ -291,3 +328,94 @@ def _previous_status(tool_id, modified_at, current_color, counts):
     except Exception as e:  # pylint: disable=broad-exception-caught
         log.warning(f"Could not load report history for tool {tool_id}: {e}")
     return previous
+
+
+class AdvertisedTasks(TypedDict):
+    """The tasks chosen for the daily tech message (see
+    `select_tasks_to_advertise`)."""
+
+    #: Selected tasks in an area led by an on-duty tech
+    lead_tasks: list[scoring.AdvertisedTask]
+    #: The remaining selected tasks for the shift
+    tasks: list[scoring.AdvertisedTask]
+    #: How many open tasks the selection was made from
+    open_count: int
+
+
+def advertise_created(
+    created: Iterable[Mapping[str, Any]], max_tasks: int
+) -> AdvertisedTasks:
+    """Fallback advertisement of the tasks just created in Asana.
+
+    Used when choosing from the open tasks fails (see
+    `select_tasks_to_advertise`); these tasks carry no on-duty tech signals.
+    """
+    created = list(created)
+    return {
+        "lead_tasks": [],
+        "tasks": [scoring.from_raw_task(t) for t in created[:max_tasks]],
+        "open_count": len(created),
+    }
+
+
+def select_tasks_to_advertise(
+    techs: Iterable[scoring.OnDutyTech] | None,
+    max_tasks: int,
+    catalog: Mapping[str, Mapping[str, Any]] | None = None,
+    maint_refs: Iterable[str] | None = None,
+    area_by_code: Mapping[str, str] | None = None,
+) -> AdvertisedTasks:
+    """Choose which open maintenance tasks to advertise to the on-duty techs.
+
+    Every maintenance task that comes due is created in Asana immediately, so
+    the Asana project usually holds many more open tasks than the daily tech
+    message should show (too many options causes techs to freeze up). This
+    picks at most `max_tasks` of the open tasks, using a combination of area
+    lead assignments, clearances held by the on-duty techs and how recently
+    each task was created (see `maintenance.scoring` for the details of the
+    scoring).
+
+    `catalog` maps maintenance refs to their Bookstack definitions (see
+    `get_maintenance_candidates`); `maint_refs` optionally restricts the pool
+    to a specific set of refs. Returns a dict with:
+
+      * ``lead_tasks``: selected tasks in an area led by an on-duty tech, each
+        annotated with the on-duty ``area_leads`` (area name -> lead names)
+      * ``tasks``: the remaining selected tasks for the shift
+      * ``open_count``: how many open tasks they were chosen from
+    """
+    if max_tasks <= 0:
+        return {"lead_tasks": [], "tasks": [], "open_count": 0}
+    if catalog is None:
+        catalog = {c["id"]: c for c in get_maintenance_candidates()}
+    if area_by_code is None:
+        area_by_code = {
+            str(t["code"]).strip().upper(): t["area"]
+            for t in airtable.get_tool_code_options()
+            if t.get("code") and t.get("area")
+        }
+
+    open_tasks = tasks.get_open_maintenance_tasks()
+    if maint_refs:
+        open_tasks = [t for t in open_tasks if str(t.get("maint_ref")) in maint_refs]
+
+    profiles = scoring.tech_profiles(techs)
+    ranked = scoring.rank_open_tasks(
+        open_tasks,
+        catalog,
+        profiles,
+        area_by_code,
+        scoring.area_maps(area_by_code),
+    )
+    selected = scoring.pick_tasks(ranked, scoring.area_lead_counts(profiles), max_tasks)
+    lead_tasks = [t for t in selected if t["area_leads"]]
+    log.info(
+        f"Selected {len(selected)} of {len(open_tasks)} open maintenance tasks "
+        f"({len(lead_tasks)} for area leads) to advertise to on-duty techs "
+        f"{[p['name'] for p in profiles]}"
+    )
+    return {
+        "lead_tasks": lead_tasks,
+        "tasks": [t for t in selected if not t["area_leads"]],
+        "open_count": len(open_tasks),
+    }

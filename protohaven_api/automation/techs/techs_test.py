@@ -339,8 +339,23 @@ def test_generate_trims_contact_fields_for_calendar(mocker):
     assert t.neon.CustomField.PRONOUNS in fields
     assert "Email 1" not in fields
     assert t.neon.CustomField.CLEARANCES not in fields
+    assert t.neon.CustomField.AREA_LEAD not in fields
     assert t.neon.CustomField.INTEREST not in fields
     assert t.neon.CustomField.EXPERTISE not in fields
+
+
+def test_generate_includes_clearances_and_area_leads_for_contact_info(mocker):
+    """Callers that ask for contact info (e.g. maintenance scheduling) can
+    match tasks against the clearances and area leads of on-duty techs."""
+    mocker.patch.object(t.airtable, "get_forecast_overrides", return_value=[])
+    search = mocker.patch.object(t.neon, "search_members_with_role", return_value=[])
+    mocker.patch.object(t, "create_calendar_view", return_value=[])
+
+    t.generate(d(0), 1, include_contact_info=True)
+
+    fields = search.call_args.args[1]
+    assert t.neon.CustomField.CLEARANCES in fields
+    assert t.neon.CustomField.AREA_LEAD in fields
 
 
 def test_generate_fetches_overrides_for_requested_range(mocker):

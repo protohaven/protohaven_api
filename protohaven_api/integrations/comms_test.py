@@ -726,7 +726,16 @@ TESTED_TEMPLATES = [
         {
             "salutation": "Whattup!",
             "new_count": 1,
+            "open_count": 3,
             "errs": [ValueError("value or something")],
+            "lead_tasks": [
+                {
+                    "name": "Lead Task",
+                    "gid": "456",
+                    "area_leads": {"Lasers": ["Lead Tech"]},
+                }
+            ],
+            "lead_areas_label": "Lasers Lead: Lead Tech",
             "new_tasks": [{"name": "Test Task", "gid": "123"}],
             "closing": "Stay tested!",
             "am_tech_discord": ["@foo", "@bar"],
@@ -887,7 +896,7 @@ HASHES = {
     "shift_no_techs": "579a5d5dc0fd9f16",  # pragma: allowlist secret
     "shop_tech_applications": "42af2c0621f7a4c8",  # pragma: allowlist secret
     "square_validation_action_needed": "cacb88b37ad99e83",  # pragma: allowlist secret
-    "tech_daily_tasks": "bf8354b0292e65ed",  # pragma: allowlist secret
+    "tech_daily_tasks": "4106d2ed23dcaa19",  # pragma: allowlist secret
     "tech_openings": "8fb3b06eea1093e5",  # pragma: allowlist secret
     "tool_sync_summary": "dcc01eae3a3b66a3",  # pragma: allowlist secret
     "tool_maintenance_reminder": "182ec231371a9f11",  # pragma: allowlist secret

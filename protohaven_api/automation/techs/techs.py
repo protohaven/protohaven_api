@@ -312,6 +312,7 @@ def generate(
         tech_fields += [
             "Email 1",
             neon.CustomField.CLEARANCES,
+            neon.CustomField.AREA_LEAD,
             neon.CustomField.INTEREST,
             neon.CustomField.EXPERTISE,
         ]

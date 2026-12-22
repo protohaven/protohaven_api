@@ -278,3 +278,93 @@ def test_get_maintenance_sections_dev(mocker):
         ],
     )
     assert t.get_maintenance_sections() == ["Metal Shop", "Woodshop"]
+
+
+def test_get_open_maintenance_tasks_prod(mocker):
+    """Open maintenance tasks include their gid, maint ref and creation time."""
+    mocker.patch.object(t, "_use_db", return_value=False)
+    mocker.patch.object(t, "tznow", return_value=d(0))
+    mocker.patch.object(t, "get_config", return_value="proj_gid")
+    mocker.patch.object(
+        t,
+        "_tasks",
+        return_value=mocker.Mock(
+            get_tasks_for_project=mocker.Mock(
+                return_value=[
+                    {
+                        "gid": "1",
+                        "name": "Clean laser lens",
+                        "completed": False,
+                        "created_at": "2024-12-01T00:00:00Z",
+                        "custom_fields": [
+                            {"name": "Airtable Record", "text_value": "rec1"}
+                        ],
+                    },
+                    {
+                        "gid": "2",
+                        "name": "Done task",
+                        "completed": True,
+                        "created_at": "2024-12-02T00:00:00Z",
+                        "custom_fields": [],
+                    },
+                    {
+                        "gid": "3",
+                        "name": "SawStop - needs repair",
+                        "completed": False,
+                        "created_at": "2024-12-03T00:00:00Z",
+                        "custom_fields": [],  # Tool report, not a maint task
+                    },
+                ]
+            )
+        ),
+    )
+
+    got = t.get_open_maintenance_tasks()
+
+    assert got == [
+        {
+            "gid": "1",
+            "name": "Clean laser lens",
+            "maint_ref": "rec1",
+            "created_at": safe_parse_datetime("2024-12-01T00:00:00Z"),
+        }
+    ]
+
+
+def test_get_open_maintenance_tasks_dev(mocker):
+    """In dev mode, open tasks are read from the dev task records instead."""
+    mocker.patch.object(t, "_use_db", return_value=True)
+    mocker.patch.object(
+        t.airtable_base,
+        "get_all_records",
+        return_value=[
+            {
+                "Id": "1",
+                "fields": {
+                    "Name": "Clean laser lens",
+                    "Maint Ref": "rec1",
+                    "completed": False,
+                    "CreatedAt": "2024-12-01T00:00:00Z",
+                },
+            },
+            {
+                "Id": "2",
+                "fields": {"Name": "Done task", "Maint Ref": "rec2", "completed": True},
+            },
+            {
+                "Id": "3",
+                "fields": {"Name": "SawStop report", "completed": False},
+            },
+        ],
+    )
+
+    got = t.get_open_maintenance_tasks()
+
+    assert got == [
+        {
+            "gid": "1",
+            "name": "Clean laser lens",
+            "maint_ref": "rec1",
+            "created_at": safe_parse_datetime("2024-12-01T00:00:00Z"),
+        }
+    ]

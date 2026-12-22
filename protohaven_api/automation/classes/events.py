@@ -9,7 +9,12 @@ from protohaven_api.config import safe_parse_datetime, tznow
 from protohaven_api.integrations import airtable, eventbrite
 from protohaven_api.integrations.data.warm_cache import WarmDict
 from protohaven_api.integrations.eventbrite import EventbriteID
-from protohaven_api.integrations.models import Attendee, Event, clearance_keys
+from protohaven_api.integrations.models import (
+    Attendee,
+    Event,
+    clearance_keys,
+    clearance_short,
+)
 
 
 def fetch_upcoming_events(
@@ -80,22 +85,6 @@ def set_event_scheduled_state(event_id: EventbriteID, scheduled: bool):
 def _norm(s):
     """Normalize a clearance, area, or class-name string for comparison."""
     return re.sub(r"\s+", " ", str(s or "")).strip().lower()
-
-
-def _clearance_short(value):
-    """Return the canonical short clearance code for a value.
-
-    Neon clearance values look like ``SBL: Sandblaster``, while Airtable tool
-    codes look like ``SBL1`` and class clearance fields look like ``SBL``.
-    Normalizing all of these to their non-numeric prefix allows comparisons
-    across Neon, Airtable classes, and Airtable tools.
-    """
-    value = _norm(value)
-    if not value:
-        return None
-    if ":" in value:
-        value = value.split(":")[0]
-    return re.sub(r"\d+$", "", value).strip().upper() or None
 
 
 def _as_list(value):
@@ -268,7 +257,7 @@ class EventbriteCache(WarmDict):
         clearance_areas: dict[str, set[str]] = {}
         for row in airtable.get_tools():
             fields = row.get("fields", {})
-            short = _clearance_short(fields.get("Tool Code"))
+            short = clearance_short(fields.get("Tool Code"))
             if not short:
                 continue
             clearance_areas.setdefault(short, set()).update(_tool_areas(fields))
@@ -320,7 +309,7 @@ class EventbriteCache(WarmDict):
         cleared_areas = set()
         for clearance in clearances or []:
             member_clearance_keys.update(clearance_keys(clearance))
-            short = _clearance_short(clearance)
+            short = clearance_short(clearance)
             if short:
                 cleared_areas.update(clearance_areas.get(short, set()))
         has_clearances = bool(member_clearance_keys)
