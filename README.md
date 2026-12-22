@@ -259,9 +259,9 @@ The following command schedules **every** task that's due in Asana, then generat
 to Discord's #techs-live channel announcing a limited number (`--num`, default 4) of the
 open tasks. Tasks are picked for the techs on duty that day using a combination of
 their clearances, their area lead assignments, and how recently each task was created.
-Tasks for areas led by an on-duty tech are listed separately (with the area and its
-lead), and `training_required` tasks are preferred for those leads over techs who
-aren't the area lead.
+Tasks for areas led by an on-duty tech are listed separately under a header naming
+those area leads (e.g. `Area tasks (Lasers Lead: Jane Smith)`), and `training_required`
+tasks are preferred for those leads over techs who aren't the area lead.
 
 ```
 PH_SERVER_MODE=prod python3 -m protohaven_api.cli gen_maintenance_tasks > comms.yaml

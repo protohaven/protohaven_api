@@ -388,46 +388,51 @@ def _task_areas(task, area_by_code, known_areas):
 
 
 def _match_profiles(profiles, tool_keys, area_keys, areas):
-    """Count on-duty techs able to do a task, and those leading its area."""
+    """Count on-duty techs able to do a task, and the leads for its areas.
+
+    Returns the clearance score, the number of on-duty techs leading one of the
+    task's areas, and a map of area display name to the names of the on-duty
+    techs that lead it.
+    """
     clearance_score = 0
-    lead_names = []
-    led_area = None
+    lead_names = set()
+    leads_by_area: dict[str, list[str]] = {}
     for p in profiles:
         if tool_keys & p["clearance_keys"]:
             clearance_score += EXACT_CLEARANCE_WEIGHT
         elif area_keys & p["clearance_keys"]:
             clearance_score += 1
-        led = [a for a in areas if a in p["lead_areas"]]
-        if led:
-            lead_names.append(p["name"])
-            led_area = led_area or areas[led[0]]
-    return clearance_score, lead_names, led_area
+        for area in areas:
+            if area not in p["lead_areas"]:
+                continue
+            lead_names.add(p["name"])
+            names = leads_by_area.setdefault(areas[area], [])
+            if p["name"] not in names:
+                names.append(p["name"])
+    return clearance_score, len(lead_names), leads_by_area
 
 
 def _task_signals(task, profiles, area_by_code, maps):
     """Score how well a maintenance task matches the on-duty techs.
 
     Returns a dict with the normalized ``areas`` the task belongs to, the
-    display name of the task's ``area``, the names of on-duty techs that lead
-    one of those areas (``area_leads``/``lead_matches``), how many on-duty
-    techs could work on it (``clearance_score``) and whether the task needs
-    training (``training_required``).
+    on-duty leads for those areas (``area_leads``, keyed by area display name),
+    how many on-duty techs lead one of those areas (``lead_matches``), how many
+    could work on it (``clearance_score``) and whether the task needs training
+    (``training_required``).
     """
     known_areas, clearance_keys_by_area = maps
     tool_keys, areas = _task_areas(task, area_by_code, known_areas)
     area_keys = set()
     for area in areas:
         area_keys.update(clearance_keys_by_area.get(area, set()))
-    clearance_score, lead_names, led_area = _match_profiles(
+    clearance_score, lead_matches, leads_by_area = _match_profiles(
         profiles, tool_keys, area_keys, areas
     )
-    section = str(task.get("section") or "").strip()
     return {
         "areas": set(areas),
-        # Lead area first, so area lead tasks show the area the lead owns.
-        "area": led_area or next(iter(areas.values()), None) or section or None,
-        "area_leads": lead_names,
-        "lead_matches": len(lead_names),
+        "area_leads": leads_by_area,
+        "lead_matches": lead_matches,
         "clearance_score": clearance_score,
         "training_required": str(task.get("level") or "").strip().lower()
         == "training_required",
@@ -544,7 +549,7 @@ def select_tasks_to_advertise(
     to a specific set of refs. Returns a dict with:
 
       * ``lead_tasks``: selected tasks in an area led by an on-duty tech, each
-        annotated with its ``area`` and the on-duty ``area_leads``
+        annotated with the on-duty ``area_leads`` (area name -> lead names)
       * ``tasks``: the remaining selected tasks for the shift
       * ``open_count``: how many open tasks they were chosen from
     """

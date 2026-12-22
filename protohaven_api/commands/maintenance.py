@@ -67,6 +67,21 @@ CLOSINGS = [
 MAX_STALE_TASKS = 3
 
 
+def lead_areas_label(lead_tasks):
+    """Describe the area leads that the advertised area tasks belong to.
+
+    e.g. ``"Lasers Lead: Jane Smith, Woodshop Lead: John Doe"``.
+    """
+    leads: dict[str, list[str]] = {}
+    for t in lead_tasks:
+        for area, names in (t.get("area_leads") or {}).items():
+            known = leads.setdefault(area, [])
+            known.extend(n for n in names if n not in known)
+    return ", ".join(
+        f"{area} Lead: {', '.join(names)}" for area, names in sorted(leads.items())
+    )
+
+
 class Commands:
     """Commands for managing maintenance tasks"""
 
@@ -233,10 +248,7 @@ class Commands:
             )
             advertised = {
                 "lead_tasks": [],
-                "tasks": [
-                    {**t, "area": t.get("section"), "area_leads": []}
-                    for t in created[: args.num]
-                ],
+                "tasks": created[: args.num],
                 "open_count": len(created),
             }
 
@@ -259,6 +271,7 @@ class Commands:
                 closing=random.choice(CLOSINGS),
                 new_count=len(advertised["lead_tasks"]) + len(advertised["tasks"]),
                 lead_tasks=advertised["lead_tasks"],
+                lead_areas_label=lead_areas_label(advertised["lead_tasks"]),
                 new_tasks=advertised["tasks"],
                 open_count=advertised["open_count"],
                 id="daily_maintenance",

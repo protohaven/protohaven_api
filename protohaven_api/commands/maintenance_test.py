@@ -272,11 +272,10 @@ def test_gen_maintenance_tasks_lists_area_lead_tasks_separately(mocker, cli):
                 {
                     **needed[0],
                     "gid": "111",
-                    "area": "Lasers",
-                    "area_leads": ["Laser Lead"],
+                    "area_leads": {"Lasers": ["Jane Smith"]},
                 }
             ],
-            "tasks": [{**needed[0], "name": "task two", "gid": "222", "area": "Shop"}],
+            "tasks": [{**needed[0], "name": "task two", "gid": "222"}],
             "open_count": 2,
         },
     )
@@ -288,14 +287,26 @@ def test_gen_maintenance_tasks_lists_area_lead_tasks_separately(mocker, cli):
     got = cli("gen_maintenance_tasks", ["--apply"])
 
     body = got[0]["body"]
-    assert "**Area lead tasks**" in body
-    assert (
-        "task one](https://app.asana.com/0/1202469740885594/111) - Lasers "
-        "(area lead: Laser Lead)" in body
-    )
+    assert "**Area tasks (Lasers Lead: Jane Smith)**" in body
     assert "**Other tech tasks**" in body
-    assert "task two](https://app.asana.com/0/1202469740885594/222) - Shop" in body
+    # Area leads are named in the header, not on the tasks themselves
+    assert "- [task one](https://app.asana.com/0/1202469740885594/111)\n" in body
+    assert "- [task two](https://app.asana.com/0/1202469740885594/222)\n" in body
     assert "Today's 2 maintenance tasks:" in got[0]["subject"]
+
+
+def test_lead_areas_label_groups_leads_by_area():
+    """Area leads are labeled by the area they lead, deduplicated."""
+    assert m.lead_areas_label([]) == ""
+    assert (
+        m.lead_areas_label(
+            [
+                {"area_leads": {"Lasers": ["Jane Smith"], "Woodshop": ["John Doe"]}},
+                {"area_leads": {"Lasers": ["Jane Smith", "Bob Ross"]}},
+            ]
+        )
+        == "Lasers Lead: Jane Smith, Bob Ross, Woodshop Lead: John Doe"
+    )
 
 
 def test_tech_discord_mapping(mocker, cli):

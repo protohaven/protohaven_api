@@ -690,8 +690,7 @@ def test_select_tasks_reserves_slots_for_onduty_area_leads(mocker):
     # The woodshop task is advertised as an area lead task, annotated with
     # the area and the on-duty lead; the other slot goes to the newest task.
     assert [t["gid"] for t in got["lead_tasks"]] == ["3"]
-    assert got["lead_tasks"][0]["area"] == "Woodshop"
-    assert got["lead_tasks"][0]["area_leads"] == ["Wood Lead"]
+    assert got["lead_tasks"][0]["area_leads"] == {"Woodshop": ["Wood Lead"]}
     assert [t["gid"] for t in got["tasks"]] == ["2"]
 
 
@@ -848,8 +847,7 @@ def test_select_tasks_prefers_training_required_for_area_leads(mocker):
         ],
     )
     assert [t["gid"] for t in got["lead_tasks"]] == ["2"]
-    assert got["lead_tasks"][0]["area"] == "Lasers"
-    assert got["lead_tasks"][0]["area_leads"] == ["Laser Lead"]
+    assert got["lead_tasks"][0]["area_leads"] == {"Lasers": ["Laser Lead"]}
     assert not got["tasks"]
 
 
@@ -899,9 +897,11 @@ def test_select_tasks_splits_lead_and_general_tasks(mocker):
         ],
     )
     assert sorted(t["gid"] for t in got["lead_tasks"]) == ["1", "2"]
-    assert {t["area"]: t["area_leads"] for t in got["lead_tasks"]} == {
-        "Lasers": ["Laser Lead"],
-        "Woodshop": ["Wood Lead"],
+    assert {
+        gid: t["area_leads"] for gid, t in ((t["gid"], t) for t in got["lead_tasks"])
+    } == {
+        "1": {"Lasers": ["Laser Lead"]},
+        "2": {"Woodshop": ["Wood Lead"]},
     }
     assert [t["gid"] for t in got["tasks"]] == ["3"]
-    assert got["tasks"][0]["area_leads"] == []
+    assert not got["tasks"][0]["area_leads"]
