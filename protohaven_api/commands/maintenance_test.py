@@ -292,7 +292,7 @@ def test_gen_maintenance_tasks_lists_area_lead_tasks_separately(mocker, cli):
     # Area leads are named in the header, not on the tasks themselves
     assert "- [task one](https://app.asana.com/0/1202469740885594/111)\n" in body
     assert "- [task two](https://app.asana.com/0/1202469740885594/222)\n" in body
-    assert "2 open maintenance tasks to consider today:" in got[0]["subject"]
+    assert "2 open maintenance tasks to start off today:" in got[0]["subject"]
 
 
 def test_lead_areas_label_groups_leads_by_area():

@@ -1,6 +1,6 @@
 {% if subject %}
 {{salutation}} {% if new_count > 0 %}
-{% if open_count > new_count %}{{new_count}} of {{open_count}} open maintenance tasks to consider today:{% else %}{{new_count}} open maintenance task{% if new_count != 1 %}s{% endif %} to consider today:{% endif %}
+{% if open_count > new_count %}{{new_count}} of {{open_count}} open maintenance tasks to start off today:{% else %}{{new_count}} open maintenance task{% if new_count != 1 %}s{% endif %} to start off today:{% endif %}
 {% else %}
 We're caught up on scheduling new tasks, but we still have work to do:
 {% endif %}

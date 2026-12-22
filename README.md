@@ -257,7 +257,7 @@ to the ['Shop & Maintenance Tasks' asana project](https://app.asana.com/0/120246
 
 The following command schedules **every** task that's due in Asana, then generates a post
 to Discord's #techs-live channel suggesting a limited number (`--num`, default 4) of the
-open tasks as options for the shift. The suggestions aren't assigned work - the post says
+open tasks to start off the day (a handful of options, not the day's whole to-do list). The suggestions aren't assigned work - the post says
 as much and points techs at the whole Asana project - and they're chosen for the techs on
 duty that day using a combination of their clearances, their area lead assignments, and
 how recently each task was created. Tasks for areas led by an on-duty tech are listed
