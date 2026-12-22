@@ -51,6 +51,36 @@ def clearance_keys(value) -> set[str]:
     return result
 
 
+def clearance_short(value) -> str | None:
+    """Return the canonical, uppercase short clearance code for a value.
+
+    Neon clearance values look like ``SBL: Sandblaster``, while Airtable tool
+    codes look like ``SBL1`` and class clearance fields look like ``SBL``.
+    Normalizing all of these to their uppercased, non-numeric prefix allows
+    comparisons across Neon, Airtable classes, and Airtable tools.
+
+    Comparison keys for a clearance are built with `clearance_keys`; this is
+    for the display/identity form of the clearance code itself.
+    """
+    value = re.sub(r"\s+", " ", str(value or "")).strip()
+    if not value:
+        return None
+    if ":" in value:
+        value = value.split(":")[0]
+    return re.sub(r"\d+$", "", value).strip().upper() or None
+
+
+def tool_clearance_keys(code) -> set[str]:
+    """Return clearance comparison keys for a tool code.
+
+    Tool codes carry a per-tool suffix (``SBL1``, ``SBL2``) while the clearance
+    they require is shared (``SBL``), so the suffix is stripped before the
+    keys are built.
+    """
+    short = clearance_short(code)
+    return clearance_keys(short) if short else set()
+
+
 @dataclass
 class BookedUser:
     """A canonical format for Booked user data"""

@@ -267,10 +267,68 @@ def complete(gid):
 
 def _get_maint_ref(t):
     """Extracts the "airtable ID" custom field from a maintenance task"""
-    for cf in t["custom_fields"]:
+    for cf in t.get("custom_fields") or []:
         if cf["name"] == "Airtable Record":
             return cf["text_value"]
     return None
+
+
+def get_open_maintenance_tasks():
+    """Return the maintenance tasks in the shop & maintenance project that are
+    still incomplete.
+
+    Each entry is a dict with the Asana ``gid``, task ``name``, maintenance
+    ``maint_ref`` (the "Airtable Record" custom field) and ``created_at``
+    (datetime, or None when unknown). Tool report tasks share the project but
+    aren't recurring maintenance, so they're skipped (they have no maint ref).
+    """
+    if _use_db():
+        result = []
+        for rec in airtable_base.get_all_records("tasks", "shop_and_maintenance_tasks"):
+            fields = rec.get("fields") or {}
+            if fields.get("completed") or not fields.get("Maint Ref"):
+                continue
+            raw = fields.get("CreatedAt") or fields.get("Created time")
+            result.append(
+                {
+                    "gid": rec.get("Id"),
+                    "name": fields.get("Name"),
+                    "maint_ref": fields.get("Maint Ref"),
+                    "created_at": safe_parse_datetime(raw) if raw else None,
+                }
+            )
+        return result
+
+    now = tznow()
+    result = []
+    for t in _tasks().get_tasks_for_project(
+        get_config("asana/shop_and_maintenance_tasks/gid"),
+        {
+            "completed_since": (now - datetime.timedelta(days=400)).isoformat(),
+            "opt_fields": ",".join(
+                [
+                    "completed",
+                    "name",
+                    "created_at",
+                    "custom_fields.name",
+                    "custom_fields.text_value",
+                ]
+            ),
+        },
+    ):
+        maint_ref = _get_maint_ref(t)
+        if t.get("completed") or not maint_ref:
+            continue
+        raw = t.get("created_at")
+        result.append(
+            {
+                "gid": t.get("gid"),
+                "name": t.get("name"),
+                "maint_ref": maint_ref,
+                "created_at": safe_parse_datetime(raw) if raw else None,
+            }
+        )
+    return result
 
 
 def last_maintenance_completion_map():
