@@ -110,6 +110,13 @@ If they require a production environment to test, add them to `qa/`.
     membership badges
   - Submit Log tab: marking a student "Did not pass" sends them in the
     did-not-pass field; adding a student email vets it against Neon
+  - Submit Log tab: the Students, Tool clearances earned and Instructor feedback
+    sections are separated by rules and headed by their own titles
+  - Submit Log tab: feedback scales word every rating, not just the ends (e.g.
+    "Neither confident nor unconfident" for a 3 on the confidence scale)
+  - Submit Log tab: validation messages point at the #software-bugs-and-feature-requests
+    Discord channel (and the old Google Form) for problems, and a typed-but-not-added
+    student email says to click "Add"
   - Submit Log tab: a mistyped student email shows "Did you mean" suggestions
     from the Neon account cache, and clicking one re-vets the corrected address
   - Submit Log tab: every student listed without a Neon account (roster or
@@ -143,11 +150,11 @@ If they require a production environment to test, add them to `qa/`.
   - Submit Log tab: classes that aren't listed can be logged with
     "Other / Private Instruction (not listed)", which submits no schedule ID
   - Submit Log tab: tool clearance options come from the Class Automation >
-    Clearance Codes table ("Form Name" column, grouped by the shop area of the
-    tools each clearance applies to), so adding or renaming a clearance there
-    updates the form after a cache refresh (about 10 minutes); the shop areas
-    come from the Clearance Codes and Class Templates tables (no separate
-    mapping is maintained in config)
+    Clearance Codes table; each row's "Form Name" is the Google Form checkbox
+    label and spells out its area first (e.g. "3D Printing - 3D: 3D Printers"),
+    so adding, renaming or regrouping a clearance there updates the form after
+    a cache refresh (about 10 minutes); no separate mapping is maintained in
+    config
   - Submit Log tab: submission appears in Logged Hours (and the Google Form
     response sheet) with instructor name/email, hours, students, clearances and
     feedback; the Neon event ID is never shown in the UI

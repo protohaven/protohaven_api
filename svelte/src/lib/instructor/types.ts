@@ -155,6 +155,9 @@ export interface LogFormFeedbackQuestion {
 	options: string[];
 	min_label: string;
 	max_label: string;
+	/// Wording for every rating on the scale, e.g. {"1": "Not Confident",
+	/// "3": "Neither confident nor unconfident", "5": "Very Confident"}
+	labels?: Record<string, string>;
 }
 
 export interface LogFormData {

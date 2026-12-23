@@ -118,6 +118,9 @@
 	}
 
 	$: selected_class = data?.classes.find((c) => c.schedule_id === class_id) || null;
+	/// Where to report problems with this form
+	const DISCORD_HELP_URL = 'https://discord.com/channels/791673872529358869/1329811588068282430';
+
 	/// The Google Form this tab replaces, used when the API can't be reached
 	const FALLBACK_FORM_URL =
 		'https://docs.google.com/forms/d/e/1FAIpQLScX3HbZJ1-Fm_XPufidvleu6iLWvMCASZ4rc8rPYcwu_G33gg/viewform';
@@ -163,22 +166,31 @@
 		session_type = session_type_default(c.sessions.length, idx);
 	}
 
+	/// Drop the "<shop area> - " prefix Clearance Codes rows carry, since the
+	/// area is only there to group the Google Form's checkboxes.
+	function strip_area(value: string): string {
+		const parts = value.split(' - ');
+		return parts.length > 1 ? parts.slice(1).join(' - ').trim() : value.trim();
+	}
+
 	/// Tool option values matching a class' clearance list.
 	///
-	/// Clearances are written as codes ("SBL"), tool names ("Sandblaster") or
-	/// "CODE: Name" strings, so match tool options on any of the three.
+	/// Clearances are written as codes ("SBL"), tool names ("Sandblaster"),
+	/// "CODE: Name" strings or the full Google Form checkbox label
+	/// ("Finishing - SBL: Sandblaster"), so match tool options on all of them.
 	function matched_tool_values(clearances: string[]): string[] {
 		if (!data) {
 			return [];
 		}
-		const keys = clearances.map((x) => x.toUpperCase());
-		const codes = keys.map((x) => x.split(':')[0].trim());
+		const keys = clearances.flatMap((x) => [x.trim(), strip_area(x)]);
+		const upper = keys.map((x) => x.toUpperCase());
+		const codes = keys.map((x) => x.split(':')[0].trim().toUpperCase());
 		const values: string[] = [];
 		for (const area of data.tool_areas) {
 			for (const opt of area.options) {
 				if (
 					codes.includes((opt.code || '').toUpperCase()) ||
-					keys.includes((opt.name || '').toUpperCase())
+					upper.includes((opt.name || '').toUpperCase())
 				) {
 					values.push(opt.value);
 				}
@@ -523,14 +535,17 @@
 		if (!value || !q.options.length) {
 			return '';
 		}
+		const label = q.labels?.[value];
+		if (label) {
+			return label;
+		}
 		if (value === q.options[0]) {
 			return q.min_label;
 		}
 		if (value === q.options[q.options.length - 1]) {
 			return q.max_label;
 		}
-		// The Google Form only words the ends of the scale, so describe where
-		// the rating sits rather than leaving the instructor with no feedback
+		// Fall back to where the rating sits if the server sent no wording
 		return `${value} of ${q.options[q.options.length - 1]}`;
 	}
 
@@ -604,7 +619,13 @@
 			return;
 		}
 		if (students.length === 0) {
-			submit_error = 'Please add at least one student.';
+			// An address typed but not added is the usual reason for this, so
+			// point out the button that adds it
+			const pending = manual_query.trim();
+			submit_error = pending
+				? `Please add at least one student. "${pending}" is still in the student box - ` +
+					'click the "Add" button to add them to the list.'
+				: 'Please add at least one student.';
 			return;
 		}
 		const duplicate = students.find((s, i) => student_index(s.email, i) >= 0);
@@ -651,9 +672,7 @@
 		</CardSubtitle>
 		<p class="text-muted mb-0">
 			<small>
-				— <a href={fallback_url} target="_blank" rel="noreferrer"
-					>open the old Google Form instead</a
-				>
+				<a href={fallback_url} target="_blank" rel="noreferrer">open the old Google Form instead</a>
 			</small>
 		</p>
 	</CardHeader>
@@ -781,285 +800,296 @@
 					</label>
 				</div>
 
-				<h3 class="h5">Students</h3>
-				<p class="text-muted">
-					Everyone from the class roster is listed below and marked as <em>Passed</em> by default. Mark
-					anyone who did not pass. Guests without a Neon account are fine, but any clearances earned won't
-					apply to them unless they create one later.
-				</p>
-				<table class="table table-sm align-middle" data-testid="log-students">
-					<thead>
-						<tr>
-							<th>Student</th>
-							<th style="width: 15rem;">Result</th>
-							<th></th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each students as s, i}
+				<section class="form-section" data-testid="section-students">
+					<h3 class="h5">Students</h3>
+					<p class="text-muted">
+						Everyone from the class roster is listed below and marked as <em>Passed</em> by default. Mark
+						anyone who did not pass. Guests without a Neon account are fine, but any clearances earned
+						won't apply to them unless they create one later.
+					</p>
+					<table class="table table-sm align-middle" data-testid="log-students">
+						<thead>
 							<tr>
-								<td>
-									{#if s.name}
-										{s.name}<br />
-									{/if}
-									<span class="text-muted">{s.email}</span>
-									{#if s.membership_status && s.membership_status !== 'guest'}
-										<Badge
-											color={s.membership_status === 'active' ? 'success' : 'warning'}
-											title={membership_help(s.membership_status)}
-										>
-											{s.membership_status}
-										</Badge>
-									{:else}
-										<Badge color="secondary" title={membership_help('guest')}>guest</Badge>
-									{/if}
-									{#if visible_fixes[s.email.toLowerCase()]}
-										{@const fix = visible_fixes[s.email.toLowerCase()]}
-										<div class="small" data-testid="email-fix">
-											<span class="text-warning-emphasis">Did you mean</span>
-											<button
-												type="button"
-												class="btn btn-link btn-sm p-0 align-baseline"
-												title="Use this Neon account instead"
-												on:click={() => apply_email_fix(i, fix)}
-											>
-												{fix.email}
-											</button>{#if fix.name}<span class="text-muted">({fix.name})</span>{/if}?
-										</div>
-									{/if}
-								</td>
-								<td>
-									<div class="btn-group btn-group-sm" role="group">
-										<button
-											type="button"
-											class="btn {s.mark === 'pass' ? 'btn-success' : 'btn-outline-success'}"
-											aria-pressed={s.mark === 'pass'}
-											on:click={() => set_mark(i, 'pass')}>Passed</button
-										>
-										<button
-											type="button"
-											class="btn {s.mark === 'fail' ? 'btn-danger' : 'btn-outline-danger'}"
-											aria-pressed={s.mark === 'fail'}
-											on:click={() => set_mark(i, 'fail')}>Did not pass</button
-										>
-									</div>
-								</td>
-								<td>
-									{#if !s.attendee}
-										<button
-											type="button"
-											class="btn btn-link btn-sm"
-											aria-label={'Remove ' + s.email}
-											on:click={() => remove_student(i)}>Remove</button
-										>
-									{/if}
-								</td>
+								<th>Student</th>
+								<th style="width: 15rem;">Result</th>
+								<th></th>
 							</tr>
-						{/each}
-						<tr data-testid="log-student-add">
-							<td>
-								<input
-									id="log-student-search"
-									type="text"
-									class="form-control form-control-sm"
-									placeholder="Add by email or name..."
-									aria-label="Add a student by email or name"
-									autocomplete="off"
-									bind:value={manual_query}
-									on:input={on_student_input}
-									on:blur={on_student_blur}
-								/>
-							</td>
-							<td colspan="2">
-								<Button
-									color="secondary"
-									size="sm"
-									disabled={!can_add_manual || lookup_pending}
-									on:click={add_student}>Add</Button
-								>
-							</td>
-						</tr>
-						{#if student_error || manual_lookup}
-							<tr>
-								<td colspan="3" class="border-top-0 pt-0">
-									{#if student_error}
-										<small class="d-block text-danger" data-testid="student-error">
-											{student_error}
-										</small>
-									{:else if manual_lookup}
-										<small class="d-block">
-											{#if manual_lookup.found}
-												<span class="text-success">
-													Neon account: {manual_lookup.name || manual_lookup.email}
-													{manual_lookup.membership_status
-														? ` (${manual_lookup.membership_status})`
-														: ''}
-												</span>
-											{:else if manual_lookup.error}
-												<span class="text-danger">Lookup failed: {manual_lookup.error}</span>
-											{:else if lookup_is_email}
-												<span class="text-warning-emphasis">
-													No Neon account found for {manual_lookup.query}. Guests are fine, but
-													clearances won't apply to them unless they create a Neon account later.
-													Double check the spelling.
-												</span>
-											{:else}
-												<span class="text-muted">
-													Searching Neon accounts by name. Pick a student below, or type their email
-													address.
-												</span>
-											{/if}
-										</small>
-										{#if !manual_lookup.found && (manual_lookup.suggestions || []).length > 0}
-											<div class="mt-1" data-testid="student-suggestions">
-												<small class="text-muted">
-													{lookup_is_email ? 'Did you mean:' : 'Matching Neon accounts:'}
-												</small>
-												<ul class="list-unstyled d-flex flex-column gap-1 mb-0">
-													{#each manual_lookup.suggestions || [] as sug}
-														<li>
-															<button
-																type="button"
-																class="btn btn-link btn-sm p-0 text-start"
-																on:click={() => apply_suggestion(sug)}
-															>
-																{#if lookup_is_email}
-																	{sug.email}{#if sug.name}<span class="text-muted">
-																			({sug.name})</span
-																		>{/if}
-																{:else}
-																	{sug.name || sug.email}{#if sug.name}<span class="text-muted">
-																			({sug.email})</span
-																		>{/if}
-																{/if}
-															</button>
-														</li>
-													{/each}
-												</ul>
+						</thead>
+						<tbody>
+							{#each students as s, i}
+								<tr>
+									<td>
+										{#if s.name}
+											{s.name}<br />
+										{/if}
+										<span class="text-muted">{s.email}</span>
+										{#if s.membership_status && s.membership_status !== 'guest'}
+											<Badge
+												color={s.membership_status === 'active' ? 'success' : 'warning'}
+												title={membership_help(s.membership_status)}
+											>
+												{s.membership_status}
+											</Badge>
+										{:else}
+											<Badge color="secondary" title={membership_help('guest')}>guest</Badge>
+										{/if}
+										{#if visible_fixes[s.email.toLowerCase()]}
+											{@const fix = visible_fixes[s.email.toLowerCase()]}
+											<div class="small" data-testid="email-fix">
+												<span class="text-warning-emphasis">Did you mean</span>
+												<button
+													type="button"
+													class="btn btn-link btn-sm p-0 align-baseline"
+													title="Use this Neon account instead"
+													on:click={() => apply_email_fix(i, fix)}
+												>
+													{fix.email}
+												</button>{#if fix.name}<span class="text-muted">({fix.name})</span>{/if}?
 											</div>
 										{/if}
-									{/if}
-								</td>
-							</tr>
-						{/if}
-					</tbody>
-				</table>
-
-				{#if needs_all_passed_confirm}
-					<div class="form-check mb-3">
-						<input
-							class="form-check-input"
-							type="checkbox"
-							id="log-all-passed"
-							aria-required="true"
-							bind:checked={all_passed_confirmed}
-						/>
-						<label class="form-check-label" for="log-all-passed">
-							<span class="text-danger" aria-hidden="true">*</span> Confirm all students passed
-							<span class="text-muted small">(required unless someone did not pass)</span>
-						</label>
-					</div>
-				{/if}
-
-				<h3 class="h5 mt-4">Tool clearances earned</h3>
-				<p class="text-muted">
-					Select every clearance this class earned. Clearances are grouped by area; each area has
-					<em>Select all</em> / <em>Clear</em> buttons.
-				</p>
-				<input
-					class="form-control mb-2"
-					type="search"
-					aria-label="Search areas, tools, and clearance codes"
-					placeholder="Search areas, tools and codes..."
-					bind:value={tool_query}
-				/>
-				<p class="text-muted small">
-					{selected_tools.length} clearance{selected_tools.length === 1 ? '' : 's'} selected
-				</p>
-				<div class="tool-groups" data-testid="tool-groups">
-					{#each filtered_areas as area}
-						<div class="tool-group" data-testid={'tool-area-' + area.area}>
-							<div class="tool-group-header d-flex align-items-center gap-2">
-								<span class="fw-semibold">{area.area}</span>
-								<button
-									type="button"
-									class="btn btn-link btn-sm p-0"
-									on:click={() => select_area(area, true)}>Select all</button
-								>
-								<button
-									type="button"
-									class="btn btn-link btn-sm p-0"
-									on:click={() => select_area(area, false)}>Clear</button
-								>
-							</div>
-							<div class="tool-group-options">
-								{#each area.options as opt}
-									<div
-										class="form-check"
-										class:class-tool={class_tools.has(opt.value)}
-										data-testid={'tool-' + opt.code}
-									>
-										<input
-											class="form-check-input"
-											type="checkbox"
-											id={tool_dom_id(opt)}
-											checked={selected_tools.includes(opt.value)}
-											on:change={() => toggle_tool(opt.value)}
-										/>
-										<label class="form-check-label" for={tool_dom_id(opt)}>{opt.name}</label>
-										{#if class_tools.has(opt.value)}
-											<span
-												class="class-tool-marker"
-												title="This class is scheduled to grant this clearance">class</span
+									</td>
+									<td>
+										<div class="btn-group btn-group-sm" role="group">
+											<button
+												type="button"
+												class="btn {s.mark === 'pass' ? 'btn-success' : 'btn-outline-success'}"
+												aria-pressed={s.mark === 'pass'}
+												on:click={() => set_mark(i, 'pass')}>Passed</button
+											>
+											<button
+												type="button"
+												class="btn {s.mark === 'fail' ? 'btn-danger' : 'btn-outline-danger'}"
+												aria-pressed={s.mark === 'fail'}
+												on:click={() => set_mark(i, 'fail')}>Did not pass</button
+											>
+										</div>
+									</td>
+									<td>
+										{#if !s.attendee}
+											<button
+												type="button"
+												class="btn btn-link btn-sm"
+												aria-label={'Remove ' + s.email}
+												on:click={() => remove_student(i)}>Remove</button
 											>
 										{/if}
-									</div>
-								{/each}
-							</div>
-						</div>
-					{:else}
-						<Alert color="info">No tool clearances match your search.</Alert>
-					{/each}
-				</div>
-
-				<h3 class="h5 mt-4">Instructor feedback</h3>
-				{#each data.feedback as q}
-					<fieldset class="mb-3">
-						<legend class="form-label fs-6">{q.prompt}</legend>
-						<div class="d-flex align-items-center flex-wrap gap-3">
-							{#each q.options as opt}
-								<div class="form-check">
+									</td>
+								</tr>
+							{/each}
+							<tr data-testid="log-student-add">
+								<td>
 									<input
-										class="form-check-input"
-										type="radio"
-										name={'fb-' + q.key}
-										id={'fb-' + slug(q.key + '-' + opt)}
-										bind:group={feedback[q.key]}
-										value={opt}
+										id="log-student-search"
+										type="text"
+										class="form-control form-control-sm"
+										placeholder="Add by email or name..."
+										aria-label="Add a student by email or name"
+										autocomplete="off"
+										bind:value={manual_query}
+										on:input={on_student_input}
+										on:blur={on_student_blur}
 									/>
-									<label class="form-check-label" for={'fb-' + slug(q.key + '-' + opt)}>{opt}</label
+								</td>
+								<td colspan="2">
+									<Button
+										color="secondary"
+										size="sm"
+										disabled={!can_add_manual || lookup_pending}
+										on:click={add_student}>Add</Button
+									>
+								</td>
+							</tr>
+							{#if student_error || manual_lookup}
+								<tr>
+									<td colspan="3" class="border-top-0 pt-0">
+										{#if student_error}
+											<small class="d-block text-danger" data-testid="student-error">
+												{student_error}
+											</small>
+										{:else if manual_lookup}
+											<small class="d-block">
+												{#if manual_lookup.found}
+													<span class="text-success">
+														Neon account: {manual_lookup.name || manual_lookup.email}
+														{manual_lookup.membership_status
+															? ` (${manual_lookup.membership_status})`
+															: ''}
+													</span>
+												{:else if manual_lookup.error}
+													<span class="text-danger">Lookup failed: {manual_lookup.error}</span>
+												{:else if lookup_is_email}
+													<span class="text-warning-emphasis">
+														No Neon account found for {manual_lookup.query}. Guests are fine, but
+														clearances won't apply to them unless they create a Neon account later.
+														Double check the spelling.
+													</span>
+												{:else}
+													<span class="text-muted">
+														Searching Neon accounts by name. Pick a student below, or type their
+														email address.
+													</span>
+												{/if}
+											</small>
+											{#if !manual_lookup.found && (manual_lookup.suggestions || []).length > 0}
+												<div class="mt-1" data-testid="student-suggestions">
+													<small class="text-muted">
+														{lookup_is_email ? 'Did you mean:' : 'Matching Neon accounts:'}
+													</small>
+													<ul class="list-unstyled d-flex flex-column gap-1 mb-0">
+														{#each manual_lookup.suggestions || [] as sug}
+															<li>
+																<button
+																	type="button"
+																	class="btn btn-link btn-sm p-0 text-start"
+																	on:click={() => apply_suggestion(sug)}
+																>
+																	{#if lookup_is_email}
+																		{sug.email}{#if sug.name}<span class="text-muted">
+																				({sug.name})</span
+																			>{/if}
+																	{:else}
+																		{sug.name || sug.email}{#if sug.name}<span class="text-muted">
+																				({sug.email})</span
+																			>{/if}
+																	{/if}
+																</button>
+															</li>
+														{/each}
+													</ul>
+												</div>
+											{/if}
+										{/if}
+									</td>
+								</tr>
+							{/if}
+						</tbody>
+					</table>
+
+					{#if needs_all_passed_confirm}
+						<div class="form-check mb-3">
+							<input
+								class="form-check-input"
+								type="checkbox"
+								id="log-all-passed"
+								aria-required="true"
+								bind:checked={all_passed_confirmed}
+							/>
+							<label class="form-check-label" for="log-all-passed">
+								<span class="text-danger" aria-hidden="true">*</span> Confirm all students passed
+								<span class="text-muted small">(required unless someone did not pass)</span>
+							</label>
+						</div>
+					{/if}
+				</section>
+
+				<section class="form-section" data-testid="section-clearances">
+					<h3 class="h5">Tool clearances earned</h3>
+					<p class="text-muted">
+						Select every clearance this class earned. Clearances are grouped by area; each area has
+						<em>Select all</em> / <em>Clear</em> buttons.
+					</p>
+					<input
+						class="form-control mb-2"
+						type="search"
+						aria-label="Search areas, tools, and clearance codes"
+						placeholder="Search areas, tools and codes..."
+						bind:value={tool_query}
+					/>
+					<p class="text-muted small">
+						{selected_tools.length} clearance{selected_tools.length === 1 ? '' : 's'} selected
+					</p>
+					<div class="tool-groups" data-testid="tool-groups">
+						{#each filtered_areas as area}
+							<div class="tool-group" data-testid={'tool-area-' + area.area}>
+								<div class="tool-group-header d-flex align-items-center gap-2">
+									<span class="fw-semibold">{area.area}</span>
+									<button
+										type="button"
+										class="btn btn-link btn-sm p-0"
+										on:click={() => select_area(area, true)}>Select all</button
+									>
+									<button
+										type="button"
+										class="btn btn-link btn-sm p-0"
+										on:click={() => select_area(area, false)}>Clear</button
 									>
 								</div>
-							{/each}
-							<span class="text-muted small" data-testid={'fb-label-' + q.key}>
-								{scale_label(q, feedback[q.key])}
-							</span>
-						</div>
-					</fieldset>
-				{/each}
-				<div class="mb-3">
-					<label class="form-label" for="log-comments">Other comments for the Education Lead</label>
-					<textarea id="log-comments" class="form-control" rows="3" bind:value={comments}
-					></textarea>
-				</div>
+								<div class="tool-group-options">
+									{#each area.options as opt}
+										<div
+											class="form-check"
+											class:class-tool={class_tools.has(opt.value)}
+											data-testid={'tool-' + opt.code}
+										>
+											<input
+												class="form-check-input"
+												type="checkbox"
+												id={tool_dom_id(opt)}
+												checked={selected_tools.includes(opt.value)}
+												on:change={() => toggle_tool(opt.value)}
+											/>
+											<label class="form-check-label" for={tool_dom_id(opt)}>{opt.name}</label>
+											{#if class_tools.has(opt.value)}
+												<span
+													class="class-tool-marker"
+													title="This class is scheduled to grant this clearance">class</span
+												>
+											{/if}
+										</div>
+									{/each}
+								</div>
+							</div>
+						{:else}
+							<Alert color="info">No tool clearances match your search.</Alert>
+						{/each}
+					</div>
+				</section>
+
+				<section class="form-section" data-testid="section-feedback">
+					<h3 class="h5">Instructor feedback</h3>
+					{#each data.feedback as q}
+						<fieldset class="mb-3">
+							<legend class="form-label fs-6">{q.prompt}</legend>
+							<div class="d-flex align-items-center flex-wrap gap-3">
+								{#each q.options as opt}
+									<div class="form-check">
+										<input
+											class="form-check-input"
+											type="radio"
+											name={'fb-' + q.key}
+											id={'fb-' + slug(q.key + '-' + opt)}
+											bind:group={feedback[q.key]}
+											value={opt}
+										/>
+										<label class="form-check-label" for={'fb-' + slug(q.key + '-' + opt)}
+											>{opt}</label
+										>
+									</div>
+								{/each}
+								<span class="text-muted small" data-testid={'fb-label-' + q.key}>
+									{scale_label(q, feedback[q.key])}
+								</span>
+							</div>
+						</fieldset>
+					{/each}
+					<div class="mb-3">
+						<label class="form-label" for="log-comments"
+							>Other comments for the Education Lead</label
+						>
+						<textarea id="log-comments" class="form-control" rows="3" bind:value={comments}
+						></textarea>
+					</div>
+				</section>
 
 				{#if submit_error}
 					<Alert color="danger">
 						{submit_error}
 						<br />
-						If this keeps happening, use the
-						<a href={fallback_url} target="_blank" rel="noreferrer">old Google Form</a> and let the Education
-						Lead know what went wrong.
+						If you think there's a bug, use the
+						<a href={fallback_url} target="_blank" rel="noreferrer">old Google Form</a> and
+						<a href={DISCORD_HELP_URL} target="_blank" rel="noreferrer"
+							>reach out on the #software-bugs-and-feature-requests channel on Discord</a
+						> to let us know what went wrong.
 					</Alert>
 				{/if}
 
@@ -1103,6 +1133,20 @@
 </Toast>
 
 <style>
+	/* A rule and some breathing room above each section (students, clearances,
+	   feedback) keeps the long form scannable. */
+	.form-section {
+		border-top: 1px solid var(--bs-border-color, #dee2e6);
+		margin-top: 1.75rem;
+		padding-top: 1rem;
+	}
+
+	.form-section > h3 {
+		border-bottom: 2px solid var(--bs-border-color, #dee2e6);
+		margin-bottom: 0.75rem;
+		padding-bottom: 0.35rem;
+	}
+
 	/* Clearances are a long list; keep them in a scrollbox so the rest of the
 	   form (feedback, submit) stays reachable. */
 	.tool-groups {

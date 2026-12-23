@@ -34,14 +34,28 @@ const logFormData = {
 				'At the end of the class, how confident do you think participants were with the tool(s) or techniques taught?',
 			options: ['1', '2', '3', '4', '5'],
 			min_label: 'Not Confident',
-			max_label: 'Very Confident'
+			max_label: 'Very Confident',
+			labels: {
+				'1': 'Not Confident',
+				'2': 'Slightly not confident',
+				'3': 'Neither confident nor unconfident',
+				'4': 'Confident',
+				'5': 'Very Confident'
+			}
 		},
 		{
 			key: 'overall',
 			prompt: 'Overall, how would you rate the class as a teaching experience?',
 			options: ['1', '2', '3', '4', '5'],
 			min_label: 'Poor',
-			max_label: 'Excellent'
+			max_label: 'Excellent',
+			labels: {
+				'1': 'Poor',
+				'2': 'Below average',
+				'3': 'Average',
+				'4': 'Good',
+				'5': 'Excellent'
+			}
 		}
 	],
 	classes: [
@@ -361,11 +375,16 @@ describe('instructor log form', () => {
 		cy.get('[data-testid="fb-label-confidence"]').should('have.text', 'Very Confident');
 		cy.get('input#fb-confidence-1').click();
 		cy.get('[data-testid="fb-label-confidence"]').should('have.text', 'Not Confident');
-		// ... and every other rating says where it sits on the scale
+		// ... and the ratings in between get qualitative wording of their own
 		cy.get('input#fb-confidence-4').click();
-		cy.get('[data-testid="fb-label-confidence"]').should('have.text', '4 of 5');
+		cy.get('[data-testid="fb-label-confidence"]').should('have.text', 'Confident');
 		cy.get('input#fb-confidence-3').click();
-		cy.get('[data-testid="fb-label-confidence"]').should('have.text', '3 of 5');
+		cy.get('[data-testid="fb-label-confidence"]').should(
+			'have.text',
+			'Neither confident nor unconfident'
+		);
+		cy.get('input#fb-confidence-2').click();
+		cy.get('[data-testid="fb-label-confidence"]').should('have.text', 'Slightly not confident');
 		// The static min/max legend is gone
 		cy.get('legend').should('not.contain', 'Not Confident');
 	});
@@ -447,6 +466,57 @@ describe('instructor log form', () => {
 			.find('input[type="checkbox"]')
 			.should('not.be.checked');
 		cy.get('[data-testid="tool-LS"]').should('have.class', 'class-tool');
+	});
+
+	it('separates the form into visually distinct sections', () => {
+		mountLogForm();
+		cy.wait('@logForm');
+
+		for (const id of ['section-students', 'section-clearances', 'section-feedback']) {
+			cy.get(`[data-testid="${id}"]`).should(($el) => {
+				const style = window.getComputedStyle($el[0]);
+				expect(style.borderTopWidth).to.not.equal('0px');
+				expect(style.marginTop).to.not.equal('0px');
+			});
+		}
+		// Each section is headed by its own title
+		cy.get('[data-testid="section-students"] h3').should('have.text', 'Students');
+		cy.get('[data-testid="section-clearances"] h3').should('have.text', 'Tool clearances earned');
+		cy.get('[data-testid="section-feedback"] h3').should('have.text', 'Instructor feedback');
+	});
+
+	it('points at the Discord channel when submitting fails', () => {
+		mountLogForm();
+		cy.wait('@logForm');
+		cy.contains('button', 'Submit Log').click();
+		cy.get('.alert').within(() => {
+			cy.contains('a', 'reach out on the #software-bugs-and-feature-requests channel on Discord')
+				.should('have.attr', 'href')
+				.and('equal', 'https://discord.com/channels/791673872529358869/1329811588068282430');
+			cy.contains('Education Lead').should('not.exist');
+		});
+	});
+
+	it('matches class clearances that name their area', () => {
+		const withArea = {
+			...logFormData,
+			classes: [
+				{
+					...logFormData.classes[0],
+					// The Clearance Codes table names rows after the Google Form
+					// checkbox, so the area is part of the name
+					clearances: ['Laser - LS: Laser', 'Welding - TWD: TIG Welder']
+				}
+			]
+		};
+		mountLogForm(withArea);
+		cy.wait('@logForm');
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@attendees');
+
+		cy.get('input#tool-LS').should('be.checked');
+		cy.get('input#tool-TWD').should('be.checked');
+		cy.get('input#tool-MWD').should('not.be.checked');
 	});
 
 	it('marks the required fields and explains the asterisk', () => {
@@ -712,8 +782,15 @@ describe('instructor log form', () => {
 		cy.contains('Please add at least one student.').should('be.visible');
 		cy.get('@submit.all').should('have.length', 0);
 
+		// Typing an address but not adding it explains what's missing
 		cy.get('input#log-student-search').type('new@example.com');
 		cy.wait('@lookup');
+		cy.contains('button', 'Submit Log').click();
+		cy.contains('Please add at least one student.').should('be.visible');
+		cy.contains('"new@example.com" is still in the student box').should('be.visible');
+		cy.contains('click the "Add" button').should('be.visible');
+		cy.get('@submit.all').should('have.length', 0);
+
 		cy.contains('button', 'Add').click();
 		cy.get('input#log-all-passed').check();
 		cy.contains('button', 'Submit Log').click();
