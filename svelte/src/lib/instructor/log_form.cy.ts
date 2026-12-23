@@ -325,7 +325,7 @@ describe('instructor log form', () => {
 				{ name: 'Ian Active', email: 'ian@example.com', membership_status: 'inactive' }
 			]
 		}).as('members');
-		cy.get('select#log-class').select('');
+		cy.get('select#log-class').select('other');
 		cy.get('select#log-class').select('rec1');
 		cy.wait('@members');
 		cy.contains('td', 'ada@example.com')
@@ -356,13 +356,16 @@ describe('instructor log form', () => {
 		cy.wait('@logForm');
 
 		cy.get('[data-testid="fb-label-confidence"]').should('have.text', '');
-		cy.get('input#fb-confidence-4').click();
-		// Middle values have no descriptive text of their own
-		cy.get('[data-testid="fb-label-confidence"]').should('have.text', '');
+		// The ends of the scale use the Google Form's wording ...
 		cy.get('input#fb-confidence-5').click();
 		cy.get('[data-testid="fb-label-confidence"]').should('have.text', 'Very Confident');
 		cy.get('input#fb-confidence-1').click();
 		cy.get('[data-testid="fb-label-confidence"]').should('have.text', 'Not Confident');
+		// ... and every other rating says where it sits on the scale
+		cy.get('input#fb-confidence-4').click();
+		cy.get('[data-testid="fb-label-confidence"]').should('have.text', '4 of 5');
+		cy.get('input#fb-confidence-3').click();
+		cy.get('[data-testid="fb-label-confidence"]').should('have.text', '3 of 5');
 		// The static min/max legend is gone
 		cy.get('legend').should('not.contain', 'Not Confident');
 	});
@@ -450,6 +453,7 @@ describe('instructor log form', () => {
 		mountLogForm();
 		cy.wait('@logForm');
 
+		cy.get('label[for="log-class"]').find('.text-danger').should('have.text', '*');
 		for (const id of ['log-name', 'log-date', 'log-hours']) {
 			cy.get(`label[for="${id}"]`).find('.text-danger').should('have.text', '*');
 			cy.get(`#${id}`).should('have.attr', 'aria-required', 'true');
@@ -469,12 +473,160 @@ describe('instructor log form', () => {
 			.and('include', 'docs.google.com/forms');
 	});
 
-	it('links to the old Google Form from the working form too', () => {
+	it('links to the old Google Form from the card header', () => {
 		mountLogForm();
 		cy.wait('@logForm');
-		cy.contains('a', 'open the old Google Form instead')
+		cy.get('.card-header')
+			.contains('a', 'open the old Google Form instead')
 			.should('be.visible')
 			.and('have.attr', 'href')
 			.and('include', 'docs.google.com/forms');
+		// Not repeated in the body of the card
+		cy.get('.card-body').contains('a', 'open the old Google Form instead').should('not.exist');
+	});
+
+	it('requires a class to be selected before submitting', () => {
+		mountLogForm();
+		cy.wait('@logForm');
+
+		// The class list starts on a placeholder rather than "Other", so an
+		// instructor can't submit without saying what they taught
+		cy.get('select#log-class').should('have.value', '');
+		cy.get('select#log-class option:selected').should('contain', 'Select the class you taught');
+		cy.contains('button', 'Submit Log').click();
+		cy.contains('Please select the class you taught.').should('be.visible');
+
+		// Picking a class clears the complaint
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@attendees');
+		cy.get('input#log-all-passed').check();
+		cy.contains('button', 'Submit Log').click();
+		cy.contains('Please select the class you taught.').should('not.exist');
+	});
+
+	it('allows logging a class that is not in the list', () => {
+		cy.intercept('POST', '**/instructor/log_form*', {
+			body: { success: true }
+		}).as('submit');
+		mountLogForm();
+		cy.wait('@logForm');
+
+		// A date is filled in for the instructor by default
+		cy.get('input#log-date').should('not.have.value', '');
+		cy.get('select#log-class').select('other');
+		cy.get('input#log-name').should('have.value', '');
+		cy.get('input#log-date').should('not.have.value', '');
+		cy.get('input#log-name').type('Private Instruction');
+		cy.get('textarea#log-comments').should('exist');
+
+		// Students are added by hand for private instruction
+		cy.get('input#log-student-search').type('new@example.com');
+		cy.wait('@lookup');
+		cy.contains('button', 'Add').click();
+		cy.get('input#log-all-passed').check();
+		cy.contains('button', 'Submit Log').click();
+		cy.wait('@submit').its('request.body').should('include', { schedule_id: null });
+	});
+
+	it('offers a one-click fix for mistyped student emails', () => {
+		mountLogForm(logFormData, (q) =>
+			q === 'stuu@example.com'
+				? {
+						query: q,
+						is_email: true,
+						email: q,
+						found: false,
+						// Two characters off: a plausible typo
+						suggestions: [{ email: 'stu@example.com', name: 'Stu Dent', score: 95 }]
+					}
+				: {
+						query: q,
+						is_email: true,
+						email: q,
+						found: true,
+						name: 'Stu Dent',
+						membership_status: 'active',
+						suggestions: []
+					}
+		);
+		// A roster address that is one character off from a Neon account
+		cy.intercept('GET', '**/instructor/log_form/attendees*', {
+			body: [
+				{
+					name: 'Stu Dent',
+					email: 'stuu@example.com',
+					registration_status: 'SUCCEEDED',
+					membership_status: 'guest'
+				}
+			]
+		}).as('attendees');
+		cy.wait('@logForm');
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@attendees');
+
+		// The mistyped address is spell-checked without the instructor asking
+		cy.get('[data-testid="email-fix"]').within(() => {
+			cy.contains('button', 'stu@example.com').should('be.visible');
+		});
+		cy.contains('td', 'stuu@example.com').should('contain', 'guest');
+
+		cy.get('[data-testid="email-fix"]').contains('button', 'stu@example.com').click();
+
+		// The fix swaps in the real address and vets it against Neon
+		cy.contains('td', 'stu@example.com').should('contain', 'active');
+		cy.contains('td', 'stuu@example.com').should('not.exist');
+		cy.get('[data-testid="email-fix"]').should('not.exist');
+	});
+
+	it('does not suggest unrelated Neon accounts for guest emails', () => {
+		mountLogForm(logFormData, (q) => ({
+			query: q,
+			is_email: true,
+			email: q,
+			found: false,
+			// Same domain is not enough: the local part is entirely different
+			suggestions: [{ email: 'totally.different@example.com', name: 'Other', score: 72 }]
+		}));
+		cy.intercept('GET', '**/instructor/log_form/attendees*', {
+			body: [
+				{
+					name: 'Guest Person',
+					email: 'someone.else@example.com',
+					registration_status: 'SUCCEEDED',
+					membership_status: 'guest'
+				}
+			]
+		}).as('attendees');
+		cy.wait('@logForm');
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@attendees');
+		cy.wait('@lookup');
+
+		cy.contains('td', 'someone.else@example.com').should('contain', 'guest');
+		cy.get('[data-testid="email-fix"]').should('not.exist');
+	});
+
+	it('requires at least one student before submitting', () => {
+		cy.intercept('POST', '**/instructor/log_form*', {
+			body: { success: true }
+		}).as('submit');
+		mountLogForm();
+		cy.wait('@logForm');
+
+		// A class with no attendees yet: nothing to submit
+		cy.intercept('GET', '**/instructor/log_form/attendees*', { body: [] });
+		cy.get('select#log-class').select('rec1');
+		cy.get('input#log-name').should('have.value', 'Woodworking Basics');
+		cy.contains('button', 'Submit Log').click();
+		cy.contains('Please add at least one student.').should('be.visible');
+		cy.get('@submit.all').should('have.length', 0);
+
+		cy.get('input#log-student-search').type('new@example.com');
+		cy.wait('@lookup');
+		cy.contains('button', 'Add').click();
+		cy.get('input#log-all-passed').check();
+		cy.contains('button', 'Submit Log').click();
+		cy.wait('@submit');
+		cy.contains('Please add at least one student.').should('not.exist');
 	});
 });

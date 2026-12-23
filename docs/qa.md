@@ -112,6 +112,10 @@ If they require a production environment to test, add them to `qa/`.
     did-not-pass field; adding a student email vets it against Neon
   - Submit Log tab: a mistyped student email shows "Did you mean" suggestions
     from the Neon account cache, and clicking one re-vets the corrected address
+  - Submit Log tab: every student listed without a Neon account (roster or
+    hand-added) is spell-checked against the Neon account cache; a typo-level
+    match is offered as a one-click fix in that student's row, and applying it
+    replaces the address and shows the account's real membership status
   - Submit Log tab: guests without a Neon account are accepted with a notice
     that clearances won't apply until they create an account
   - Submit Log tab: when every listed student passed, Submit is disabled until
@@ -126,14 +130,18 @@ If they require a production environment to test, add them to `qa/`.
     against Neon accounts and offered as suggestions); emails with no Neon
     account show a "guest" badge whose hover text explains that clearances
     won't apply, and the "Did not pass" button is red for visibility
-  - Submit Log tab: Class name, Date and Hours are marked with a red asterisk
-    and a "* required field" note sits by the Submit Log button
+  - Submit Log tab: Class, Class name, Date and Hours are marked with a red
+    asterisk and a "* required field" note sits by the Submit Log button; the
+    class list starts on "Select the class you taught..." and submitting
+    without picking one (or without any student) is refused with a message
+  - Submit Log tab: classes that aren't listed can be logged with
+    "Other / Private Instruction (not listed)", which submits no schedule ID
   - Submit Log tab: tool clearance options come from the Class Automation >
     Clearance Codes table ("Form Name" column, grouped by the shop area of the
     tools each clearance applies to), so adding or renaming a clearance there
-    updates the form after a cache refresh (about 10 minutes); shop areas that
-    are worded differently on the Google Form are mapped in
-    `forms/instructor_log/tool_area_labels`
+    updates the form after a cache refresh (about 10 minutes); the shop areas
+    come from the Clearance Codes and Class Templates tables (no separate
+    mapping is maintained in config)
   - Submit Log tab: submission appears in Logged Hours (and the Google Form
     response sheet) with instructor name/email, hours, students, clearances and
     feedback; the Neon event ID is never shown in the UI

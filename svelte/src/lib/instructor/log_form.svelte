@@ -37,6 +37,9 @@
 	let promise: Promise<LogFormData> = Promise.resolve(null) as unknown as Promise<LogFormData>;
 	let data: LogFormData | null = null;
 
+	/// Value of the "not listed" class option; private instruction has no
+	/// schedule row to reference, so only the typed class name is submitted.
+	const OTHER_CLASS = 'other';
 	let class_id = '';
 	let session_idx = 0;
 	let class_name = '';
@@ -63,15 +66,32 @@
 	let submit_error: string | null = null;
 	let toast_msg: ToastMessage | null = null;
 
+	/// Format a date as YYYY-MM-DD (what <input type="date"> requires) in the
+	/// shop's timezone. `toLocaleDateString('en-CA')` would be shorter, but
+	/// browsers without full locale data return a US-ordered string instead,
+	/// which the date input then rejects as invalid.
+	function iso_date(d: Date): string {
+		const parts: Record<string, string> = {};
+		for (const { type, value } of new Intl.DateTimeFormat('en-US', {
+			timeZone: TZ,
+			year: 'numeric',
+			month: '2-digit',
+			day: '2-digit'
+		}).formatToParts(d)) {
+			parts[type] = value;
+		}
+		return `${parts.year}-${parts.month}-${parts.day}`;
+	}
+
 	function today_local(): string {
-		return new Date().toLocaleDateString('en-CA', { timeZone: TZ });
+		return iso_date(new Date());
 	}
 
 	function fmt_date(iso: string): string {
 		if (!iso) {
 			return '';
 		}
-		return new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ });
+		return iso_date(new Date(iso));
 	}
 
 	function fmt_short_date(iso: string): string {
@@ -98,7 +118,10 @@
 	}
 
 	$: selected_class = data?.classes.find((c) => c.schedule_id === class_id) || null;
-	$: fallback_url = selected_class?.prefill || data?.fallback_url || '';
+	/// The Google Form this tab replaces, used when the API can't be reached
+	const FALLBACK_FORM_URL =
+		'https://docs.google.com/forms/d/e/1FAIpQLScX3HbZJ1-Fm_XPufidvleu6iLWvMCASZ4rc8rPYcwu_G33gg/viewform';
+	$: fallback_url = selected_class?.prefill || data?.fallback_url || FALLBACK_FORM_URL;
 	$: needs_all_passed_confirm = students.length > 0 && !students.some((s) => s.mark === 'fail');
 
 	function closest_hour_option(value: number): string {
@@ -271,9 +294,13 @@
 		}
 	}
 
+	function vet_email(q: string): Promise<StudentLookup> {
+		return get('/instructor/log_form/student?q=' + encodeURIComponent(q));
+	}
+
 	function lookup(q: string): Promise<StudentLookup> {
 		lookup_pending = true;
-		return get('/instructor/log_form/student?q=' + encodeURIComponent(q))
+		return vet_email(q)
 			.then((res: StudentLookup) => {
 				// Drop the response if the instructor has typed something else
 				if (manual_query.trim() === q) {
@@ -338,6 +365,80 @@
 	/// can be added as a student, names must be picked from the suggestions.
 	$: lookup_is_email = manual_lookup?.is_email ?? manual_query.trim().includes('@');
 
+	/// A student with no Neon account is usually just a guest, but it can also
+	/// be a mistyped address. Spell-check those against Neon and offer the real
+	/// account as a one-click fix; anything less similar than a character or two
+	/// is left alone (the address may simply not be in Neon).
+	const EMAIL_FIX_MIN_SCORE = 90;
+	let email_fixes: Record<string, EmailSuggestion> = {};
+	let email_fixes_checked: Record<string, boolean> = {};
+
+	/// `students` that still need spell-checking: no Neon account behind them,
+	/// and not already looked at.
+	$: unchecked_emails = Array.from(
+		new Set(
+			students
+				.filter((s) => s.email && (!s.membership_status || s.membership_status === 'guest'))
+				.map((s) => s.email)
+				.filter((e) => !email_fixes_checked[e.toLowerCase()])
+		)
+	);
+
+	$: if (unchecked_emails.length > 0) {
+		check_email_fixes(unchecked_emails);
+	}
+
+	function check_email_fixes(emails: string[]) {
+		for (const email of emails) {
+			const key = email.toLowerCase();
+			email_fixes_checked[key] = true;
+			vet_email(email)
+				.then((res: StudentLookup) => {
+					const best = (res.suggestions || [])[0];
+					if (!best || best.email.toLowerCase() === key) {
+						return;
+					}
+					if ((best.score ?? 0) < EMAIL_FIX_MIN_SCORE) {
+						return;
+					}
+					email_fixes = { ...email_fixes, [key]: best };
+				})
+				.catch((e) => {
+					console.warn('Failed to spell-check student email', e);
+				});
+		}
+	}
+
+	/// Replace a mistyped address with the Neon account it was meant to be, and
+	/// vet it again so the row shows the student's real membership status.
+	function apply_email_fix(idx: number, fix: EmailSuggestion) {
+		const previous = students[idx]?.email;
+		students = students.map((s, i) =>
+			i === idx
+				? { ...s, email: fix.email, name: fix.name || s.name, membership_status: undefined }
+				: s
+		);
+		all_passed_confirmed = false;
+		if (previous) {
+			const { [previous.toLowerCase()]: _, ...rest } = email_fixes;
+			email_fixes = rest;
+		}
+		vet_email(fix.email).then((res: StudentLookup) => {
+			if (!res?.found) {
+				return;
+			}
+			students = students.map((s) =>
+				s.email === fix.email
+					? {
+							...s,
+							name: res.name || s.name,
+							membership_status: res.membership_status || 'guest'
+						}
+					: s
+			);
+		});
+	}
+
 	function set_mark(idx: number, mark: 'pass' | 'fail') {
 		students = students.map((s, i) => (i === idx ? { ...s, mark } : s));
 		all_passed_confirmed = false;
@@ -390,7 +491,9 @@
 		if (value === q.options[q.options.length - 1]) {
 			return q.max_label;
 		}
-		return '';
+		// The Google Form only words the ends of the scale, so describe where
+		// the rating sits rather than leaving the instructor with no feedback
+		return `${value} of ${q.options[q.options.length - 1]}`;
 	}
 
 	function slug(value: string): string {
@@ -434,7 +537,7 @@
 
 	function build_payload() {
 		return {
-			schedule_id: class_id || null,
+			schedule_id: class_id && class_id !== OTHER_CLASS ? class_id : null,
 			class_name: class_name.trim(),
 			date,
 			hours: parseFloat(hours),
@@ -450,12 +553,20 @@
 
 	function submit() {
 		submit_error = null;
+		if (!class_id) {
+			submit_error = 'Please select the class you taught.';
+			return;
+		}
 		if (!class_name.trim()) {
 			submit_error = 'Please enter the class name.';
 			return;
 		}
 		if (!date) {
 			submit_error = 'Please enter the class date.';
+			return;
+		}
+		if (students.length === 0) {
+			submit_error = 'Please add at least one student.';
 			return;
 		}
 		if (needs_all_passed_confirm && !all_passed_confirmed) {
@@ -495,29 +606,30 @@
 		<CardSubtitle>
 			Record hours, student results, and the tool clearances earned by your class.
 		</CardSubtitle>
+		<p class="text-muted mb-0">
+			<small>
+				— <a href={fallback_url} target="_blank" rel="noreferrer"
+					>open the old Google Form instead</a
+				>
+			</small>
+		</p>
 	</CardHeader>
 	<CardBody>
 		{#await promise}
 			<Spinner aria-label="Loading the instructor log form..." />
 		{:then}
 			{#if data}
-				<p class="text-muted">
-					<small>
-						— <a href={fallback_url} target="_blank" rel="noreferrer"
-							>open the old Google Form instead</a
-						>
-					</small>
-				</p>
-
 				<div class="mb-3">
-					<label class="form-label" for="log-class">Class</label>
+					<label class="form-label" for="log-class">
+						Class <span class="text-danger" aria-hidden="true">*</span>
+					</label>
 					<select
 						id="log-class"
 						class="form-select"
 						bind:value={class_id}
 						on:change={on_class_change}
 					>
-						<option value="">Other / Private Instruction (not listed)</option>
+						<option value="">Select the class you taught...</option>
 						{#each data.classes as c}
 							<option value={c.schedule_id}>
 								{c.name} — {fmt_short_date(c.sessions[0]?.start)}{#if c.sessions.length > 1}
@@ -525,6 +637,7 @@
 									✓ logged{/if}
 							</option>
 						{/each}
+						<option value={OTHER_CLASS}>Other / Private Instruction (not listed)</option>
 					</select>
 					{#if data.classes.length === 0}
 						<small class="text-muted">
@@ -656,6 +769,20 @@
 										</Badge>
 									{:else}
 										<Badge color="secondary" title={membership_help('guest')}>guest</Badge>
+									{/if}
+									{#if email_fixes[s.email.toLowerCase()]}
+										{@const fix = email_fixes[s.email.toLowerCase()]}
+										<div class="small" data-testid="email-fix">
+											<span class="text-warning-emphasis">Did you mean</span>
+											<button
+												type="button"
+												class="btn btn-link btn-sm p-0 align-baseline"
+												title="Use this Neon account instead"
+												on:click={() => apply_email_fix(i, fix)}
+											>
+												{fix.email}
+											</button>{#if fix.name}<span class="text-muted">({fix.name})</span>{/if}?
+										</div>
 									{/if}
 								</td>
 								<td>
@@ -905,12 +1032,7 @@
 			<FetchError {error} />
 			<p class="mt-2">
 				You can still use the
-				<a
-					href={data?.fallback_url ||
-						'https://docs.google.com/forms/d/e/1FAIpQLScX3HbZJ1-Fm_XPufidvleu6iLWvMCASZ4rc8rPYcwu_G33gg/viewform'}
-					target="_blank"
-					rel="noreferrer">old Google Form</a
-				>.
+				<a href={fallback_url} target="_blank" rel="noreferrer">old Google Form</a>.
 			</p>
 		{/await}
 	</CardBody>
