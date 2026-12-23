@@ -724,6 +724,43 @@ class AccountCache(WarmDict):
         ):
             yield m[2]
 
+    def find_email_matches(
+        self, search_string: str, top_n: int = 5, score_cutoff: int = 80
+    ) -> list[dict[str, Any]]:
+        """Fuzzy-match a (likely mistyped) email address against cached emails.
+
+        Unlike `find_best_match`, only email addresses are considered, so
+        callers can suggest corrections for an address that isn't on file.
+        Returns dicts of `{"email", "name", "score"}`, best match first.
+        """
+        needle = rapidfuzz.utils.default_process(search_string or "")
+        if not needle:
+            return []
+        with self.mu:
+            choices = {
+                email: rapidfuzz.utils.default_process(email) for email in self.fuzzy
+            }
+        result = []
+        for _, score, email in rapidfuzz.process.extract(
+            needle,
+            choices,
+            scorer=rapidfuzz.fuzz.ratio,
+            score_cutoff=score_cutoff,
+            limit=top_n,
+        ):
+            accounts = super().get(email) or {}
+            result.append(
+                {
+                    "email": email,
+                    "name": next(
+                        (a.name for a in accounts.values() if getattr(a, "name", None)),
+                        None,
+                    ),
+                    "score": round(score),
+                }
+            )
+        return result
+
     def find_best_match(self, search_string, top_n=10, score_cutoff=65):
         """Deduplicates find_best_match_internal"""
         result = set()
@@ -774,6 +811,29 @@ def cached_find_best_match(
         },
     )
     return [Member(**m) for m in data]
+
+
+def cached_find_email_matches(
+    search_string: str, top_n: int = 5, score_cutoff: int = 80
+) -> list[dict[str, Any]]:
+    """Suggest cached Neon account emails close to a mistyped address.
+
+    Falls back to local neon.cache if cache_server is not enabled in config.
+    """
+    if not get_config("cache_server/enabled", False, as_bool=True):
+        return cache.find_email_matches(
+            search_string, top_n=top_n, score_cutoff=score_cutoff
+        )
+
+    data = get_connector().cache_server_request(
+        "/find_email_matches",
+        {
+            "search": search_string,
+            "top_n": top_n,
+            "score_cutoff": score_cutoff,
+        },
+    )
+    return list(data or [])
 
 
 def cached_neon_id_from_booked_id(booked_id: int) -> str:

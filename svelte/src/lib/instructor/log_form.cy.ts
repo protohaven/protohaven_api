@@ -71,14 +71,21 @@ const attendees = [
 	}
 ];
 
+type LookupBody = Record<string, unknown>;
+
 function mountLogForm(
 	data: Record<string, unknown> = logFormData,
-	studentLookup: Record<string, unknown> | null = null
+	studentLookup: LookupBody | ((email: string) => LookupBody) | null = null
 ) {
 	cy.intercept('GET', '**/instructor/log_form?*', { body: data }).as('logForm');
 	cy.intercept('GET', '**/instructor/log_form/attendees*', { body: attendees }).as('attendees');
-	cy.intercept('GET', '**/instructor/log_form/student*', {
-		body: studentLookup || { email: 'new@example.com', found: false }
+	cy.intercept('GET', '**/instructor/log_form/student*', (req) => {
+		if (typeof studentLookup === 'function') {
+			const email = new URL(req.url).searchParams.get('email') || '';
+			req.reply(studentLookup(email));
+			return;
+		}
+		req.reply(studentLookup || { email: 'new@example.com', found: false });
 	}).as('lookup');
 	cy.mount(LogForm, { props: { email: 'ada@example.com' } });
 }
@@ -134,6 +141,40 @@ describe('instructor log form', () => {
 		cy.contains('No Neon account found for new@example.com').should('be.visible');
 		cy.contains('button', 'Add').click();
 		cy.contains('td', 'new@example.com').should('be.visible');
+	});
+
+	it('suggests close Neon email matches when no account is found', () => {
+		mountLogForm(logFormData, (email) =>
+			email === 'jane.doe@exmple.com'
+				? {
+						email,
+						found: false,
+						suggestions: [{ email: 'jane.doe@example.com', name: 'Jane Doe', score: 96 }]
+					}
+				: { email, found: true, name: 'Jane Doe', membership_status: 'active' }
+		);
+		cy.wait('@logForm');
+
+		cy.get('input#log-student-email').type('jane.doe@exmple.com').blur();
+		cy.wait('@lookup');
+		cy.contains('Guests are fine, but clearances').should('be.visible');
+		cy.get('[data-testid="student-suggestions"]')
+			.should('contain', 'jane.doe@example.com')
+			.and('contain', '(Jane Doe)');
+
+		// Picking a suggestion replaces the typed address and re-vets it
+		cy.contains('button', 'jane.doe@example.com').click();
+		cy.contains('Neon account: Jane Doe (active)').should('be.visible');
+		cy.get('input#log-student-email').should('have.value', 'jane.doe@example.com');
+		cy.contains('button', 'Add').click();
+		cy.contains('td', 'jane.doe@example.com').should('be.visible');
+		cy.contains('.badge', 'active').should('be.visible');
+	});
+
+	it('explains that guests without a Neon account are okay', () => {
+		mountLogForm();
+		cy.wait('@logForm');
+		cy.contains('Guests without a Neon account are fine').should('be.visible');
 	});
 
 	it('submits the log with pass/fail marks and feedback', () => {

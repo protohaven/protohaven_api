@@ -228,11 +228,26 @@ def form_pages() -> int:
     return _get_schema()["pages"]
 
 
+def suggest_student_emails(email: str, top_n: int = 5) -> list[dict[str, Any]]:
+    """Suggest Neon account emails close to a (likely mistyped) address.
+
+    Returns `{"email", "name", "score"}` dicts, best match first. Best-effort:
+    failures to reach the cache/cache server result in no suggestions.
+    """
+    try:
+        return neon.cached_find_email_matches(email, top_n=top_n) or []
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception(f"Failed to look up similar emails for {email}")
+        return []
+
+
 def lookup_student(email: str) -> dict[str, Any]:
     """Vet a student email against Neon accounts.
 
     Used by the log form UI so instructors pick registered students instead of
-    typing (and mistyping) their emails.
+    typing (and mistyping) their emails. When no account is found, close
+    matches from the account cache are returned as `suggestions` so typos can
+    be corrected before submitting.
     """
     email = (email or "").strip().lower()
     result: dict[str, Any] = {
@@ -244,6 +259,7 @@ def lookup_student(email: str) -> dict[str, Any]:
     }
     if not _EMAIL_RE.match(email):
         result["error"] = "Not a valid email address"
+        result["suggestions"] = suggest_student_emails(email)
         return result
     try:
         accounts = neon.cached_get(email) or {}
@@ -251,6 +267,7 @@ def lookup_student(email: str) -> dict[str, Any]:
         log.exception(f"Failed to look up Neon account for {email}")
         accounts = {}
     if not accounts:
+        result["suggestions"] = suggest_student_emails(email)
         return result
     info = neon.cached_membership_and_roles(email)
     result["membership_status"] = info.get("membership_status", "guest")
@@ -409,7 +426,10 @@ def build_form_data(
     warnings = []
     for email in pass_emails + fail_emails:
         if not lookup_student(email)["found"]:
-            warnings.append(f"No Neon account found for {email}")
+            warnings.append(
+                f"No Neon account found for {email}; clearances won't be applied to them "
+                "unless they create a Neon account later"
+            )
     return result, warnings
 
 

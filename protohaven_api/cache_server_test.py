@@ -102,6 +102,31 @@ def test_find_best_match_passes_params(mocker, client):
     )
 
 
+def test_find_email_matches_no_search_param(client):
+    """find_email_matches returns 400 when search is missing."""
+    resp = client.get("/find_email_matches")
+    assert resp.status_code == 400
+    assert json.loads(resp.data) == {"error": "search parameter is required"}
+
+
+def test_find_email_matches_returns_matches(mocker, client):
+    """find_email_matches returns fuzzy email suggestions from the cache."""
+    mocker.patch.object(
+        cache_server.neon.cache,
+        "find_email_matches",
+        return_value=[{"email": "jane@example.com", "name": "Jane Doe", "score": 96}],
+    )
+
+    resp = client.get("/find_email_matches?search=jane@exmple.com")
+    assert resp.status_code == 200
+    assert json.loads(resp.data) == [
+        {"email": "jane@example.com", "name": "Jane Doe", "score": 96}
+    ]
+    cache_server.neon.cache.find_email_matches.assert_called_with(
+        "jane@exmple.com", top_n=5, score_cutoff=80
+    )
+
+
 def test_get_no_key_param(client):
     """get returns 400 when key is missing."""
     resp = client.get("/get")

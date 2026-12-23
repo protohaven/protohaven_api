@@ -19,6 +19,7 @@
 	import type {
 		LogFormAttendee,
 		LogFormClass,
+		EmailSuggestion,
 		LogFormData,
 		LogFormStudent,
 		LogFormToolArea,
@@ -225,6 +226,13 @@
 			.finally(() => {
 				lookup_pending = false;
 			});
+	}
+
+	function apply_suggestion(suggestion: EmailSuggestion) {
+		// Swap in the suggested address and vet it like a fresh entry
+		manual_email = suggestion.email;
+		manual_lookup = null;
+		lookup(manual_email);
 	}
 
 	function push_student(addr: string, res: StudentLookup | null) {
@@ -502,7 +510,8 @@
 				<p class="text-muted">
 					Everyone from the class roster is listed below and marked as <em>Passed</em> by default. Mark
 					anyone who did not pass. Emails are checked against Neon accounts so no one has to be typed
-					by hand.
+					by hand. Guests without a Neon account are fine, but any clearances earned won't apply to them
+					unless they create one later.
 				</p>
 				{#if students.length === 0}
 					<p class="text-muted fst-italic">No students added yet.</p>
@@ -595,10 +604,31 @@
 								<span class="text-danger">Lookup failed: {manual_lookup.error}</span>
 							{:else}
 								<span class="text-warning">
-									No Neon account found for {manual_lookup.email} — double check the spelling.
+									No Neon account found for {manual_lookup.email}. Guests are fine, but clearances
+									won't apply to them unless they create a Neon account later. Double check the
+									spelling.
 								</span>
 							{/if}
 						</small>
+						{#if !manual_lookup.found && (manual_lookup.suggestions || []).length > 0}
+							<div class="mt-1" data-testid="student-suggestions">
+								<small class="text-muted">Did you mean:</small>
+								<ul class="list-unstyled d-flex flex-column gap-1 mb-0">
+									{#each manual_lookup.suggestions || [] as s}
+										<li>
+											<button
+												type="button"
+												class="btn btn-link btn-sm p-0 text-start"
+												on:click={() => apply_suggestion(s)}
+											>
+												{s.email}{#if s.name}
+													<span class="text-muted"> ({s.name})</span>{/if}
+											</button>
+										</li>
+									{/each}
+								</ul>
+							</div>
+						{/if}
 					{/if}
 				</div>
 

@@ -179,6 +179,12 @@ export interface LogFormAttendee {
 	roles?: string[];
 }
 
+export interface EmailSuggestion {
+	email: string;
+	name?: string;
+	score: number;
+}
+
 export interface StudentLookup {
 	email: string;
 	found: boolean;
@@ -186,6 +192,7 @@ export interface StudentLookup {
 	membership_status?: string;
 	roles?: string[];
 	error?: string;
+	suggestions?: EmailSuggestion[];
 }
 
 export interface LogFormStudent {

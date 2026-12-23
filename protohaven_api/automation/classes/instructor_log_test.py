@@ -429,14 +429,47 @@ def test_lookup_student_found(mocker):
 def test_lookup_student_not_found(mocker):
     """Unknown emails are reported as not found, not as an error"""
     mocker.patch.object(il.neon, "cached_get", return_value={})
+    mocker.patch.object(il.neon, "cached_find_email_matches", return_value=[])
     got = il.lookup_student("nobody@example.com")
     assert got["found"] is False
     assert got["membership_status"] == "guest"
+    assert got["suggestions"] == []
+
+
+def test_lookup_student_suggestions(mocker):
+    """Mistyped emails come back with close matches from the account cache"""
+    mocker.patch.object(il.neon, "cached_get", return_value={})
+    mocker.patch.object(
+        il.neon,
+        "cached_find_email_matches",
+        return_value=[
+            {"email": "jane.doe@example.com", "name": "Jane Doe", "score": 96}
+        ],
+    )
+    got = il.lookup_student("jane.doe@exmple.com")
+    assert got["found"] is False
+    assert got["suggestions"] == [
+        {"email": "jane.doe@example.com", "name": "Jane Doe", "score": 96}
+    ]
+    # pylint: disable-next=no-member
+    il.neon.cached_find_email_matches.assert_called_with("jane.doe@exmple.com", top_n=5)
+
+
+def test_lookup_student_suggestion_failure(mocker):
+    """Unavailable suggestions never break a student lookup"""
+    mocker.patch.object(il.neon, "cached_get", return_value={})
+    mocker.patch.object(
+        il.neon, "cached_find_email_matches", side_effect=RuntimeError("cache down")
+    )
+    assert il.lookup_student("nobody@example.com")["suggestions"] == []
 
 
 def test_lookup_student_invalid_and_failure(mocker):
     """Malformed emails are rejected, Neon errors degrade to 'not found'"""
-    assert il.lookup_student("not-an-email")["error"] == "Not a valid email address"
+    mocker.patch.object(il.neon, "cached_find_email_matches", return_value=[])
+    got = il.lookup_student("not-an-email")
+    assert got["error"] == "Not a valid email address"
+    assert got["found"] is False
     mocker.patch.object(il.neon, "cached_get", side_effect=RuntimeError("boom"))
     got = il.lookup_student("foo@example.com")
     assert got["found"] is False
@@ -549,7 +582,10 @@ def test_build_form_data_email_string_and_warnings(form, mocker):
         "jane@example.com",
     )
     assert got["pass_emails"] == "a@example.com"
-    assert warnings == ["No Neon account found for ghost@example.com"]
+    assert warnings == [
+        "No Neon account found for ghost@example.com; clearances won't be applied "
+        "to them unless they create a Neon account later"
+    ]
 
 
 def test_submit_log(form, mocker):

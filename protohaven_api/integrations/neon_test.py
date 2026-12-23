@@ -186,6 +186,42 @@ def test_find_best_match_without_cache(mocker):
     assert list(c.find_best_match("Albert Bobson", top_n=2)) == ["A"]
 
 
+def test_find_email_matches(mocker):
+    """Typo'd emails are matched against cached account emails only"""
+    c = n.AccountCache()
+    mocker.patch.object(
+        n,
+        "search_members_by_email",
+        side_effect=AssertionError("Should never be called"),
+    )
+    for email, fname, lname, neon_id in [
+        ("jane.doe@example.com", "Jane", "Doe", 1),
+        ("bob@protohaven.org", "Bob", "Smith", 2),
+        ("x@y.com", "X", "Y", 3),
+    ]:
+        c.update(
+            mocker.MagicMock(
+                email=email,
+                fname=fname,
+                lname=lname,
+                neon_id=neon_id,
+                booked_id=None,
+                discord_user=None,
+            )
+        )
+
+    got = c.find_email_matches("jane.doe@exmple.com")
+    assert [(m["email"], m["score"]) for m in got] == [("jane.doe@example.com", 97)]
+
+    # Names are matched too, but only emails are suggested
+    assert [m["email"] for m in c.find_email_matches("BOB@protohaven.com")] == [
+        "bob@protohaven.org"
+    ]
+    # Nothing similar enough, or an empty search
+    assert c.find_email_matches("nobody@nowhere.net") == []
+    assert c.find_email_matches("") == []
+
+
 def test_find_best_match(mocker):
     """Test find_best_match returns the best matches based on fuzzy ratio."""
     c = n.AccountCache()

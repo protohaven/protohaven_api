@@ -110,6 +110,10 @@ If they require a production environment to test, add them to `qa/`.
     membership badges
   - Submit Log tab: marking a student "Did not pass" sends them in the
     did-not-pass field; adding a student email vets it against Neon
+  - Submit Log tab: a mistyped student email shows "Did you mean" suggestions
+    from the Neon account cache, and clicking one re-vets the corrected address
+  - Submit Log tab: guests without a Neon account are accepted with a notice
+    that clearances won't apply until they create an account
   - Submit Log tab: tool clearances are grouped by area and Select all / Clear
     selects an entire area; search filters options
   - Submit Log tab: submission appears in Logged Hours (and the Google Form
