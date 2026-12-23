@@ -122,4 +122,11 @@ describe('draft validation', () => {
 			})
 		).toContain('Last day');
 	});
+
+	it('rejects dates that are not YYYY-MM-DD', () => {
+		// Browsers localize how a date picker looks, but its value is always ISO;
+		// anything else should never reach the API.
+		expect(draft_error({ ...base, shop_tech_first_day: '06/01/2024' })).toContain('First day');
+		expect(draft_error({ ...base, shop_tech_last_day: '2024-6-1' })).toContain('Last day');
+	});
 });

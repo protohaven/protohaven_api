@@ -116,6 +116,11 @@ export function format_area_lead(select: string, custom: string): string {
 	return select || '';
 }
 
+/** `<input type="date">` always exposes its value as a valid date string in
+ * this format, no matter how the browser localizes the picker. Validating it
+ * here keeps that assumption explicit (and mirrored by the API). */
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 /** Returns a human-readable reason the draft can't be saved, or '' if it's valid */
 export function draft_error(draft: {
 	shop_tech_first_day: string;
@@ -125,6 +130,12 @@ export function draft_error(draft: {
 }): string {
 	if (draft.area_lead_select === CUSTOM_AREA && !draft.area_lead_custom.trim()) {
 		return 'Enter a custom area lead, or select an area from the list';
+	}
+	if (draft.shop_tech_first_day && !DATE_ONLY_RE.test(draft.shop_tech_first_day)) {
+		return 'First day must be a date in YYYY-MM-DD format';
+	}
+	if (draft.shop_tech_last_day && !DATE_ONLY_RE.test(draft.shop_tech_last_day)) {
+		return 'Last day must be a date in YYYY-MM-DD format';
 	}
 	if (
 		draft.shop_tech_first_day &&
