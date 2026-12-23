@@ -217,12 +217,47 @@ def techs_area_leads():
 
     for t in neon.search_members_with_role(Role.SHOP_TECH, fields):
         for a in t.area_lead:
-            data = {"name": t.name, "email": t.email, "shift": t.shop_tech_shift}
+            data = {
+                "neon_id": t.neon_id,
+                "name": t.name,
+                "email": t.email,
+                "shift": t.shop_tech_shift,
+            }
             if a not in area_map:
                 extras_map[a].append(data)
             else:
                 area_map[a].append(data)
     return {"area_leads": area_map, "other_leads": dict(extras_map)}
+
+
+@page.route("/techs/area_leads/remove", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def techs_area_leads_remove():
+    """Unsets a single area lead assignment on a Neon account, leaving any
+    other areas that account leads intact"""
+    data = request.json or {}
+    nid = data.get("neon_id")
+    area = str(data.get("area") or "").strip()
+    if not nid or not area:
+        return Response("neon_id and area are required", status=400)
+
+    member = neon.search_member_by_neon_id(nid, [neon.CustomField.AREA_LEAD])
+    if not member:
+        return Response(f"Neon account {nid} not found", status=404)
+
+    remaining = [a for a in member.area_lead if a.strip().lower() != area.lower()]
+    if len(remaining) == len(member.area_lead):
+        return Response(
+            f"Neon account {nid} is not an area lead for {area}", status=400
+        )
+
+    return neon.set_tech_custom_fields(nid, area_lead=", ".join(remaining))
 
 
 DEFAULT_FORECAST_LEN = 14
