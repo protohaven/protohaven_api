@@ -97,7 +97,11 @@ describe('techs area leads', () => {
 		cy.wait('@remove').then((interception) => {
 			expect(interception.request.body).to.deep.equal({ neon_id: 1, area: 'Woodshop' });
 		});
-		// The table reloads after a successful removal
+		// A toast confirms the removal, and the table reloads
+		cy.get('.toast')
+			.should('be.visible')
+			.and('contain', 'Area lead removed')
+			.and('contain', 'Ada Lovelace removed as area lead for Woodshop');
 		cy.wait('@areaLeads');
 	});
 
@@ -115,8 +119,9 @@ describe('techs area leads', () => {
 		cy.get('button[aria-label="Remove Grace Hopper as area lead for Extra Area"]').click();
 		cy.wait('@remove');
 
-		cy.get('[role="alert"]')
+		cy.get('.toast')
 			.should('be.visible')
+			.and('contain', 'Error')
 			.and('contain', 'Failed to remove Grace Hopper from Extra Area');
 	});
 });

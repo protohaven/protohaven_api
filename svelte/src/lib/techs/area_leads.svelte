@@ -7,9 +7,13 @@
 		CardSubtitle,
 		CardBody,
 		Spinner,
-		Table
+		Table,
+		Toast,
+		ToastBody,
+		ToastHeader
 	} from '@sveltestrap/sveltestrap';
 	import { get, post } from '$lib/api.ts';
+	import type { ToastMessage } from './types';
 
 	interface AreaLeadTech {
 		neon_id?: number | string | null;
@@ -40,7 +44,7 @@
 	let loaded = false;
 	let promise: Promise<AreaLeadsData> = new Promise(() => {});
 	let removing: string | null = null;
-	let remove_error: string | null = null;
+	let toast_msg: ToastMessage | null = null;
 
 	$: can_remove = (user?.roles || []).some((r) => REMOVE_ROLES.includes(r));
 
@@ -70,11 +74,21 @@
 			return;
 		}
 		removing = `${row.neon_id}:${row.area}`;
-		remove_error = null;
 		post('/techs/area_leads/remove', { neon_id: row.neon_id, area: row.area })
-			.then(() => refresh())
+			.then(() => {
+				toast_msg = {
+					color: 'success',
+					title: 'Area lead removed',
+					msg: `${row.name || `Account ${row.neon_id}`} removed as area lead for ${row.area}`
+				};
+				refresh();
+			})
 			.catch((err) => {
-				remove_error = `Failed to remove ${row.name || row.neon_id} from ${row.area}: ${err.message}`;
+				toast_msg = {
+					color: 'danger',
+					title: 'Error',
+					msg: `Failed to remove ${row.name || `account ${row.neon_id}`} from ${row.area}: ${err.message}`
+				};
 			})
 			.finally(() => {
 				removing = null;
@@ -89,9 +103,17 @@
 			<CardSubtitle>Contact points for different parts of the shop</CardSubtitle>
 		</CardHeader>
 		<CardBody>
-			{#if remove_error}
-				<div class="alert alert-danger py-1 px-2 mb-2" role="alert">{remove_error}</div>
-			{/if}
+			<Toast
+				style="z-index: 10000; position:fixed; bottom: 2vh; right: 2vh;"
+				autohide
+				isOpen={toast_msg !== null}
+				on:close={() => (toast_msg = null)}
+				aria-live="polite"
+				aria-atomic="true"
+			>
+				<ToastHeader icon={toast_msg?.color}>{toast_msg?.title}</ToastHeader>
+				<ToastBody>{toast_msg?.msg}</ToastBody>
+			</Toast>
 			{#await promise}
 				<Spinner />
 			{:then p}
