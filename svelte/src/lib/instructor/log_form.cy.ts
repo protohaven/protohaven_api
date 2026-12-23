@@ -30,19 +30,16 @@ const logFormData = {
 	feedback: [
 		{
 			key: 'confidence',
-			title: 'How confident were participants?',
+			prompt:
+				'At the end of the class, how confident do you think participants were with the tool(s) or techniques taught?',
 			options: ['1', '2', '3', '4', '5'],
-			min: '1',
-			max: '5',
 			min_label: 'Not Confident',
 			max_label: 'Very Confident'
 		},
 		{
 			key: 'overall',
-			title: 'Overall rating',
+			prompt: 'Overall, how would you rate the class as a teaching experience?',
 			options: ['1', '2', '3', '4', '5'],
-			min: '1',
-			max: '5',
 			min_label: 'Poor',
 			max_label: 'Excellent'
 		}
@@ -208,16 +205,9 @@ describe('instructor log form', () => {
 		cy.contains('new@example.com has no Neon account').should('be.visible');
 	});
 
-	it('offers the old Google Form as a fallback', () => {
-		mountLogForm({
-			...logFormData,
-			tool_areas: [],
-			feedback: [],
-			classes: [],
-			options_error: 'form unavailable'
-		});
-		cy.wait('@logForm');
-		cy.contains("couldn't be loaded").should('be.visible');
+	it('offers the old Google Form when the log form fails to load', () => {
+		cy.intercept('GET', '**/instructor/log_form?*', { statusCode: 500, body: 'boom' });
+		cy.mount(LogForm, { props: { email: 'ada@example.com' } });
 		cy.contains('a', 'old Google Form')
 			.should('have.attr', 'href')
 			.and('include', 'docs.google.com/forms');

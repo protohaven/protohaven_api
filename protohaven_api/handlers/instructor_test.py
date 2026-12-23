@@ -1555,9 +1555,8 @@ LOG_FORM_OPTIONS = {
     "feedback": [
         {
             "key": "confidence",
-            "title": "How confident were participants?",
-            "min": "1",
-            "max": "5",
+            "prompt": "How confident were participants?",
+            "options": ["1", "2", "3", "4", "5"],
             "min_label": "Not Confident",
             "max_label": "Very Confident",
         }
@@ -1589,7 +1588,6 @@ def test_instructor_log_form(mocker, inst_client):
     assert rep["hours"] == LOG_FORM_OPTIONS["hours"]
     assert rep["tool_areas"] == LOG_FORM_OPTIONS["tool_areas"]
     assert rep["feedback"] == LOG_FORM_OPTIONS["feedback"]
-    assert "options_error" not in rep
 
     (cls,) = rep["classes"]  # pylint: disable=unbalanced-tuple-unpacking
     assert cls["schedule_id"] == "rec1"
@@ -1631,21 +1629,6 @@ def test_instructor_log_form_skips_unposted_and_future_classes(mocker, inst_clie
     )
     rep = inst_client.get("/instructor/log_form").json
     assert [c["schedule_id"] for c in rep["classes"]] == ["ok"]
-
-
-def test_instructor_log_form_options_error(mocker, inst_client):
-    """If the Google Form can't be read the tab still loads and reports the error"""
-    mocker.patch.object(instructor, "get_dashboard_schedule_sorted", return_value=[])
-    mocker.patch.object(instructor, "_submissions_by_event", return_value={})
-    mocker.patch.object(
-        instructor.instructor_log,
-        "form_options",
-        side_effect=RuntimeError("form unavailable"),
-    )
-    rep = inst_client.get("/instructor/log_form").json
-    assert rep["options_error"] == "form unavailable"
-    assert rep["tool_areas"] == []
-    assert rep["fallback_url"].endswith("/viewform")
 
 
 def test_instructor_log_student_lookup(mocker, inst_client):

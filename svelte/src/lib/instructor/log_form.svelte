@@ -393,13 +393,7 @@
 		{#await promise}
 			<Spinner aria-label="Loading the instructor log form..." />
 		{:then}
-			{#if data?.options_error}
-				<Alert color="warning">
-					The log form couldn't be loaded ({data.options_error}). Please use the
-					<a href={data.fallback_url} target="_blank" rel="noreferrer">old Google Form</a>
-					instead, and let the Education Lead know.
-				</Alert>
-			{:else if data}
+			{#if data}
 				<p class="text-muted">
 					Logging as <strong>{data.instructor.name || data.instructor.email}</strong>
 					<small>
@@ -689,7 +683,7 @@
 				<h3 class="h5 mt-4">Instructor feedback</h3>
 				{#each data.feedback as q}
 					<fieldset class="mb-3">
-						<legend class="form-label fs-6">{q.title}</legend>
+						<legend class="form-label fs-6">{q.prompt}</legend>
 						<div class="d-flex flex-wrap gap-3">
 							{#each q.options as opt}
 								<div class="form-check">

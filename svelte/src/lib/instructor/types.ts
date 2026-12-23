@@ -151,10 +151,8 @@ export interface LogFormToolArea {
 
 export interface LogFormFeedbackQuestion {
 	key: string;
-	title: string;
+	prompt: string;
 	options: string[];
-	min: string;
-	max: string;
 	min_label: string;
 	max_label: string;
 }
@@ -168,7 +166,6 @@ export interface LogFormData {
 	session_type_defaults: { single?: string; continue?: string; wrapup?: string };
 	tool_areas: LogFormToolArea[];
 	feedback: LogFormFeedbackQuestion[];
-	options_error?: string;
 }
 
 export interface LogFormAttendee {

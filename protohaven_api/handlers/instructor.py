@@ -177,9 +177,14 @@ def _membership_status_for_attendee(attendee: Any) -> str:
     return _neon_info_for_attendee(attendee)["membership_status"]
 
 
-def _attendees_response(attendees: Any) -> list[dict[str, Any]]:
-    """Convert Eventbrite Attendee objects into JSON-friendly dicts, including
+def _attendees_response(event_id: str) -> list[dict[str, Any]]:
+    """Fetch a class' Eventbrite attendees as JSON-friendly dicts, including
     Neon membership status so instructors can vet student emails."""
+    try:
+        attendees = list(eauto.fetch_attendees(event_id))
+    except RuntimeError:
+        log.warning(f"Failed to fetch event #{event_id}")
+        attendees = []
     result = []
     for a in attendees:
         neon_info = _neon_info_for_attendee(a)
@@ -199,15 +204,6 @@ def _attendees_response(attendees: Any) -> list[dict[str, Any]]:
     return result
 
 
-def _fetch_attendees(event_id: str) -> list:
-    """Fetch Eventbrite attendees, tolerating Eventbrite failures"""
-    try:
-        return list(eauto.fetch_attendees(event_id))
-    except RuntimeError:
-        log.warning(f"Failed to fetch event #{event_id}")
-        return []
-
-
 @page.route("/instructor/class/attendees")
 @require_login_role(
     Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
@@ -217,7 +213,7 @@ def instructor_class_attendees() -> Union[Response, list[dict[str, Any]]]:
     event_id = request.args.get("id")
     if event_id is None:
         return Response("Requires URL parameter 'id'", status=400)
-    return _attendees_response(_fetch_attendees(event_id))
+    return _attendees_response(event_id)
 
 
 @page.route("/instructor/class")
@@ -1443,23 +1439,12 @@ def instructor_log_form():
         key=lambda c: c["sessions"][0]["start"] if c["sessions"] else "", reverse=True
     )
 
-    result: dict[str, Any] = {
+    return {
         "instructor": {"name": _instructor_log_name(email), "email": email},
         "classes": classes,
         "fallback_url": get_config("forms/instructor_log/base_url"),
-        "hours": [],
-        "session_types": [],
-        "tool_areas": [],
-        "feedback": [],
+        **instructor_log.form_options(),
     }
-    try:
-        result.update(instructor_log.form_options())
-    except Exception as exc:  # pylint: disable=broad-exception-caught
-        # When the form's questions can't be read the tab falls back to the old
-        # Google Form instead of submitting unvetted answers.
-        log.exception("Failed to read instructor log form options")
-        result["options_error"] = str(exc)
-    return result
 
 
 def _resolve_log_class(schedule_id: str) -> tuple[Any, Optional[Response]]:
@@ -1500,7 +1485,7 @@ def instructor_log_attendees():
         return rep
     if not c.event_id:
         return []
-    return _attendees_response(_fetch_attendees(c.event_id))
+    return _attendees_response(c.event_id)
 
 
 @page.route("/instructor/log_form/student", methods=["GET"])

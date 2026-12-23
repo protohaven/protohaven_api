@@ -1,153 +1,184 @@
-"""Schema and submission helpers for the instructor log Google Form.
+"""Validation and submission helpers for the instructor log Google Form.
 
 The instructor dashboard's "Submit Log" tab builds a class-aware form and
 submits answers to the same Google Form that instructors used to fill in by
 hand (`forms/instructor_log` in config.yaml), so downstream automation (the
 instructor hours spreadsheet, clearance automation, etc) keeps working.
 
-Choice options (tool clearances, class hours, feedback scales) are read from the
-public Google Form definition itself, so the dashboard stays in sync with the
-form whenever the Education Leads edit it. Anything we can't read from the form
-is treated as a hard error by callers - the dashboard then points instructors
-at the old form instead.
+The form's field IDs live in config.yaml and its fixed choice lists (hours,
+tool clearances, feedback scales) are hardcoded below, so submitting a log is
+a single POST to the form's formResponse endpoint - same as the other Google
+Forms we submit to.
 """
 
-import json
 import logging
 import re
-from dataclasses import dataclass, field
 from typing import Any
 
 from protohaven_api.config import get_config
 from protohaven_api.integrations import forms, neon
-from protohaven_api.integrations.data.connector import get as get_connector
 
 log = logging.getLogger("automation.classes.instructor_log")
 
-# Google Forms embed their definition in the public viewform page as JSON
-_FORM_DEF_MARKER = "var FB_PUBLIC_LOAD_DATA_ = "
+_EMAIL_RE = re.compile(r"^[^@\s,]+@[^@\s,]+\.[^@\s,]+$")
 
-# Question types used by Google Forms definitions
-_QUESTION_KINDS = {
-    0: "text",
-    1: "paragraph",
-    2: "radio",
-    3: "dropdown",
-    4: "checkbox",
-    5: "scale",
-    8: "section",  # page break
-    9: "date",
+# The form has two pages (an "Instructor Feedback" section break), so
+# submissions must declare the page history they'd have walked through.
+_PAGE_HISTORY = "0,1"
+
+# "Scheduled Class Hours" dropdown, in half-hour steps
+HOURS = (
+    "0",
+    "0.5",
+    "1",
+    "1.5",
+    "2",
+    "2.5",
+    "3",
+    "3.5",
+    "4",
+    "4.5",
+    "5",
+    "5.5",
+    "6",
+    "6.5",
+    "7",
+    "7.5",
+    "8",
+)
+
+# The 1-5 scale options shared by the feedback questions
+FEEDBACK_RATINGS = ("1", "2", "3", "4", "5")
+
+# Feedback scale questions, in the order they appear on the form
+FEEDBACK_SCALES = {
+    "confidence": {
+        "prompt": (
+            "At the end of the class, how confident do you think participants "
+            "were with the tool(s) or techniques taught?"
+        ),
+        "min_label": "Not Confident",
+        "max_label": "Very Confident",
+    },
+    "materials": {
+        "prompt": (
+            "How would you rate effectiveness of teaching materials (e.g., "
+            "handouts, slides, demonstrations)?"
+        ),
+        "min_label": "Poor",
+        "max_label": "Excellent",
+    },
+    "overall": {
+        "prompt": "Overall, how would you rate the class as a teaching experience?",
+        "min_label": "Poor",
+        "max_label": "Excellent",
+    },
 }
 
-_EMAIL_RE = re.compile(r"^[^@\s,]+@[^@\s,.]+\.[^@\s,]+$")
-
-# Scale questions from the form's optional "Instructor Feedback" section
-FEEDBACK_SCALES = ("confidence", "materials", "overall")
+# Checkbox options on the Google Form's tool clearances question, verbatim.
+# Google silently drops answers that don't exactly match an option label, so
+# these must be updated if Education Leads edit the form.
+TOOL_OPTIONS = (
+    "3D Printing - 3D: 3D Printers",
+    "CNC Plasma - CPS: CNC Plasma Cutter",
+    "CNC Router - CCR: CNC Router",
+    "Digital - CAD: Fusion 360",
+    "Digital - INK: Inkscape",
+    "Electronics - BPS: Bench Power Supply",
+    "Electronics - ERO: Reflow Oven",
+    "Electronics - FGR: Function Generator",
+    "Electronics - HAS: Hot Air Rework Station",
+    "Electronics - MCM: Micro Mill",
+    "Electronics - OSC: Oscilloscope",
+    "Finishing - LPC: Large Powder Coating Oven",
+    "Finishing - PDB: Powder Coating Booth",
+    "Finishing - SBL: Sandblaster",
+    "Finishing - SPD: Small Powder Coating Oven",
+    "Forge - BGR: Belt Grinder",
+    "Forge - FRG: Forge",
+    "Forge - FTH: Forge Torches",
+    "Forge - PHR: Power Hammer",
+    "Forge - PT: Propane Tanks",
+    "General Metal - ABG: Aluminium Bench Grinder",
+    "General Metal - GDD: Disc Grinder",
+    "General Metal - MCS: Metal Chopsaw",
+    "General Metal - MDP: Metal Drill Press",
+    "General Wood - MTR: Miter Saw",
+    "General Wood - PNL: Panel Saw",
+    "General Metal - RBP: Arbor Press",
+    "General Metal - SBG: Steel Bench Grinder",
+    "General Wood - SCS: Scroll Saw",
+    "General Metal - SHP: Shop Press",
+    "General Wood - SPS: Spindle Sander",
+    "General Wood - TB: Table Saw",
+    "General Metal - VMB: Vertical Metal Bandsaw",
+    "General Wood - WDB: Woodworking Bandsaw",
+    "General Wood - WDP: Woodshop Drill Press",
+    "General Wood - WDS: Belt and Disc Sander",
+    "Graphics - CHP: Cap Press",
+    "Graphics - DSB: Dye Sublimation Printer",
+    "Graphics - HPR: Heat Press",
+    "Graphics - VLC: Vinyl Cutter",
+    "Industrial Metal - CLD: Cold Saw",
+    "Industrial Metal - HRB: Horizontal Bandsaw",
+    "Industrial Metal - IRN: Ironworker",
+    "Jewelry - JHS: Jewelry Hand Shearer",
+    "Jewelry - JHT: Hand Tools (Jewelry)",
+    "Jewelry - KLN: Kiln",
+    "Jewelry - PKL: Pickle",
+    "Jewelry - PMC: Buffer",
+    "Jewelry - RLM: Rolling Mill",
+    "Jewelry - RTT: Rotary Tool",
+    "Jewelry - SLT: Jewelry Torch",
+    "Jewelry - TMB: Tumbler",
+    "Jewelry - USC: Ultrasonic Cleaner",
+    "Lasers - LS: Laser (Rabbit)",
+    "Lasers - TRT: Laser 3 (Trotec)",
+    "Machining - MLL: Manual Mill",
+    "Machining - MML: Manual Metal Lathe",
+    "Machining - PGM: Pantograph Mill",
+    "Machining - SRG: Surface Grinder",
+    "Machining - TMH: Tormach",
+    "Metrology - HTG: Height Gauge",
+    "Metrology - RHT: Rockwell Hardness Tester",
+    "Metrology - SFP: Surface Plate",
+    "Millwork - DRS: Drum Sander",
+    "Millwork - JNT: Jointer",
+    "Millwork - PNR: Planer",
+    "Millwork - PRT: PantoRouter",
+    "Millwork - RSB: Resaw Bandsaw",
+    "Millwork - RTB: Router Table",
+    "Millwork - TGR: Tool Grinder",
+    "Plastics - IJM: Injection Molder",
+    "Plastics - PPS: Precious Plastics Shredder",
+    "Plastics - VFM: Vacuum Former",
+    "Sheet Metal - ESR: Electric Slip Roll",
+    "Sheet Metal - HBR: Finger Brake",
+    "Sheet Metal - HNR: Hand Notcher",
+    "Sheet Metal - MSS: Metal Shrinker/Stretcher",
+    "Sheet Metal - SHR: Shear",
+    "Sheet Metal - TRP: Turret Punch",
+    "Textiles - CEM: Embroidery Machine",
+    "Textiles - ISG: Juki Serger",
+    "Textiles - ISS: Juki Straight Stitch",
+    "Textiles - IWF: Juki Walking Foot",
+    "Welding - OAT: Oxy-Acetylene Torch",
+    "Welding - MPL: Manual Plasma Cutter",
+    "Welding - MWD: MIG Welder",
+    "Welding - SPW: Spot Welder",
+    "Welding - TWD: TIG Welder",
+    "Welding - WGR: Tungsten Grinder",
+    "Wood Lathe - WLH: Wood Lathe",
+    "Tech Clearance - MAB: Maintenance (Basics)",
+    "Tech Clearance - MGT: Maintenance (Gas Tanks)",
+    "Tech Clearance - MLO: Maintenance (Laser Optics)",
+    "Tech Clearance - RTO: Tech Orientation",
+    "Tech Clearance - RDS: Tech Digital Systems",
+)
 
 
 class InvalidSubmission(ValueError):
     """Raised when an instructor log submission is missing or malformed"""
-
-
-@dataclass
-class Question:  # pylint: disable=too-many-instance-attributes
-    """A question on the instructor log Google Form"""
-
-    entry: str
-    title: str
-    kind: str
-    options: list[str] = field(default_factory=list)
-    required: bool = False
-    scale_labels: list[str] = field(default_factory=list)
-
-
-_schema_cache: dict[str, Any] | None = None
-
-
-def clear_cache():
-    """Drop the cached form definition (used by tests)"""
-    global _schema_cache  # pylint: disable=global-statement
-    _schema_cache = None
-
-
-def _fetch_form_page(url: str) -> str:
-    """Fetch the public viewform page for the instructor log form"""
-    rep = get_connector().google_form_submit(url, params={})
-    html = getattr(rep, "text", None)
-    if not html:
-        raise RuntimeError(f"Failed to fetch instructor log form from {url}")
-    return html
-
-
-def _form_definition(html: str) -> list:
-    """Return the raw question items from a Google Form page"""
-    idx = html.find(_FORM_DEF_MARKER)
-    if idx == -1:
-        raise RuntimeError("Instructor log form definition not found in page")
-    try:
-        data, _ = json.JSONDecoder().raw_decode(html[idx + len(_FORM_DEF_MARKER) :])
-        return data[1][1]
-    except (ValueError, IndexError, TypeError) as exc:
-        raise RuntimeError("Malformed instructor log form definition") from exc
-
-
-def parse_form_definition(html: str) -> list[Question]:
-    """Extract the questions from a Google Form's embedded definition JSON"""
-    result = []
-    for item in _form_definition(html):
-        kind = _QUESTION_KINDS.get(item[3])
-        if not kind:
-            continue
-        if kind == "section":
-            # Page break; counted by `count_form_pages` instead
-            continue
-        try:
-            spec = item[4][0]
-        except (IndexError, TypeError):
-            continue
-        result.append(
-            Question(
-                entry=f"entry.{spec[0]}",
-                title=item[1] or "",
-                kind=kind,
-                options=[o[0] for o in (spec[1] or [])],
-                required=bool(spec[2]) if len(spec) > 2 else False,
-                scale_labels=list(spec[3] or []) if kind == "scale" else [],
-            )
-        )
-    return result
-
-
-def count_form_pages(html: str) -> int:
-    """Return the number of pages in a Google Form (1 + its page breaks)"""
-    items = _form_definition(html)
-    return 1 + sum(1 for item in items if len(item) > 3 and item[3] == 8)
-
-
-def _get_schema() -> dict[str, Any]:
-    """Fetch (and cache) the log form's questions and page count"""
-    global _schema_cache  # pylint: disable=global-statement
-    if _schema_cache is None:
-        html = _fetch_form_page(get_config("forms/instructor_log/base_url"))
-        questions = {q.entry: q for q in parse_form_definition(html)}
-        _schema_cache = {
-            "questions": {
-                name: questions[entry]
-                for name, entry in get_config("forms/instructor_log/keys").items()
-                if entry in questions
-            },
-            "pages": count_form_pages(html),
-        }
-    return _schema_cache
-
-
-def get_form_questions() -> dict[str, Question]:
-    """Return instructor log form questions keyed by config.yaml field name.
-
-    Results are cached for the lifetime of the process; the form rarely changes
-    and every call otherwise requires downloading the form's HTML.
-    """
-    return _get_schema()["questions"]
 
 
 def split_tool_label(label: str) -> tuple[str, str, str]:
@@ -166,11 +197,8 @@ def split_tool_label(label: str) -> tuple[str, str, str]:
 
 def tool_areas() -> list[dict[str, Any]]:
     """Tool clearance checkbox options, grouped by shop area"""
-    question = get_form_questions().get("tool_codes")
-    if not question:
-        return []
     groups: dict[str, list[dict[str, str]]] = {}
-    for label in question.options:
+    for label in TOOL_OPTIONS:
         area, code, name = split_tool_label(label)
         groups.setdefault(area, []).append(
             {"value": label, "code": code, "name": name or label}
@@ -184,48 +212,39 @@ def tool_areas() -> list[dict[str, Any]]:
     ]
 
 
-def form_options() -> dict[str, Any]:
-    """Fetch the options and questions the log form UI needs"""
-    questions = get_form_questions()
+def _session_types() -> list[str]:
+    """The "was this the last session?" radio options, in form order"""
     values = get_config("forms/instructor_log/values")
-    hours = questions.get("hours")
-    session_types = questions.get("session_type")
-    feedback = []
-    for key in FEEDBACK_SCALES:
-        question = questions.get(key)
-        if not question:
-            continue
-        feedback.append(
-            {
-                "key": key,
-                "title": question.title,
-                "options": question.options or ["1", "2", "3", "4", "5"],
-                "min": question.options[0] if question.options else "1",
-                "max": question.options[-1] if question.options else "5",
-                "min_label": (
-                    question.scale_labels[0] if len(question.scale_labels) > 0 else ""
-                ),
-                "max_label": (
-                    question.scale_labels[1] if len(question.scale_labels) > 1 else ""
-                ),
-            }
-        )
+    return [
+        values["single_session"],
+        values["multi_session_continue"],
+        values["multi_session_wrapup"],
+    ]
+
+
+def form_options() -> dict[str, Any]:
+    """Return the options and questions the log form UI needs"""
+    values = get_config("forms/instructor_log/values")
     return {
-        "hours": hours.options if hours else [],
-        "session_types": session_types.options if session_types else [],
+        "hours": list(HOURS),
+        "session_types": _session_types(),
         "session_type_defaults": {
-            "single": values.get("single_session"),
-            "continue": values.get("multi_session_continue"),
-            "wrapup": values.get("multi_session_wrapup"),
+            "single": values["single_session"],
+            "continue": values["multi_session_continue"],
+            "wrapup": values["multi_session_wrapup"],
         },
         "tool_areas": tool_areas(),
-        "feedback": feedback,
+        "feedback": [
+            {
+                "key": key,
+                "prompt": spec["prompt"],
+                "options": list(FEEDBACK_RATINGS),
+                "min_label": spec["min_label"],
+                "max_label": spec["max_label"],
+            }
+            for key, spec in FEEDBACK_SCALES.items()
+        ],
     }
-
-
-def form_pages() -> int:
-    """Number of pages in the instructor log form"""
-    return _get_schema()["pages"]
 
 
 def suggest_student_emails(email: str, top_n: int = 5) -> list[dict[str, Any]]:
@@ -311,79 +330,64 @@ def _req_str(data: dict, key: str, label: str) -> str:
     return value
 
 
-def _hours_value(data: dict, allowed: list[str]) -> str:
+def _hours_value(data: dict) -> str:
     """Round the submitted hours to the closest option the form accepts"""
-    raw = data.get("hours")
     try:
-        hours = float(raw)
+        hours = float(data.get("hours"))
     except (TypeError, ValueError) as exc:
         raise InvalidSubmission("Class hours must be a number") from exc
     hours = min(max(hours, 0), 8)
     hours = round(hours * 2) / 2
     formatted = str(int(hours)) if float(hours).is_integer() else f"{hours:.1f}"
-    if allowed and formatted not in allowed:
+    if formatted not in HOURS:
         raise InvalidSubmission(f"Unsupported class hours value: {formatted}")
     return formatted
 
 
-def _class_fields(data: dict[str, Any], questions: dict[str, Question]) -> dict:
+def _class_fields(data: dict[str, Any]) -> dict:
     """Validate the class name, date, hours and session type of a log"""
     class_name = _req_str(data, "class_name", "Class name")
     date = _req_str(data, "date", "Class date")[0:10]
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
         raise InvalidSubmission("Class date must be formatted YYYY-MM-DD")
-    hours = _hours_value(
-        data, questions["hours"].options if "hours" in questions else []
-    )
 
     session_type = str(data.get("session_type") or "").strip()
     if not session_type:
         session_type = get_config("forms/instructor_log/values")["single_session"]
-    session_types = (
-        questions["session_type"].options if "session_type" in questions else []
-    )
-    if session_types and session_type not in session_types:
+    if session_type not in _session_types():
         raise InvalidSubmission(f"Unknown session type: {session_type}")
     return {
         "class_name": class_name,
         "date": date,
-        "hours": hours,
+        "hours": _hours_value(data),
         "session_type": session_type,
     }
 
 
-def _tool_fields(data: dict[str, Any], questions: dict[str, Question]) -> list[str]:
+def _tool_fields(data: dict[str, Any]) -> list[str]:
     """Validate tool clearances against the options on the Google Form"""
     tools = [str(t) for t in (data.get("tools") or [])]
-    if "tool_codes" not in questions:
-        if tools:
-            log.warning("Instructor log form has no tool clearance options; dropping")
-        return []
-    allowed = set(questions["tool_codes"].options)
-    unknown = [t for t in tools if t not in allowed]
+    unknown = [t for t in tools if t not in TOOL_OPTIONS]
     if unknown:
         log.warning(f"Dropping unrecognized tool clearances: {unknown}")
-    return [t for t in tools if t in allowed]
+    return [t for t in tools if t in TOOL_OPTIONS]
 
 
-def _feedback_fields(
-    data: dict[str, Any], questions: dict[str, Question]
-) -> dict[str, str]:
+def _feedback_fields(data: dict[str, Any]) -> dict[str, str]:
     """Validate the optional instructor feedback ratings and comments"""
     feedback = data.get("feedback") or {}
     result: dict[str, str] = {}
     for key in FEEDBACK_SCALES:
-        if key not in questions:
-            continue
         value = feedback.get(key) if isinstance(feedback, dict) else None
         if value in (None, ""):
             continue
-        options = questions[key].options or ["1", "2", "3", "4", "5"]
         try:
             chosen = str(int(value))
         except (TypeError, ValueError) as exc:
             raise InvalidSubmission(f"Invalid feedback rating for {key}") from exc
-        if chosen not in options:
+        if (
+            chosen not in FEEDBACK_RATINGS
+        ):  # pylint: disable=unsupported-membership-test
             raise InvalidSubmission(f"Invalid feedback rating for {key}: {chosen}")
         result[key] = chosen
     comments = str((feedback or {}).get("comments") or "").strip()
@@ -401,8 +405,7 @@ def build_form_data(
     non-fatal warnings for the instructor.
     """
     values = get_config("forms/instructor_log/values")
-    questions = get_form_questions()
-    class_fields = _class_fields(data, questions)
+    class_fields = _class_fields(data)
 
     pass_emails = _norm_emails(data.get("pass_emails"), "Students who passed")
     fail_emails = _norm_emails(data.get("fail_emails"), "Students who did not pass")
@@ -417,11 +420,11 @@ def build_form_data(
         "pass_emails": ", ".join(pass_emails) or "N/A",
         "fail_emails": ", ".join(fail_emails) or "N/A",
         "event_id": str(event_id or "UNKNOWN"),
-        "tool_codes": _tool_fields(data, questions) or None,
+        "tool_codes": _tool_fields(data) or None,
     }
     if data.get("volunteer"):
         result["volunteer"] = values["volunteer_yes"]
-    result.update(_feedback_fields(data, questions))
+    result.update(_feedback_fields(data))
 
     warnings = []
     for email in pass_emails + fail_emails:
@@ -440,18 +443,11 @@ def submit_log(
     form_data, warnings = build_form_data(
         data, instructor_name, instructor_email, event_id
     )
-    extra = {}
-    pages = form_pages()
-    if pages > 1:
-        # Mirror the form's own multi-page submissions, which include every page
-        # the respondent walked through.
-        extra["pageHistory"] = ",".join(str(i) for i in range(pages))
-    rep = forms.submit_google_form("instructor_log", form_data, extra_params=extra)
-    status = getattr(rep, "status_code", None)
-    if isinstance(status, int) and status >= 400:
-        raise RuntimeError(f"Google Form submission failed with status {status}")
-    log.info(
-        f"Submitted instructor log for {instructor_email} "
-        f"({form_data['class_name']}, event {form_data['event_id']})"
+    rep = forms.submit_google_form(
+        "instructor_log", form_data, extra_params={"pageHistory": _PAGE_HISTORY}
     )
+    if getattr(rep, "status_code", 200) >= 400:
+        raise RuntimeError(
+            f"Google Form rejected the submission (HTTP {rep.status_code})"
+        )
     return {"success": True, "warnings": warnings}
