@@ -168,6 +168,45 @@ describe('instructor log form', () => {
 		cy.contains('td', 'new@example.com').should('be.visible');
 	});
 
+	it('adds the typed student when Enter is pressed', () => {
+		mountLogForm(logFormData, (q) => ({
+			query: q,
+			is_email: q.includes('@'),
+			email: q,
+			found: true,
+			name: 'New Student',
+			membership_status: 'active'
+		}));
+		cy.wait('@logForm');
+
+		// Enter in the student box does the same as clicking Add
+		cy.get('input#log-student-search').type('new@example.com{enter}');
+		cy.contains('td', 'new@example.com').should('be.visible');
+		cy.contains('td', 'new@example.com').parent().should('contain', 'New Student');
+		cy.get('input#log-student-search').should('have.value', '');
+
+		// A name search isn't an address, so Enter leaves it in the box
+		cy.get('input#log-student-search').type('Nia{enter}');
+		cy.wait('@lookup');
+		cy.get('input#log-student-search').should('have.value', 'Nia');
+		cy.get('[data-testid="log-students"] tbody tr')
+			.filter(':has(button:contains("Passed"))')
+			.should('have.length', 1);
+	});
+
+	it('does not add the same student twice by pressing Enter', () => {
+		mountLogForm();
+		cy.wait('@logForm');
+
+		cy.get('input#log-student-search').type('new@example.com{enter}');
+		cy.contains('td', 'new@example.com').should('be.visible');
+		cy.get('input#log-student-search').type('new@example.com{enter}');
+		cy.get('[data-testid="student-error"]').should(
+			'contain',
+			'new@example.com is already in the list.'
+		);
+	});
+
 	it('suggests close Neon email matches when no account is found', () => {
 		mountLogForm(logFormData, (email) =>
 			email === 'jane.doe@exmple.com'
@@ -215,11 +254,24 @@ describe('instructor log form', () => {
 		// Everyone is marked as having passed, so submitting without confirming
 		// it is refused rather than silently accepted
 		cy.contains('label', 'Confirm all students passed').should('be.visible');
+		// Not highlighted until the instructor tries to submit without it
+		cy.get('[data-testid="all-passed-wrap"]').should('not.have.class', 'all-passed-missing');
+
 		cy.contains('button', 'Submit Log').click();
 		cy.contains('Please confirm that all students passed before submitting.').should('be.visible');
 		cy.get('@submit.all').should('have.length', 0);
 
+		// The checkbox is highlighted in warning yellow so it's obvious which
+		// control the error refers to
+		cy.get('[data-testid="all-passed-wrap"]')
+			.should('have.class', 'all-passed-missing')
+			.and(($el) => {
+				expect(window.getComputedStyle($el[0]).backgroundColor).to.not.equal('rgba(0, 0, 0, 0)');
+			});
+
+		// Ticking it clears the highlight
 		cy.get('input#log-all-passed').check();
+		cy.get('[data-testid="all-passed-wrap"]').should('not.have.class', 'all-passed-missing');
 		cy.contains('button', 'Submit Log').click();
 		cy.wait('@submit')
 			.its('request.body')
@@ -276,6 +328,26 @@ describe('instructor log form', () => {
 				expect(body.feedback.overall).to.equal(undefined);
 			});
 		cy.contains('new@example.com has no Neon account').should('be.visible');
+		// The warning toast stays up twice as long as the usual 5 second toast
+		cy.wait(6000);
+		cy.contains('new@example.com has no Neon account').should('be.visible');
+	});
+
+	it('hides a plain "log submitted" toast after the usual 5 seconds', () => {
+		cy.intercept('POST', '**/instructor/log_form*', {
+			body: { success: true, warnings: [] }
+		}).as('submit');
+		mountLogForm();
+		cy.wait('@logForm');
+
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@attendees');
+		cy.get('input#log-all-passed').check();
+		cy.contains('button', 'Submit Log').click();
+		cy.wait('@submit');
+		cy.contains('Thanks! Your class log has been submitted.').should('be.visible');
+		cy.wait(6000);
+		cy.contains('Thanks! Your class log has been submitted.').should('not.exist');
 	});
 
 	it('vetting is debounced and matched by name while typing', () => {
@@ -495,6 +567,17 @@ describe('instructor log form', () => {
 				.should('have.attr', 'href')
 				.and('equal', 'https://discord.com/channels/791673872529358869/1329811588068282430');
 			cy.contains('Education Lead').should('not.exist');
+		});
+		// The error itself stands out; the bug-report hint is secondary to it
+		cy.get('.alert .fw-semibold').should('have.text', 'Please select the class you taught.');
+		cy.get('.alert [data-testid="bug-report-hint"]').should('have.class', 'small');
+		cy.get('.alert [data-testid="bug-report-hint"]').should(($el) => {
+			expect(parseFloat(window.getComputedStyle($el[0]).fontSize)).to.be.lessThan(
+				parseFloat(
+					window.getComputedStyle($el[0].parentElement.querySelector('.fw-semibold')).fontSize
+				)
+			);
+			expect(parseFloat(window.getComputedStyle($el[0]).opacity)).to.be.lessThan(1);
 		});
 	});
 

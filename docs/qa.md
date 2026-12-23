@@ -127,9 +127,16 @@ If they require a production environment to test, add them to `qa/`.
     that clearances won't apply until they create an account
   - Submit Log tab: when every listed student passed, Submit Log refuses the
     submission with "Please confirm that all students passed before
-    submitting." until "Confirm all students passed" is checked; marking
-    anyone as not-passed removes the requirement. The checkbox is marked with
-    a red asterisk while it applies
+    submitting." until "Confirm all students passed" is checked, and that
+    checkbox is highlighted in yellow when it does; marking anyone as
+    not-passed removes the requirement. The checkbox is marked with a red
+    asterisk while it applies
+  - Submit Log tab: a submitted log's toast lists any students with no Neon
+    account and stays up twice as long (10s) as the plain "log submitted"
+    toast, and the bug-report hint under a validation error is smaller and
+    faded so the error itself stands out
+  - Submit Log tab: pressing Enter in the student box adds the typed email,
+    the same as clicking "Add"
   - Submit Log tab: the same student can't be listed twice - adding an email
     that's already in the list (in any capitalization) is refused with
     "already in the list", a roster that repeats an email is collapsed, a
@@ -158,7 +165,9 @@ If they require a production environment to test, add them to `qa/`.
     config
   - Submit Log tab: submission appears in Logged Hours (and the Google Form
     response sheet) with instructor name/email, hours, students, clearances and
-    feedback; the Neon event ID is never shown in the UI
+    feedback; students with a Neon account are listed by name
+    ("Eve Johnson (eve@example.com)") in the passed / did-not-pass fields, and
+    the Neon event ID is never shown in the UI
   - Submit Log tab: the "old Google Form" link is available both normally and
     when the log form fails to load
 - https://api.protohaven.org/edu_lead

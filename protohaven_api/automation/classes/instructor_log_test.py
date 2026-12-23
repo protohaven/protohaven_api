@@ -339,6 +339,33 @@ def test_build_form_data_all_passed_confirmation_only_when_all_pass(cfg, mocker)
     assert got["pass_emails"] == "N/A"
 
 
+def test_build_form_data_names_known_students(cfg, mocker):
+    """Students with a Neon account are listed by name, not just by email"""
+    mocker.patch.object(
+        il,
+        "lookup_student",
+        side_effect=lambda email: (
+            {"found": True, "name": "Eve Johnson"}
+            if email == "htzw5d3d@sample.com"
+            else {"found": False}
+        ),
+    )
+    got, warnings = il.build_form_data(
+        _data(
+            pass_emails=["a@b.com", "htzw5d3d@sample.com"],
+            fail_emails=["nope@example.com"],
+        ),
+        "Jane Doe",
+        "jane@example.com",
+    )
+    assert got["pass_emails"] == "a@b.com, Eve Johnson (htzw5d3d@sample.com)"
+    assert got["fail_emails"] == "nope@example.com"
+    # Students with no Neon account are still warned about
+    assert len(warnings) == 2
+    assert "a@b.com" in warnings[0]
+    assert "nope@example.com" in warnings[1]
+
+
 def test_build_form_data_email_string_and_warnings(cfg, mocker):
     """Comma-separated emails are parsed and unknown students raise warnings"""
     mocker.patch.object(

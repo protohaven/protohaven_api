@@ -214,6 +214,30 @@ def _norm_emails(value: Any, field_name: str) -> list[str]:
     return result
 
 
+def _label_students(emails: list[str], warnings: list[str]) -> str:
+    """Name each student in a pass/fail list, e.g. `Eve Johnson (eve@example.com)`.
+
+    Logs are read by people as well as by the automation, and a bare email
+    address tells the Education Lead much less than a name. Emails with no
+    Neon account are listed on their own and warned about, since clearances
+    won't be applied to them.
+    """
+    labels = []
+    for email in emails:
+        info = lookup_student(email)
+        if not info["found"]:
+            warnings.append(
+                f"No Neon account found for {email}; clearances won't be applied to them "
+                "unless they create a Neon account later"
+            )
+            labels.append(email)
+        elif info.get("name"):
+            labels.append(f"{info['name']} ({email})")
+        else:
+            labels.append(email)
+    return ", ".join(labels)
+
+
 def _req_str(data: dict, key: str, label: str) -> str:
     value = str(data.get(key) or "").strip()
     if not value:
@@ -320,12 +344,13 @@ def build_form_data(
             "Please confirm that all students passed before submitting"
         )
 
+    warnings: list[str] = []
     result: dict[str, Any] = {
         "email": instructor_email,
         "instructor": instructor_name,
         **class_fields,
-        "pass_emails": ", ".join(pass_emails) or "N/A",
-        "fail_emails": ", ".join(fail_emails) or "N/A",
+        "pass_emails": _label_students(pass_emails, warnings) or "N/A",
+        "fail_emails": _label_students(fail_emails, warnings) or "N/A",
         "event_id": str(event_id or "UNKNOWN"),
         "tool_codes": _tool_fields(data) or None,
     }
@@ -333,13 +358,6 @@ def build_form_data(
         result["volunteer"] = values["volunteer_yes"]
     result.update(_feedback_fields(data))
 
-    warnings = []
-    for email in pass_emails + fail_emails:
-        if not lookup_student(email)["found"]:
-            warnings.append(
-                f"No Neon account found for {email}; clearances won't be applied to them "
-                "unless they create a Neon account later"
-            )
     return result, warnings
 
 

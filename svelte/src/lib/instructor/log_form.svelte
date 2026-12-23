@@ -50,6 +50,9 @@
 
 	let students: LogFormStudent[] = [];
 	let all_passed_confirmed = false;
+	/// Set when Submit Log was clicked without confirming, so the checkbox can
+	/// be highlighted in the validation error's yellow.
+	let all_passed_missing = false;
 	/// What the instructor has typed in the "add a student" box; may be an email
 	/// address or a name to search Neon accounts by.
 	let manual_query = '';
@@ -118,6 +121,10 @@
 	}
 
 	$: selected_class = data?.classes.find((c) => c.schedule_id === class_id) || null;
+	/// How long the submission toast stays up; warnings get twice as long
+	const TOAST_MS = 5000;
+	let toast_delay = TOAST_MS;
+
 	/// Where to report problems with this form
 	const DISCORD_HELP_URL = 'https://discord.com/channels/791673872529358869/1329811588068282430';
 
@@ -126,6 +133,11 @@
 		'https://docs.google.com/forms/d/e/1FAIpQLScX3HbZJ1-Fm_XPufidvleu6iLWvMCASZ4rc8rPYcwu_G33gg/viewform';
 	$: fallback_url = selected_class?.prefill || data?.fallback_url || FALLBACK_FORM_URL;
 	$: needs_all_passed_confirm = students.length > 0 && !students.some((s) => s.mark === 'fail');
+
+	// The highlight goes away as soon as it's no longer the problem
+	$: if (all_passed_confirmed || !needs_all_passed_confirm) {
+		all_passed_missing = false;
+	}
 
 	function closest_hour_option(value: number): string {
 		if (!data || data.hours.length === 0) {
@@ -301,6 +313,15 @@
 			return;
 		}
 		lookup_timer = setTimeout(() => lookup(q), LOOKUP_DEBOUNCE_MS);
+	}
+
+	/// Enter adds the typed email, the same as clicking "Add", so a student can
+	/// be entered without reaching for the mouse.
+	function on_student_keydown(e: KeyboardEvent) {
+		if (e.key === 'Enter' && can_add_manual) {
+			e.preventDefault();
+			add_student();
+		}
 	}
 
 	/// Blurring looks the address up right away rather than waiting out the
@@ -634,20 +655,22 @@
 			return;
 		}
 		if (needs_all_passed_confirm && !all_passed_confirmed) {
+			all_passed_missing = true;
 			submit_error = 'Please confirm that all students passed before submitting.';
 			return;
 		}
 		submitting = true;
 		post('/instructor/log_form?email=' + encodeURIComponent(email), build_payload())
 			.then((res: { success: boolean; warnings?: string[] }) => {
+				const warnings = res.warnings || [];
 				toast_msg = {
-					color: res.warnings && res.warnings.length ? 'warning' : 'success',
+					color: warnings.length ? 'warning' : 'success',
 					title: 'Log submitted',
-					msg:
-						res.warnings && res.warnings.length
-							? res.warnings.join(' ')
-							: 'Thanks! Your class log has been submitted.'
+					msg: warnings.length ? warnings.join(' ') : 'Thanks! Your class log has been submitted.'
 				};
+				// Warnings (e.g. students with no Neon account, whose clearances
+				// won't apply) are worth reading twice, so they stay up longer
+				toast_delay = warnings.length ? TOAST_MS * 2 : TOAST_MS;
 				// Refresh so the "already logged" markers update
 				return fetch_data().then(() => {
 					if (class_id) {
@@ -888,6 +911,7 @@
 										bind:value={manual_query}
 										on:input={on_student_input}
 										on:blur={on_student_blur}
+										on:keydown={on_student_keydown}
 									/>
 								</td>
 								<td colspan="2">
@@ -966,18 +990,24 @@
 					</table>
 
 					{#if needs_all_passed_confirm}
-						<div class="form-check mb-3">
-							<input
-								class="form-check-input"
-								type="checkbox"
-								id="log-all-passed"
-								aria-required="true"
-								bind:checked={all_passed_confirmed}
-							/>
-							<label class="form-check-label" for="log-all-passed">
-								<span class="text-danger" aria-hidden="true">*</span> Confirm all students passed
-								<span class="text-muted small">(required unless someone did not pass)</span>
-							</label>
+						<div
+							class="all-passed-wrap mb-3"
+							class:all-passed-missing={all_passed_missing}
+							data-testid="all-passed-wrap"
+						>
+							<div class="form-check">
+								<input
+									class="form-check-input"
+									type="checkbox"
+									id="log-all-passed"
+									aria-required="true"
+									bind:checked={all_passed_confirmed}
+								/>
+								<label class="form-check-label" for="log-all-passed">
+									<span class="text-danger" aria-hidden="true">*</span> Confirm all students passed
+									<span class="text-muted small">(required unless someone did not pass)</span>
+								</label>
+							</div>
 						</div>
 					{/if}
 				</section>
@@ -1083,13 +1113,14 @@
 
 				{#if submit_error}
 					<Alert color="danger">
-						{submit_error}
-						<br />
-						If you think there's a bug, use the
-						<a href={fallback_url} target="_blank" rel="noreferrer">old Google Form</a> and
-						<a href={DISCORD_HELP_URL} target="_blank" rel="noreferrer"
-							>reach out on the #software-bugs-and-feature-requests channel on Discord</a
-						> to let us know what went wrong.
+						<div class="fw-semibold">{submit_error}</div>
+						<div class="small opacity-75 mt-1" data-testid="bug-report-hint">
+							If you think there's a bug, use the
+							<a href={fallback_url} target="_blank" rel="noreferrer">old Google Form</a> and
+							<a href={DISCORD_HELP_URL} target="_blank" rel="noreferrer"
+								>reach out on the #software-bugs-and-feature-requests channel on Discord</a
+							> to let us know what went wrong.
+						</div>
 					</Alert>
 				{/if}
 
@@ -1119,6 +1150,7 @@
 	class="me-1"
 	style="z-index: 10000; position:fixed; bottom: 2vh; right: 2vh;"
 	autohide
+	delay={toast_delay}
 	isOpen={toast_msg !== null}
 	on:close={() => (toast_msg = null)}
 	aria-live="polite"
@@ -1141,6 +1173,19 @@
 		border-bottom: 2px solid var(--bs-border-color, #dee2e6);
 		margin-bottom: 0.75rem;
 		padding-bottom: 0.35rem;
+	}
+
+	/* Highlighted in warning yellow when Submit Log was clicked without
+	   confirming, so it's obvious which control the error refers to. */
+	.all-passed-wrap {
+		border-left: 4px solid transparent;
+		border-radius: 0.375rem;
+		padding: 0.25rem 0.5rem;
+	}
+
+	.all-passed-missing {
+		background-color: var(--bs-warning-bg-subtle, #fff3cd);
+		border-left-color: var(--bs-warning, #ffc107);
 	}
 
 	/* Clearances are a long list; keep them in a scrollbox so the rest of the
