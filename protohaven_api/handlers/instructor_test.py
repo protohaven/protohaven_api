@@ -1506,3 +1506,295 @@ def test_instructor_wiki_docs_impersonation(mocker, inst_client):
 def test_instructor_wiki_docs_requires_login(client):
     """Logged out requests are rejected"""
     assert client.get("/instructor/wiki_docs").status_code in (401, 302)
+
+
+def _log_form_class(
+    mocker,
+    schedule_id="rec1",
+    name="Woodworking Basics",
+    event_id="EVT1",
+    email="foo@bar.com",
+    start=None,
+    volunteer=True,
+    clearances=None,
+):
+    """Build a fake ScheduledClass for log form tests"""
+    start = start or d(-1, 10)
+    end = start + datetime.timedelta(hours=3)
+    c = mocker.MagicMock(
+        schedule_id=schedule_id,
+        event_id=event_id,
+        instructor_email=email,
+        instructor_id="999",
+        sessions=[(start, end)],
+        start_time=start,
+        end_time=end,
+        volunteer=volunteer,
+        clearances=clearances if clearances is not None else ["SBL"],
+    )
+    c.name = name
+    c.prefill_form.return_value = "https://forms.example/prefill"
+    return c
+
+
+LOG_FORM_OPTIONS = {
+    "hours": ["0", "3"],
+    "session_types": ["Nope, just a single session class"],
+    "tool_areas": [
+        {
+            "area": "Welding",
+            "options": [
+                {
+                    "value": "Welding - TWD: TIG Welder",
+                    "code": "TWD",
+                    "name": "TIG Welder",
+                }
+            ],
+        }
+    ],
+    "feedback": [
+        {
+            "key": "confidence",
+            "title": "How confident were participants?",
+            "min": "1",
+            "max": "5",
+            "min_label": "Not Confident",
+            "max_label": "Very Confident",
+        }
+    ],
+}
+
+
+def test_instructor_log_form(mocker, inst_client):
+    """The log tab gets classes, options and instructor details, but no Neon ID"""
+    mocker.patch.object(
+        instructor,
+        "get_dashboard_schedule_sorted",
+        return_value=[_log_form_class(mocker)],
+    )
+    mocker.patch.object(
+        instructor,
+        "_submissions_by_event",
+        return_value={"EVT1": [d(-1, 12)]},
+    )
+    mocker.patch.object(
+        instructor.instructor_log, "form_options", return_value=LOG_FORM_OPTIONS
+    )
+
+    response = inst_client.get("/instructor/log_form")
+    assert response.status_code == 200
+    rep = response.json
+    assert rep["instructor"] == {"name": "First Last", "email": "foo@bar.com"}
+    assert rep["fallback_url"].endswith("/viewform")
+    assert rep["hours"] == LOG_FORM_OPTIONS["hours"]
+    assert rep["tool_areas"] == LOG_FORM_OPTIONS["tool_areas"]
+    assert rep["feedback"] == LOG_FORM_OPTIONS["feedback"]
+    assert "options_error" not in rep
+
+    (cls,) = rep["classes"]  # pylint: disable=unbalanced-tuple-unpacking
+    assert cls["schedule_id"] == "rec1"
+    assert cls["name"] == "Woodworking Basics"
+    assert cls["clearances"] == ["SBL"]
+    assert cls["volunteer"] is True
+    assert cls["sessions"] == [
+        {
+            "start": d(-1, 10).isoformat(),
+            "end": (d(-1, 10) + datetime.timedelta(hours=3)).isoformat(),
+            "hours": 3.0,
+        }
+    ]
+    assert cls["logged"] == [d(-1, 12).isoformat()]
+    assert cls["prefill"] == "https://forms.example/prefill"
+    # The internal Neon event ID shouldn't be exposed to instructors
+    assert "event_id" not in cls
+    assert "EVT1" not in json.dumps(rep)
+
+
+def test_instructor_log_form_skips_unposted_and_future_classes(mocker, inst_client):
+    """Only classes that have run and were posted to Eventbrite can be logged"""
+    mocker.patch.object(
+        instructor,
+        "get_dashboard_schedule_sorted",
+        return_value=[
+            _log_form_class(mocker, schedule_id="unposted", event_id=None),
+            _log_form_class(
+                mocker,
+                schedule_id="future",
+                start=instructor.tznow() + datetime.timedelta(days=1),
+            ),
+            _log_form_class(mocker, schedule_id="ok", event_id="EVT2"),
+        ],
+    )
+    mocker.patch.object(instructor, "_submissions_by_event", return_value={})
+    mocker.patch.object(
+        instructor.instructor_log, "form_options", return_value=LOG_FORM_OPTIONS
+    )
+    rep = inst_client.get("/instructor/log_form").json
+    assert [c["schedule_id"] for c in rep["classes"]] == ["ok"]
+
+
+def test_instructor_log_form_options_error(mocker, inst_client):
+    """If the Google Form can't be read the tab still loads and reports the error"""
+    mocker.patch.object(instructor, "get_dashboard_schedule_sorted", return_value=[])
+    mocker.patch.object(instructor, "_submissions_by_event", return_value={})
+    mocker.patch.object(
+        instructor.instructor_log,
+        "form_options",
+        side_effect=RuntimeError("form unavailable"),
+    )
+    rep = inst_client.get("/instructor/log_form").json
+    assert rep["options_error"] == "form unavailable"
+    assert rep["tool_areas"] == []
+    assert rep["fallback_url"].endswith("/viewform")
+
+
+def test_instructor_log_student_lookup(mocker, inst_client):
+    """Student emails can be vetted against Neon before submitting a log"""
+    mocker.patch.object(
+        instructor.instructor_log,
+        "lookup_student",
+        return_value={"email": "s@example.com", "found": True, "name": "Student"},
+    )
+    response = inst_client.get("/instructor/log_form/student?email=s@example.com")
+    assert response.status_code == 200
+    assert response.json["name"] == "Student"
+    assert inst_client.get("/instructor/log_form/student").status_code == 400
+
+
+def test_submit_instructor_log(mocker, inst_client):
+    """Submissions resolve the Neon event ID server-side and forward to Google"""
+    mocker.patch.object(
+        instructor.airtable,
+        "get_scheduled_class",
+        return_value=_log_form_class(mocker, schedule_id="rec1", event_id="EVT1"),
+    )
+    submit = mocker.patch.object(
+        instructor.instructor_log,
+        "submit_log",
+        return_value={"success": True, "warnings": []},
+    )
+    response = inst_client.post(
+        "/instructor/log_form",
+        json={
+            "schedule_id": "rec1",
+            "class_name": "Woodworking Basics",
+            "date": "2025-01-05",
+            "hours": 3,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json == {"success": True, "warnings": []}
+    args = submit.call_args.args
+    assert args[0]["class_name"] == "Woodworking Basics"
+    assert args[1] == "First Last"
+    assert args[2] == "foo@bar.com"
+    assert args[3] == "EVT1"
+
+
+def test_instructor_log_attendees(mocker, inst_client):
+    """Attendees are looked up by schedule ID with Neon vetting, no event ID needed"""
+    mocker.patch.object(
+        instructor.airtable,
+        "get_scheduled_class",
+        return_value=_log_form_class(mocker, schedule_id="rec1", event_id="EVT1"),
+    )
+    attendee = mocker.MagicMock(
+        email="s@example.com",
+        user_id=1,
+        fname="Stu",
+        valid=True,
+        registration_status="SUCCEEDED",
+        registration_date="2025-01-01",
+    )
+    attendee.name = "Stu Dent"
+    mocker.patch.object(instructor.eauto, "fetch_attendees", return_value=[attendee])
+    mocker.patch.object(
+        instructor.neon,
+        "cached_get",
+        return_value={
+            "1": mocker.MagicMock(account_current_membership_status="Active")
+        },
+    )
+    response = inst_client.get("/instructor/log_form/attendees?schedule_id=rec1")
+    assert response.status_code == 200
+    (rep,) = response.json
+    assert rep["email"] == "s@example.com"
+    assert rep["name"] == "Stu Dent"
+    assert rep["membership_status"] == "active"
+
+    # Unposted classes have no attendees to fetch
+    mocker.patch.object(
+        instructor.airtable,
+        "get_scheduled_class",
+        return_value=_log_form_class(mocker, event_id=None),
+    )
+    assert inst_client.get("/instructor/log_form/attendees?schedule_id=rec1").json == []
+
+    assert inst_client.get("/instructor/log_form/attendees").status_code == 400
+
+
+def test_instructor_log_attendees_other_class(mocker, inst_client):
+    """Instructors can't read attendees of someone else's class"""
+    mocker.patch.object(
+        instructor.airtable,
+        "get_scheduled_class",
+        return_value=_log_form_class(mocker, email="other@bar.com"),
+    )
+    response = inst_client.get("/instructor/log_form/attendees?schedule_id=rec1")
+    assert response.status_code == 403
+
+
+def test_submit_instructor_log_without_class(mocker, inst_client):
+    """Private instruction / ad-hoc logs have no scheduled class or event ID"""
+    submit = mocker.patch.object(
+        instructor.instructor_log,
+        "submit_log",
+        return_value={"success": True, "warnings": []},
+    )
+    response = inst_client.post(
+        "/instructor/log_form",
+        json={"class_name": "Private Instruction", "date": "2025-01-05", "hours": 1},
+    )
+    assert response.status_code == 200
+    assert submit.call_args.args[3] is None
+
+
+def test_submit_instructor_log_other_class(mocker, inst_client):
+    """Instructors can't log hours against someone else's class"""
+    mocker.patch.object(
+        instructor.airtable,
+        "get_scheduled_class",
+        return_value=_log_form_class(mocker, email="other@bar.com"),
+    )
+    response = inst_client.post("/instructor/log_form", json={"schedule_id": "rec1"})
+    assert response.status_code == 403
+
+
+def test_submit_instructor_log_missing_class(mocker, inst_client):
+    """Unknown schedule IDs are rejected"""
+    mocker.patch.object(
+        instructor.airtable, "get_scheduled_class", side_effect=RuntimeError("nope")
+    )
+    response = inst_client.post("/instructor/log_form", json={"schedule_id": "rec1"})
+    assert response.status_code == 404
+
+
+def test_submit_instructor_log_invalid(mocker, inst_client):
+    """Validation errors and Google Form failures are reported to the UI"""
+    mocker.patch.object(
+        instructor.instructor_log,
+        "submit_log",
+        side_effect=instructor.instructor_log.InvalidSubmission(
+            "Class name is required"
+        ),
+    )
+    response = inst_client.post("/instructor/log_form", json={})
+    assert response.status_code == 400
+    assert "Class name is required" in response.data.decode("utf8")
+
+    mocker.patch.object(
+        instructor.instructor_log, "submit_log", side_effect=RuntimeError("google down")
+    )
+    response = inst_client.post("/instructor/log_form", json={})
+    assert response.status_code == 500
+    assert "google down" in response.data.decode("utf8")

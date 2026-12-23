@@ -8,11 +8,11 @@ import traceback
 import urllib.parse
 from collections import defaultdict
 from dataclasses import asdict, dataclass
-from functools import lru_cache
 from typing import Any, Iterable
 
 from dateutil import parser as dateparser
 
+from protohaven_api.automation.classes import instructor_log
 from protohaven_api.config import get_config, safe_parse_datetime, tz, tznow
 from protohaven_api.integrations.airtable_base import (
     _apply_fields_param,
@@ -254,14 +254,22 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
 
     def prefill_form(self, pass_emails: list[str], session_idx: int = 0):
         """Return prefilled instructor log submission form"""
-        individual = get_instructor_log_tool_codes()
-        clearance_codes = []
-        tool_codes = []
-        for c in self.clearances:
-            if c in individual:
-                tool_codes.append(c)
-            else:
-                clearance_codes.append(c)
+        # Clearances are prefilled using the option labels on the Google Form
+        # itself (e.g. "Welding - TWD: TIG Welder"); if the form can't be read
+        # we simply leave the tool checkboxes unselected.
+        try:
+            by_code = {
+                o["code"].upper(): o["value"]
+                for a in instructor_log.tool_areas()
+                for o in a["options"]
+                if o.get("code")
+            }
+        except Exception as e:  # pylint: disable=broad-except
+            log.warning(f"Unable to read instructor log form tool options: {e}")
+            by_code = {}
+        tool_codes = [
+            by_code[c.upper()] for c in self.clearances if c.upper() in by_code
+        ]
 
         # Get form configuration
         form_base = get_config("forms/instructor_log/base_url")
@@ -279,22 +287,25 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
         )
         result += f"&{form_keys['class_name']}={urllib.parse.quote(self.name)}"
         if self.volunteer:
-            result += f"&{form_keys['volunteer']}={form_values['volunteer_yes']}"
-        result += f"&{form_keys['session_type']}={form_values['single_session']}"
+            result += (
+                f"&{form_keys['volunteer']}="
+                f"{urllib.parse.quote(form_values['volunteer_yes'])}"
+            )
+        if self.days > 1:
+            session_type = (
+                form_values["multi_session_wrapup"]
+                if session_idx >= self.days - 1
+                else form_values["multi_session_continue"]
+            )
+        else:
+            session_type = form_values["single_session"]
+        result += f"&{form_keys['session_type']}={urllib.parse.quote(session_type)}"
         result += (
             f"&{form_keys['pass_emails']}={urllib.parse.quote(', '.join(pass_emails))}"
         )
-        for cc in clearance_codes:
-            result += f"&{form_keys['clearance_codes']}={cc}"
-        tool_usage_value = (
-            form_values["tool_usage_yes"]
-            if len(tool_codes) > 0
-            else form_values["tool_usage_no"]
-        )
-        result += f"&{form_keys['tool_usage']}={tool_usage_value}"
         result += f"&{form_keys['event_id']}={self.event_id or 'UNKNOWN'}"
         for tc in tool_codes:
-            result += f"&{form_keys['tool_codes']}={tc}"
+            result += f"&{form_keys['tool_codes']}={urllib.parse.quote(tc)}"
         return result
 
     @property
@@ -583,13 +594,6 @@ def log_comms(tag, to, subject, status):
     )
     if status != 200:
         raise RuntimeError(content)
-
-
-@lru_cache(maxsize=1)
-def get_instructor_log_tool_codes():
-    """Fetch tool codes used in the instructor log form"""
-    codes = get_all_records("class_automation", "clearance_codes")
-    return tuple(c["fields"]["Form Name"] for c in codes)
 
 
 def _tool_code(v) -> str | None:

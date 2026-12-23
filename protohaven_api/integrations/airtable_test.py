@@ -7,6 +7,7 @@ from collections import namedtuple
 
 import pytest
 
+from protohaven_api.automation.classes import instructor_log
 from protohaven_api.config import safe_parse_datetime, tz
 from protohaven_api.integrations import airtable as a
 from protohaven_api.integrations import airtable_base as ab
@@ -602,9 +603,24 @@ def test_scheduled_class_end_time_neon_id_as_response(mocker):
 
 
 def test_prefill_form(mocker):
-    """prefill_form builds instructor log URL for tool and non-tool clearances"""
+    """prefill_form builds an instructor log URL with form tool option labels"""
     sc = _scheduled_class()
-    mocker.patch.object(a, "get_instructor_log_tool_codes", return_value=("SBL",))
+    mocker.patch.object(
+        instructor_log,
+        "tool_areas",
+        return_value=[
+            {
+                "area": "Welding",
+                "options": [
+                    {
+                        "value": "Welding - SBL: Soldering",
+                        "code": "SBL",
+                        "name": "Soldering",
+                    }
+                ],
+            }
+        ],
+    )
     mocker.patch.object(
         a,
         "get_config",
@@ -618,16 +634,12 @@ def test_prefill_form(mocker):
                 "volunteer": "vol",
                 "session_type": "session",
                 "pass_emails": "pass",
-                "clearance_codes": "cc",
-                "tool_usage": "tu",
                 "event_id": "evt",
                 "tool_codes": "tc",
             },
             "forms/instructor_log/values": {
                 "volunteer_yes": "Y",
                 "single_session": "S",
-                "tool_usage_yes": "TY",
-                "tool_usage_no": "TN",
             },
         }[k],
     )
@@ -636,9 +648,40 @@ def test_prefill_form(mocker):
     assert "date=" + d(6).strftime("%Y-%m-%d") in got
     assert "hours=3" in got
     assert "vol=Y" in got
-    assert "cc=NonToolClearance" in got
-    assert "tu=TY" in got
-    assert "tc=SBL" in got
+    assert "tc=Welding%20-%20SBL%3A%20Soldering" in got
+
+
+def test_prefill_form_without_form_options(mocker):
+    """Unknown tool clearances are skipped when the Google Form can't be read"""
+    sc = _scheduled_class()
+    mocker.patch.object(
+        instructor_log, "tool_areas", side_effect=RuntimeError("no form")
+    )
+    mocker.patch.object(
+        a,
+        "get_config",
+        side_effect=lambda k: {
+            "forms/instructor_log/base_url": "https://forms.example/log",
+            "forms/instructor_log/keys": {
+                "instructor": "instr",
+                "date": "date",
+                "hours": "hours",
+                "class_name": "class",
+                "volunteer": "vol",
+                "session_type": "session",
+                "pass_emails": "pass",
+                "event_id": "evt",
+                "tool_codes": "tc",
+            },
+            "forms/instructor_log/values": {
+                "volunteer_yes": "Y",
+                "single_session": "S",
+            },
+        }[k],
+    )
+    got = sc.prefill_form(["a@example.com"])
+    assert "instr=Jane%20Doe" in got
+    assert "tc=" not in got
 
 
 def test_get_class_automation_schedule_raw(mocker):
@@ -884,16 +927,6 @@ def test_log_comms_success_and_error(mocker):
     insert.return_value = (500, "boom")
     with pytest.raises(RuntimeError, match="boom"):
         a.log_comms("n1", "a@x.com", "Subject", "sent")
-
-
-def test_get_instructor_log_tool_codes(mocker):
-    """Tool codes for instructor log forms are cached as a tuple"""
-    a.get_instructor_log_tool_codes.cache_clear()
-    mocker.patch.object(
-        a, "get_all_records", return_value=[{"fields": {"Form Name": "SBL"}}]
-    )
-    assert a.get_instructor_log_tool_codes() == ("SBL",)
-    a.get_instructor_log_tool_codes.cache_clear()
 
 
 def test_get_clearance_codes(mocker):

@@ -105,6 +105,18 @@ If they require a production environment to test, add them to `qa/`.
   - Can switch between volunteer and paid state for class
   - Log submission button works; log form is correctly populated (especially
     clearances)
+  - Submit Log tab: selecting a class prefills name/date/hours/session type,
+    preselects the class clearances, and lists the class roster with Neon
+    membership badges
+  - Submit Log tab: marking a student "Did not pass" sends them in the
+    did-not-pass field; adding a student email vets it against Neon
+  - Submit Log tab: tool clearances are grouped by area and Select all / Clear
+    selects an entire area; search filters options
+  - Submit Log tab: submission appears in Logged Hours (and the Google Form
+    response sheet) with instructor name/email, hours, students, clearances and
+    feedback; the Neon event ID is never shown in the UI
+  - Submit Log tab: the "old Google Form" link is available both normally and
+    when the log form fails to load
 - https://api.protohaven.org/edu_lead
   - Admin Console button shown on instructor dashboard for education leads and
     other admin roles.

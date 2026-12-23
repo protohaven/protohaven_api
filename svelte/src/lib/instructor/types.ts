@@ -121,3 +121,77 @@ export interface WikiDocState {
 	total_issues?: number;
 	approvals_url?: string;
 }
+
+export interface LogFormSession {
+	start: string;
+	end: string;
+	hours: number;
+}
+
+export interface LogFormClass {
+	schedule_id: string;
+	name: string;
+	sessions: LogFormSession[];
+	clearances: string[];
+	volunteer: boolean;
+	logged: string[];
+	prefill?: string;
+}
+
+export interface LogFormToolOption {
+	value: string;
+	code: string;
+	name: string;
+}
+
+export interface LogFormToolArea {
+	area: string;
+	options: LogFormToolOption[];
+}
+
+export interface LogFormFeedbackQuestion {
+	key: string;
+	title: string;
+	options: string[];
+	min: string;
+	max: string;
+	min_label: string;
+	max_label: string;
+}
+
+export interface LogFormData {
+	instructor: { name: string; email: string };
+	classes: LogFormClass[];
+	fallback_url: string;
+	hours: string[];
+	session_types: string[];
+	session_type_defaults: { single?: string; continue?: string; wrapup?: string };
+	tool_areas: LogFormToolArea[];
+	feedback: LogFormFeedbackQuestion[];
+	options_error?: string;
+}
+
+export interface LogFormAttendee {
+	name?: string;
+	email: string;
+	registration_status?: string;
+	membership_status?: string;
+	roles?: string[];
+}
+
+export interface StudentLookup {
+	email: string;
+	found: boolean;
+	name?: string;
+	membership_status?: string;
+	roles?: string[];
+	error?: string;
+}
+
+export interface LogFormStudent {
+	email: string;
+	name?: string;
+	membership_status?: string;
+	mark: 'pass' | 'fail';
+	attendee: boolean;
+}

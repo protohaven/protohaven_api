@@ -36,6 +36,18 @@ function mountInstructorPage(
 		body: { schedule: [] }
 	}).as('classDetails');
 	cy.intercept('GET', '**/instructor/wiki_docs*', { body: wikiDocs }).as('wikiDocs');
+	cy.intercept('GET', '**/instructor/log_form?*', {
+		body: {
+			instructor: { name: 'Ada Lovelace', email: 'ada@example.com' },
+			fallback_url: 'https://docs.google.com/forms/d/e/abc/viewform',
+			hours: ['1', '2'],
+			session_types: ['Nope, just a single session class'],
+			session_type_defaults: { single: 'Nope, just a single session class' },
+			tool_areas: [],
+			feedback: [],
+			classes: []
+		}
+	}).as('logForm');
 	cy.intercept('GET', '**/instructor/private_instruction*', {
 		body: {
 			options: [
@@ -170,6 +182,15 @@ describe('instructor dashboard', () => {
 		mountInstructorPage({ email: 'ada@example.com' }, []);
 		cy.wait('@wikiDocs');
 		cy.get('.wiki-docs-callout').should('not.exist');
+	});
+
+	it('shows the instructor log form tab', () => {
+		mountInstructorPage({ email: 'ada@example.com' }, []);
+
+		cy.contains('a', 'Submit Log').click();
+		cy.wait('@logForm');
+		cy.contains('Submit Class Log').should('be.visible');
+		cy.contains('Logging as').should('contain', 'Ada Lovelace');
 	});
 
 	it('shows a standalone link to submit a private instruction log', () => {

@@ -15,6 +15,7 @@
 		Spinner
 	} from '@sveltestrap/sveltestrap';
 	import ClassDetails from '$lib/instructor/class_details.svelte';
+	import LogForm from '$lib/instructor/log_form.svelte';
 	import LoggedHours from '$lib/instructor/logged_hours.svelte';
 	import Profile from '$lib/instructor/profile.svelte';
 	import Scheduler from '$lib/instructor/scheduler.svelte';
@@ -61,6 +62,7 @@
 		classes: 'Classes',
 		profile: 'Profile',
 		private_instruction: 'Private Instruction',
+		log_form: 'Submit Log',
 		logged_hours: 'Logged Hours'
 	};
 
@@ -203,6 +205,7 @@
 	<NavItem
 		><NavLink href="#private_instruction" on:click={on_tab}>Private Instruction</NavLink></NavItem
 	>
+	<NavItem><NavLink href="#log_form" on:click={on_tab}>Submit Log</NavLink></NavItem>
 	<NavItem><NavLink href="#logged_hours" on:click={on_tab}>Logged Hours</NavLink></NavItem>
 </Nav>
 {#await promise}
@@ -244,6 +247,11 @@
 				<!-- Private Instruction Tab -->
 				{#if activeTab === 'private_instruction'}
 					<PrivateInstruction email={p.email ?? ''} />
+				{/if}
+
+				<!-- Submit Log Tab -->
+				{#if activeTab === 'log_form'}
+					<LogForm email={p.email ?? ''} />
 				{/if}
 
 				<!-- Logged Hours Tab -->
