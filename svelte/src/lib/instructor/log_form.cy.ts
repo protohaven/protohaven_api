@@ -883,4 +883,99 @@ describe('instructor log form', () => {
 		cy.wait('@submit');
 		cy.contains('Please add at least one student.').should('not.exist');
 	});
+	it('keeps entered edits in the browser until the log is submitted', () => {
+		mountLogForm();
+		cy.wait('@logForm');
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@attendees');
+		cy.get('input#tool-MWD').check();
+		cy.get('input#fb-confidence-4').click().should('be.checked');
+		cy.get('#log-comments').type('Great class, bring more clamps');
+		cy.contains('button', 'Did not pass').click();
+
+		// Reload: the page comes back with the half-finished log on it
+		mountLogForm();
+		cy.wait('@logForm');
+		cy.get('select#log-class').should('have.value', 'rec1');
+		cy.get('input#tool-MWD').should('be.checked');
+		cy.get('input#fb-confidence-4').should('be.checked');
+		cy.get('#log-comments').should('have.value', 'Great class, bring more clamps');
+		cy.contains('td', 'stu@example.com').should('be.visible');
+		cy.contains('button', 'Did not pass').should('have.attr', 'aria-pressed', 'true');
+	});
+
+	it('starts from a blank log once the log is submitted', () => {
+		cy.intercept('POST', '**/instructor/log_form*', {
+			body: { success: true, warnings: [] }
+		}).as('submit');
+		mountLogForm();
+		cy.wait('@logForm');
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@attendees');
+		cy.get('#log-comments').type('All good');
+		cy.get('input#log-all-passed').check();
+		cy.contains('button', 'Submit Log').click();
+		cy.wait('@submit');
+
+		cy.get('select#log-class').should('have.value', '');
+		cy.get('#log-comments').should('have.value', '');
+		cy.contains('td', 'stu@example.com').should('not.exist');
+
+		// Nothing left over to restore on the next visit
+		cy.window().then((win) => {
+			expect(win.localStorage.getItem('log_form_draft:ada@example.com')).to.be.null;
+		});
+	});
+
+	it('ignores a draft that is too old to be useful', () => {
+		cy.window().then((win) => {
+			win.localStorage.setItem(
+				'log_form_draft:ada@example.com',
+				JSON.stringify({
+					class_id: 'rec1',
+					class_name: 'Woodworking Basics',
+					date: '2025-01-08',
+					hours: '3',
+					session_type: '',
+					volunteer: false,
+					students: [],
+					all_passed_confirmed: false,
+					selected_tools: [],
+					feedback: {},
+					comments: 'stale draft',
+					saved: Date.now() - 8 * 24 * 60 * 60 * 1000
+				})
+			);
+		});
+		mountLogForm();
+		cy.wait('@logForm');
+		cy.get('select#log-class').should('have.value', '');
+		cy.get('#log-comments').should('have.value', '');
+	});
+
+	it("does not show one instructor another's draft", () => {
+		cy.window().then((win) => {
+			win.localStorage.setItem(
+				'log_form_draft:ada@example.com',
+				JSON.stringify({
+					class_id: 'rec1',
+					class_name: 'Woodworking Basics',
+					date: '2025-01-08',
+					hours: '3',
+					session_type: '',
+					volunteer: false,
+					students: [],
+					all_passed_confirmed: false,
+					selected_tools: [],
+					feedback: {},
+					comments: 'ada was here',
+					saved: Date.now()
+				})
+			);
+		});
+		mountLogForm(logFormData, null, { email: 'grace@example.com' });
+		cy.wait('@logForm');
+		cy.get('select#log-class').should('have.value', '');
+		cy.get('#log-comments').should('have.value', '');
+	});
 });

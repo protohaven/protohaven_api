@@ -170,6 +170,11 @@ If they require a production environment to test, add them to `qa/`.
     feedback; students with a Neon account are listed by name
     ("Eve Johnson (eve@example.com)") in the passed / did-not-pass fields, and
     the Neon event ID is never shown in the UI
+  - Submit Log tab: a part-filled log survives a page reload (browser cache,
+    kept per instructor email, dropped after a week) - class, students and
+    results, clearances, feedback and comments all come back; submitting the
+    log clears it and leaves the form blank for the next one; opening the tab
+    from a class' Actions menu still prefills that class rather than the draft
   - Submit Log tab: the "old Google Form" link is available both normally and
     when the log form fails to load
 - https://api.protohaven.org/edu_lead

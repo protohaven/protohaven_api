@@ -72,6 +72,33 @@
 	let submit_error: string | null = null;
 	let toast_msg: ToastMessage | null = null;
 
+	/// Unsent log entries, as kept in the browser between visits
+	interface LogFormDraft {
+		class_id: string;
+		session_idx: number;
+		class_name: string;
+		date: string;
+		hours: string;
+		session_type: string;
+		volunteer: boolean;
+		students: LogFormStudent[];
+		all_passed_confirmed: boolean;
+		selected_tools: string[];
+		feedback: Record<string, string>;
+		comments: string;
+	}
+
+	/// Drafts are per instructor, so a shared browser doesn't hand one
+	/// instructor's half-filled log to the next
+	const DRAFT_KEY = 'log_form_draft:' + (email || '').toLowerCase();
+	/// A week-old draft is stale: the class has likely been logged another way
+	const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+	/// Set once the form has its data, so a draft is never saved over with the
+	/// empty form shown while it loads
+	let draft_ready = false;
+	/// Class asked for from the Classes tab, until the log is submitted
+	let preselect: string | null = schedule_id;
+
 	/// Format a date as YYYY-MM-DD (what <input type="date"> requires) in the
 	/// shop's timezone. `toLocaleDateString('en-CA')` would be shorter, but
 	/// browsers without full locale data return a US-ordered string instead,
@@ -543,29 +570,131 @@
 			: selected_tools.filter((v) => !values.includes(v));
 	}
 
+	/// Whether a draft holds anything worth restoring; a blank form clears the
+	/// stored draft rather than leaving an empty one behind
+	function draft_has_content(d: LogFormDraft): boolean {
+		return Boolean(
+			d.class_id ||
+				d.class_name ||
+				d.students.length ||
+				d.selected_tools.length ||
+				d.comments ||
+				Object.values(d.feedback || {}).some((v) => v)
+		);
+	}
+
+	function save_draft(d: LogFormDraft) {
+		try {
+			if (!draft_has_content(d)) {
+				localStorage.removeItem(DRAFT_KEY);
+				return;
+			}
+			localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...d, saved: Date.now() }));
+		} catch (e) {
+			console.warn('Failed to cache the log form draft', e);
+		}
+	}
+
+	function load_draft(): LogFormDraft | null {
+		try {
+			const raw = localStorage.getItem(DRAFT_KEY);
+			if (!raw) {
+				return null;
+			}
+			const { saved, ...draft } = JSON.parse(raw);
+			if (typeof saved === 'number' && Date.now() - saved > DRAFT_MAX_AGE_MS) {
+				localStorage.removeItem(DRAFT_KEY);
+				return null;
+			}
+			return draft as LogFormDraft;
+		} catch (e) {
+			console.warn('Failed to read the cached log form draft', e);
+			return null;
+		}
+	}
+
+	/// Put an unsent log back on screen after a reload. A class picked from the
+	/// Classes tab wins over whichever class the draft was for.
+	function restore_draft() {
+		const draft = load_draft();
+		if (!draft || (preselect && draft.class_id !== preselect)) {
+			return;
+		}
+		class_id = draft.class_id || '';
+		session_idx = Number(draft.session_idx) || 0;
+		class_name = draft.class_name || '';
+		date = draft.date || date;
+		hours = draft.hours || hours;
+		session_type = draft.session_type || session_type;
+		volunteer = Boolean(draft.volunteer);
+		students = (draft.students || []).filter((s) => s?.email);
+		all_passed_confirmed = Boolean(draft.all_passed_confirmed);
+		selected_tools = draft.selected_tools || [];
+		feedback = draft.feedback || {};
+		comments = draft.comments || '';
+	}
+
+	// Cache every change, so a reload (or a trip to another tab) doesn't lose a
+	// half-filled log
+	$: if (draft_ready) {
+		save_draft({
+			class_id,
+			session_idx,
+			class_name,
+			date,
+			hours,
+			session_type,
+			volunteer,
+			students,
+			all_passed_confirmed,
+			selected_tools,
+			feedback,
+			comments
+		});
+	}
+
 	function fetch_data(): Promise<LogFormData> {
 		// The class being logged is echoed back in the list when it's outside the
 		// usual log window (e.g. opened from the Classes tab), so ask for it
-		const wanted = class_id || schedule_id;
+		const wanted = class_id || preselect;
 		const url =
 			'/instructor/log_form?email=' +
 			encodeURIComponent(email) +
 			(wanted ? '&schedule_id=' + encodeURIComponent(wanted) : '');
 		return get(url).then((result: LogFormData) => {
 			data = result;
-			if (class_id) {
+			const ids = result.classes.map((c) => c.schedule_id);
+			if (class_id && ids.includes(class_id)) {
+				// An unsent log restored from the browser: keep it as it was
+				draft_ready = true;
 				return result;
 			}
-			if (schedule_id && result.classes.some((c) => c.schedule_id === schedule_id)) {
+			if (preselect && ids.includes(preselect)) {
 				// Opened from a class' Actions menu: fill this log in for it
-				class_id = schedule_id;
+				class_id = preselect;
 				on_class_change();
 			} else {
+				class_id = '';
 				blank_form();
 			}
+			draft_ready = true;
 			return result;
 		});
 	}
+
+	/// Start over for the next log; a blank form has no draft content, so this
+	/// also clears the browser's copy of the submitted one
+	function reset_form() {
+		class_id = '';
+		preselect = null;
+		all_passed_confirmed = false;
+		feedback = {};
+		comments = '';
+		clear_student_search();
+		blank_form();
+	}
+
+	restore_draft();
 
 	onMount(() => {
 		promise = fetch_data();
@@ -633,12 +762,10 @@
 				// Warnings (e.g. students with no Neon account, whose clearances
 				// won't apply) are worth reading twice, so they stay up longer
 				toast_delay = warnings.length ? TOAST_MS * 2 : TOAST_MS;
+				// Submitted: start over, which drops the cached draft too
+				reset_form();
 				// Refresh so the "already logged" markers update
-				return fetch_data().then(() => {
-					if (class_id) {
-						on_class_change();
-					}
-				});
+				return fetch_data();
 			})
 			.catch((e) => {
 				submit_error = `${e.message || e}`;
