@@ -1094,11 +1094,7 @@
 				{/if}
 
 				<div class="d-flex align-items-center gap-2">
-					<Button
-						color="primary"
-						on:click={submit}
-						disabled={submitting || (needs_all_passed_confirm && !all_passed_confirmed)}
-					>
+					<Button color="primary" on:click={submit} disabled={submitting}>
 						{#if submitting}
 							<Spinner size="sm" aria-label="Submitting..." />
 							Submitting...

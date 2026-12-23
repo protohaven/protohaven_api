@@ -212,13 +212,14 @@ describe('instructor log form', () => {
 		cy.get('select#log-class').select('rec1');
 		cy.wait('@attendees');
 
-		// Everyone is marked as having passed, so the form can't be submitted
-		// until the instructor confirms it
+		// Everyone is marked as having passed, so submitting without confirming
+		// it is refused rather than silently accepted
 		cy.contains('label', 'Confirm all students passed').should('be.visible');
-		cy.contains('button', 'Submit Log').should('be.disabled');
+		cy.contains('button', 'Submit Log').click();
+		cy.contains('Please confirm that all students passed before submitting.').should('be.visible');
+		cy.get('@submit.all').should('have.length', 0);
 
 		cy.get('input#log-all-passed').check();
-		cy.contains('button', 'Submit Log').should('not.be.disabled');
 		cy.contains('button', 'Submit Log').click();
 		cy.wait('@submit')
 			.its('request.body')

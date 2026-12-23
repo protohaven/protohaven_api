@@ -125,10 +125,11 @@ If they require a production environment to test, add them to `qa/`.
     replaces the address and shows the account's real membership status
   - Submit Log tab: guests without a Neon account are accepted with a notice
     that clearances won't apply until they create an account
-  - Submit Log tab: when every listed student passed, Submit is disabled until
-    "Confirm all students passed" is checked; marking anyone as not-passed
-    removes the requirement. The checkbox is marked with a red asterisk while
-    it applies
+  - Submit Log tab: when every listed student passed, Submit Log refuses the
+    submission with "Please confirm that all students passed before
+    submitting." until "Confirm all students passed" is checked; marking
+    anyone as not-passed removes the requirement. The checkbox is marked with
+    a red asterisk while it applies
   - Submit Log tab: the same student can't be listed twice - adding an email
     that's already in the list (in any capitalization) is refused with
     "already in the list", a roster that repeats an email is collapsed, a
