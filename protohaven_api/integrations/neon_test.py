@@ -222,6 +222,11 @@ def test_find_account_matches(mocker):
         "jane.doe@example.com"
     ]
     assert c.find_account_matches("jane doe")[0]["name"] == "Jane Doe"
+    # Partial names match the whole account, e.g. while still typing
+    assert [m["email"] for m in c.find_account_matches("Jane")] == [
+        "jane.doe@example.com"
+    ]
+    assert [m["email"] for m in c.find_account_matches("Bob")] == ["bob@protohaven.org"]
     # Nothing similar enough, or an empty search
     assert c.find_account_matches("nobody@nowhere.net") == []
     assert c.find_account_matches("") == []

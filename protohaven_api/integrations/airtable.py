@@ -599,33 +599,90 @@ def _tool_code(v) -> str | None:
     return code or None
 
 
+def _as_list(v) -> list[str]:
+    """Normalize an Airtable/NocoDB list, lookup or link field into strings.
+
+    Lookup fields come back as lists of display values, or (through some
+    NocoDB endpoints) as a JSON-encoded or comma-separated string.
+    """
+    if v is None:
+        return []
+    if isinstance(v, str):
+        text = v.strip()
+        if text.startswith("["):
+            try:
+                v = json.loads(text)
+            except ValueError:
+                return [text] if text else []
+        else:
+            return [a.strip() for a in text.split(",") if a.strip()]
+    if isinstance(v, dict):
+        v = [v]
+    if not isinstance(v, list):
+        return []
+    return [str(a).strip() for a in v if str(a).strip()]
+
+
 def _first_area(v) -> str | None:
     """Return the first area from Airtable/NocoDB tool area field formats."""
-    if isinstance(v, str):
-        areas = [a.strip() for a in v.split(",") if a.strip()]
-    elif isinstance(v, list):
-        areas = [str(a).strip() for a in v if str(a).strip()]
-    else:
-        areas = []
+    areas = _as_list(v)
     return areas[0] if areas else None
 
 
 def _tool_areas_by_code() -> dict[str, str]:
-    """Map short clearance code to the first shop area of its tools.
+    """Map a clearance code to the shop area of the tool that carries it.
 
     Tools are coded per-machine (e.g. `SBL1`, `SBL2`) while clearance codes
     are the shared prefix (`SBL`), so codes are shortened with
-    `clearance_short` before matching.
+    `clearance_short` before matching. Tools may also link to the clearance
+    they require directly; that link is preferred when it's present.
     """
     result = {}
     for row in get_tools():
-        fields = row["fields"]
-        code = clearance_short(fields.get("Tool Code") or fields.get("Tool_Code"))
-        if not code:
+        fields = row.get("fields") or {}
+        area = _first_area(fields.get("Name (from Shop Area)"))
+        if not area:
             continue
-        area = _first_area(fields.get("Name (from Shop Area)") or fields.get("Areas"))
-        if area and code not in result:
-            result[code] = area
+        codes = [
+            clearance_short(c)
+            for c in _as_list(fields.get("Clearance Code (from Clearance Required)"))
+        ] or [clearance_short(fields.get("Tool Code"))]
+        for code in codes:
+            if code and code not in result:
+                result[code] = area
+    return result
+
+
+def _class_areas_by_code() -> dict[str, str]:
+    """Map a clearance code to the area of the classes that grant it.
+
+    Clearance Codes rows don't record an area, so it comes from the class
+    templates that award the clearance (their Area), which is also what the
+    instructor dashboard groups classes by.
+    """
+    result = {}
+    for row in get_all_records("class_automation", "classes"):
+        fields = row.get("fields") or {}
+        area = _first_area(fields.get("Name (from Area)"))
+        if not area:
+            continue
+        for clearance in _as_list(fields.get("Form Name (from Clearance)")):
+            code = clearance_short(clearance)
+            if code and code not in result:
+                result[code] = area
+    return result
+
+
+def _clearance_areas_by_code() -> dict[str, str]:
+    """Map every clearance code to the area it belongs to, from the DB.
+
+    Classes are the most complete source (a clearance is taught by a class in
+    a given area), with the shop area of the tools carrying a clearance used
+    to fill in anything no class teaches.
+    """
+    result = _class_areas_by_code()
+    for code, area in _tool_areas_by_code().items():
+        result.setdefault(code, area)
     return result
 
 
@@ -635,21 +692,16 @@ TOOL_OPTIONS_TTL_SEC = 600
 _tool_options_cache = TTLCache(TOOL_OPTIONS_TTL_SEC)
 
 
-def _area_label(area: str, code: str = "") -> str:
-    """Map a clearance's shop area to the wording used on the Google Form.
+FORM_AREA_OTHER = "Other"
 
-    The Google Form's tool checkboxes are labelled `<area> - <Form Name>` (e.g.
-    `General Wood - MTR: Miter Saw`), and the shop area names in the Tools &
-    Equipment base don't always match the form's wording, so
-    `forms/instructor_log/tool_area_labels` in config.yaml renames them.
-    Clearances that aren't tied to a tool (e.g. Tech Orientation) have no shop
-    area at all; `tool_area_by_code` assigns one so they can still be grouped.
+
+def _area_label(area: str) -> str:
+    """Area a clearance is grouped under, from the database alone.
+
+    Clearances that no class grants and no tool requires have no area to group
+    them by, and land in "Other".
     """
-    if not area:
-        by_code = get_config("forms/instructor_log/tool_area_by_code") or {}
-        return by_code.get(code.upper()) or "Other"
-    labels = get_config("forms/instructor_log/tool_area_labels") or {}
-    return labels.get(area) or area
+    return (area or "").strip() or FORM_AREA_OTHER
 
 
 def _parse_clearance(row: dict[str, Any]) -> dict[str, str] | None:
@@ -665,10 +717,10 @@ def _parse_clearance(row: dict[str, Any]) -> dict[str, str] | None:
         return None
     code = str(row.get("code") or "").strip().upper()
     if " - " in form_name:
-        # Rows that already spell out the Google Form's area prefix verbatim
+        # Rows that already spell out the area prefix verbatim
         area, _, form_name = form_name.partition(" - ")
     else:
-        area = _area_label(str(row.get("area") or "").strip(), code)
+        area = _area_label(str(row.get("area") or ""))
     area = area.strip()
     prefixed_code, _, name = form_name.partition(":")
     return {
@@ -743,7 +795,7 @@ def get_clearance_codes() -> list[dict[str, Any]]:
     selected record IDs are written to the linked Private Instruction field on
     their Instructor Capabilities record.
     """
-    areas = _tool_areas_by_code()
+    areas = _clearance_areas_by_code()
     result = []
     for row in get_all_records("class_automation", "clearance_codes"):
         fields = row["fields"]

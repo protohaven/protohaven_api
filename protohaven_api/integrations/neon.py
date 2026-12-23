@@ -728,13 +728,14 @@ class AccountCache(WarmDict):
         """Index cached accounts by the text they can be searched on.
 
         Returns `(candidates, names)`: `candidates` holds an
-        `(email, processed_text)` pair per searchable field, so an account with
-        both a name and an email appears twice; `names` maps email to name.
+        `(email, processed_text, is_email)` triple per searchable field, so an
+        account with both a name and an email appears twice; `names` maps email
+        to name.
         """
         with self.mu:
             emails = list(self.fuzzy.keys())
         names: dict[str, str | None] = {}
-        candidates: list[tuple[str, str]] = []
+        candidates: list[tuple[str, str, bool]] = []
         for email in emails:
             accounts = super().get(email) or {}
             name = next(
@@ -746,10 +747,10 @@ class AccountCache(WarmDict):
                 None,
             )
             names[email] = name
-            for text in (email, name):
+            for text, is_email in ((email, True), (name, False)):
                 processed = rapidfuzz.utils.default_process(text or "")
                 if processed:
-                    candidates.append((email, processed))
+                    candidates.append((email, processed, is_email))
         return candidates, names
 
     def find_account_matches(
@@ -764,32 +765,24 @@ class AccountCache(WarmDict):
         needle = rapidfuzz.utils.default_process(search_string or "")
         if not needle:
             return []
-        # rapidfuzz scores the text of each choice and hands back its index; an
-        # account that matches on both name and email is deduplicated below.
         candidates, names = self._match_candidates()
-        found = set()
-        result = []
-        for _, score, idx in rapidfuzz.process.extract(
-            needle,
-            [c[1] for c in candidates],
-            scorer=rapidfuzz.fuzz.ratio,
-            score_cutoff=score_cutoff,
-            limit=top_n * 2,  # accounts can match on both name and email
-        ):
-            email = candidates[idx][0]
-            if email in found:
-                continue
-            found.add(email)
-            result.append(
-                {
-                    "email": email,
-                    "name": names.get(email),
-                    "score": round(score),
-                }
+        best: dict[str, float] = {}
+        for email, text, is_email in candidates:
+            # Emails are compared as whole strings so that a typo is corrected
+            # but unrelated addresses aren't suggested; names are scored with
+            # WRatio so part of a name ("Eve") finds the whole account
+            # ("Eve Johnson") while the instructor is still typing.
+            score = (
+                rapidfuzz.fuzz.ratio(needle, text)
+                if is_email
+                else rapidfuzz.fuzz.WRatio(needle, text)
             )
-            if len(result) >= top_n:
-                break
-        return result
+            if score >= score_cutoff and score > best.get(email, -1):
+                best[email] = score
+        return [
+            {"email": email, "name": names.get(email), "score": round(score)}
+            for email, score in sorted(best.items(), key=lambda kv: -kv[1])[:top_n]
+        ]
 
     def find_best_match(self, search_string, top_n=10, score_cutoff=65):
         """Deduplicates find_best_match_internal"""

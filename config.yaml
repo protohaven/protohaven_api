@@ -358,29 +358,7 @@ forms:
       single_session: "Nope, just a single session class"
       multi_session_continue: "No, we're not done yet"
       multi_session_wrapup: "Yes, this was the wrap-up session"
-    # Tool clearance options come from the Class Automation > Clearance Codes
-    # table, and each checkbox on the Google Form is labelled
-    # "<area> - <Form Name>" (e.g. "General Wood - MTR: Miter Saw"). The area is
-    # the shop area of the tools a clearance applies to, so rename any shop areas
-    # whose names differ from the wording on the Google Form here - answers that
-    # don't exactly match a form option are dropped by Google.
-    tool_area_labels:
-      Blacksmithing: "Forge"
-      General Metal Tools: "General Metal"
-      General Wood Tools: "General Wood"
-      Industrial Metal Tools: "Industrial Metal"
-      Maintenance: "Tech Clearance"
-      Millwork & Joinery: "Millwork"
-      Powder Coating & Sandblasting: "Finishing"
-      Sheet Metals: "Sheet Metal"
-    # Clearances that aren't tied to a tool in Tools & Equipment have no shop
-    # area to group them by, so assign their Google Form area group here.
-    tool_area_by_code:
-      MAB: "Tech Clearance"
-      MGT: "Tech Clearance"
-      MLO: "Tech Clearance"
-      RDS: "Tech Clearance"
-      RTO: "Tech Clearance"
+
 wyze:
   key_id: ${WYZE_KEY_ID}
   api_key: ${WYZE_API_KEY}
