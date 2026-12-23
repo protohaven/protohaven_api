@@ -33,8 +33,6 @@ const logFormData = {
 			prompt:
 				'At the end of the class, how confident do you think participants were with the tool(s) or techniques taught?',
 			options: ['1', '2', '3', '4', '5'],
-			min_label: 'Not Confident',
-			max_label: 'Very Confident',
 			labels: {
 				'1': 'Not Confident',
 				'2': 'Slightly not confident',
@@ -47,8 +45,6 @@ const logFormData = {
 			key: 'overall',
 			prompt: 'Overall, how would you rate the class as a teaching experience?',
 			options: ['1', '2', '3', '4', '5'],
-			min_label: 'Poor',
-			max_label: 'Excellent',
 			labels: {
 				'1': 'Poor',
 				'2': 'Below average',
@@ -66,7 +62,7 @@ const logFormData = {
 				{ start: '2025-01-01T10:00:00-05:00', end: '2025-01-01T13:00:00-05:00', hours: 3 },
 				{ start: '2025-01-08T10:00:00-05:00', end: '2025-01-08T13:00:00-05:00', hours: 3 }
 			],
-			clearances: ['LS: Laser', 'TIG Welder'],
+			tools: ['Laser - LS: Laser', 'Welding - TWD: TIG Welder'],
 			volunteer: true,
 			logged: []
 		}
@@ -321,7 +317,8 @@ describe('instructor log form', () => {
 				expect(body.hours).to.equal(3);
 				expect(body.pass_emails).to.deep.equal([]);
 				expect(body.fail_emails).to.deep.equal(['stu@example.com']);
-				expect(body.tools).to.deep.equal(['Welding - TWD: TIG Welder', 'Laser - LS: Laser']);
+				// Clearances come preselected from the class, as their Google Form labels
+				expect(body.tools).to.deep.equal(['Laser - LS: Laser', 'Welding - TWD: TIG Welder']);
 				expect(body.volunteer).to.equal(true);
 				expect(body.feedback.confidence).to.equal('4');
 				expect(body.feedback.comments).to.equal('Great class');
@@ -571,36 +568,15 @@ describe('instructor log form', () => {
 		// The error itself stands out; the bug-report hint is secondary to it
 		cy.get('.alert .fw-semibold').should('have.text', 'Please select the class you taught.');
 		cy.get('.alert [data-testid="bug-report-hint"]').should('have.class', 'small');
-		cy.get('.alert [data-testid="bug-report-hint"]').should(($el) => {
-			expect(parseFloat(window.getComputedStyle($el[0]).fontSize)).to.be.lessThan(
-				parseFloat(
-					window.getComputedStyle($el[0].parentElement.querySelector('.fw-semibold')).fontSize
-				)
+		cy.get('.alert [data-testid="bug-report-hint"]').should(($hint) => {
+			const hint = $hint[0];
+			const err = hint.parentElement?.querySelector('.fw-semibold') as Element;
+			expect(err).to.not.be.null;
+			expect(parseFloat(window.getComputedStyle(hint).fontSize)).to.be.lessThan(
+				parseFloat(window.getComputedStyle(err).fontSize)
 			);
-			expect(parseFloat(window.getComputedStyle($el[0]).opacity)).to.be.lessThan(1);
+			expect(parseFloat(window.getComputedStyle(hint).opacity)).to.be.lessThan(1);
 		});
-	});
-
-	it('matches class clearances that name their area', () => {
-		const withArea = {
-			...logFormData,
-			classes: [
-				{
-					...logFormData.classes[0],
-					// The Clearance Codes table names rows after the Google Form
-					// checkbox, so the area is part of the name
-					clearances: ['Laser - LS: Laser', 'Welding - TWD: TIG Welder']
-				}
-			]
-		};
-		mountLogForm(withArea);
-		cy.wait('@logForm');
-		cy.get('select#log-class').select('rec1');
-		cy.wait('@attendees');
-
-		cy.get('input#tool-LS').should('be.checked');
-		cy.get('input#tool-TWD').should('be.checked');
-		cy.get('input#tool-MWD').should('not.be.checked');
 	});
 
 	it('marks the required fields and explains the asterisk', () => {

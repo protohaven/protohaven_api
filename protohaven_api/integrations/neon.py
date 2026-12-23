@@ -737,15 +737,7 @@ class AccountCache(WarmDict):
         names: dict[str, str | None] = {}
         candidates: list[tuple[str, str, bool]] = []
         for email in emails:
-            accounts = super().get(email) or {}
-            name = next(
-                (
-                    a.name
-                    for a in accounts.values()
-                    if isinstance(getattr(a, "name", None), str)
-                ),
-                None,
-            )
+            name = account_display_name(super().get(email) or {}) or None
             names[email] = name
             for text, is_email in ((email, True), (name, False)):
                 processed = rapidfuzz.utils.default_process(text or "")
@@ -950,39 +942,81 @@ def cached_get(email: str, fetch_if_missing: bool = True) -> dict[str, Member]:
     return {neon_id: Member(**m) for neon_id, m in data.items()}
 
 
+def account_display_name(accounts: dict[str, Member]) -> str:
+    """The name to show for the Neon accounts behind one email address.
+
+    Accounts sharing an email can carry different names (a household member and
+    the account holder), so the shortest name wins: it's the person the address
+    belongs to.
+    """
+    names = sorted(
+        (m.name for m in (accounts or {}).values() if getattr(m, "name", None)),
+        key=len,
+    )
+    return names[0] if names else ""
+
+
+def account_summary(accounts: dict[str, Member]) -> dict[str, Any]:
+    """Summarize the Neon accounts behind a single email address.
+
+    Returns the display name, normalized membership status (guest, active or
+    inactive) and sorted, deduplicated role names.
+    """
+    accounts = accounts or {}
+    statuses = [
+        (m.account_current_membership_status or "").lower()
+        for m in accounts.values()
+        if (m.account_current_membership_status or "").strip()
+    ]
+    status = "guest"
+    if any(s in ("active", "future") for s in statuses):
+        status = "active"
+    elif statuses:
+        status = "inactive"
+    return {
+        "name": account_display_name(accounts) or None,
+        "membership_status": status,
+        "roles": sorted(
+            {
+                r["name"]
+                for m in accounts.values()
+                if isinstance(m.roles, list)
+                for r in m.roles
+                if isinstance(r, dict) and r.get("name")
+            }
+        ),
+    }
+
+
+def cached_accounts(email: str) -> dict[str, Member]:
+    """Best-effort fetch of the cached Neon accounts behind an email address.
+
+    Account lookups are best-effort: an unreachable Neon or cache server must
+    not break the caller (attendee lists, student vetting), so failures are
+    logged and reported as "no accounts".
+    """
+    if not email:
+        return {}
+    try:
+        return cached_get(email) or {}
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.warning("Failed to fetch Neon accounts for %s", email)
+        return {}
+
+
+def cached_account_name(email: str) -> str:
+    """Best-effort display name of the Neon account behind an email address"""
+    return account_display_name(cached_accounts(email))
+
+
 def cached_membership_and_roles(email: str) -> dict[str, Any]:
     """Best-effort Neon membership status and role names for an email.
 
     Returns normalized status (guest, active, or inactive) and sorted,
     deduplicated role names across all accounts matching the email.
     """
-    status = "guest"
-    roles: list[str] = []
-    if email:
-        try:
-            accounts = cached_get(email) or {}
-        except Exception:  # pylint: disable=broad-exception-caught
-            # Membership lookups are best-effort; don't hide the attendee list
-            # if Neon or the cache server is unavailable.
-            log.warning("Failed to fetch Neon membership for %s", email)
-            accounts = {}
-        if accounts:
-            statuses = [
-                (m.account_current_membership_status or "").lower()
-                for m in accounts.values()
-                if (m.account_current_membership_status or "").strip()
-            ]
-            if any(s in ("active", "future") for s in statuses):
-                status = "active"
-            elif statuses:
-                status = "inactive"
-            roles = sorted(
-                {
-                    r["name"]
-                    for m in accounts.values()
-                    if isinstance(m.roles, list)
-                    for r in m.roles
-                    if isinstance(r, dict) and r.get("name")
-                }
-            )
-    return {"membership_status": status, "roles": roles}
+    summary = account_summary(cached_accounts(email))
+    return {
+        "membership_status": summary["membership_status"],
+        "roles": summary["roles"],
+    }

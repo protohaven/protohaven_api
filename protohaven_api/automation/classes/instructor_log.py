@@ -18,11 +18,10 @@ import re
 from typing import Any
 
 from protohaven_api.config import get_config
-from protohaven_api.integrations import forms, neon
+from protohaven_api.integrations import airtable, forms, neon
+from protohaven_api.integrations.models import EMAIL_RE
 
 log = logging.getLogger("automation.classes.instructor_log")
-
-_EMAIL_RE = re.compile(r"^[^@\s,]+@[^@\s,]+\.[^@\s,]+$")
 
 # The form has two pages (an "Instructor Feedback" section break), so
 # submissions must declare the page history they'd have walked through.
@@ -83,48 +82,43 @@ class InvalidSubmission(ValueError):
     """Raised when an instructor log submission is missing or malformed"""
 
 
-def tool_areas() -> list[dict[str, Any]]:
-    """Tool clearance checkbox options, grouped by shop area
-
-    Options come from the Class Automation > Clearance Codes table, so
-    Education Leads can add or rename clearances without a code change.
-    """
-    # Imported here to avoid a circular import at module load
-    # pylint: disable=import-outside-toplevel
-    from protohaven_api.integrations import airtable
-
-    return airtable.get_instructor_log_tool_areas()
+# Keys into `forms/instructor_log/values` for the "was this the last session?"
+# radio options, in the order the Google Form lists them
+_SESSION_TYPE_KEYS = (
+    "single_session",
+    "multi_session_continue",
+    "multi_session_wrapup",
+)
 
 
-def _session_types() -> list[str]:
+def _session_types(values: dict[str, str]) -> list[str]:
     """The "was this the last session?" radio options, in form order"""
-    values = get_config("forms/instructor_log/values")
-    return [
-        values["single_session"],
-        values["multi_session_continue"],
-        values["multi_session_wrapup"],
-    ]
+    return [values[k] for k in _SESSION_TYPE_KEYS]
 
 
 def form_options() -> dict[str, Any]:
-    """Return the options and questions the log form UI needs"""
+    """Return the options and questions the log form UI needs
+
+    Tool clearance choices come from the Class Automation > Clearance Codes
+    table, so Education Leads can add or rename clearances without a code
+    change.
+    """
     values = get_config("forms/instructor_log/values")
+    session_types = _session_types(values)
     return {
         "hours": list(HOURS),
-        "session_types": _session_types(),
-        "session_type_defaults": {
-            "single": values["single_session"],
-            "continue": values["multi_session_continue"],
-            "wrapup": values["multi_session_wrapup"],
-        },
-        "tool_areas": tool_areas(),
+        "session_types": session_types,
+        # What to preselect for single-session classes, and for the middle or
+        # last session of a multi-session class
+        "session_type_defaults": dict(
+            zip(("single", "continue", "wrapup"), session_types)
+        ),
+        "tool_areas": airtable.get_instructor_log_tool_areas(),
         "feedback": [
             {
                 "key": key,
                 "prompt": spec["prompt"],
                 "options": list(FEEDBACK_RATINGS),
-                "min_label": spec["min_label"],
-                "max_label": spec["max_label"],
                 "labels": _scale_labels(spec),
             }
             for key, spec in FEEDBACK_SCALES.items()
@@ -156,7 +150,7 @@ def lookup_student(query: str) -> dict[str, Any]:
     before submitting.
     """
     query = (query or "").strip()
-    is_email = bool(_EMAIL_RE.match(query.lower()))
+    is_email = bool(EMAIL_RE.match(query.lower()))
     result: dict[str, Any] = {
         "query": query,
         "is_email": is_email,
@@ -171,21 +165,11 @@ def lookup_student(query: str) -> dict[str, Any]:
         return result
     email = result["email"]
     result["membership_status"] = "guest"
-    try:
-        accounts = neon.cached_get(email) or {}
-    except Exception:  # pylint: disable=broad-exception-caught
-        log.exception(f"Failed to look up Neon account for {email}")
-        accounts = {}
+    accounts = neon.cached_accounts(email)
     if not accounts:
         result["suggestions"] = suggest_student_matches(email)
         return result
-    info = neon.cached_membership_and_roles(email)
-    result["membership_status"] = info.get("membership_status", "guest")
-    result["roles"] = info.get("roles", [])
-    names = sorted(
-        (m.name for m in accounts.values() if getattr(m, "name", None)), key=len
-    )
-    result["name"] = names[0] if names else None
+    result.update(neon.account_summary(accounts))
     result["found"] = True
     return result
 
@@ -202,7 +186,7 @@ def _norm_emails(value: Any, field_name: str) -> list[str]:
         email = str(raw).strip().lower()
         if not email or email in ("n/a", "na", "none"):
             continue
-        if not _EMAIL_RE.match(email):
+        if not EMAIL_RE.match(email):
             bad.append(email)
             continue
         if email not in result:
@@ -214,15 +198,16 @@ def _norm_emails(value: Any, field_name: str) -> list[str]:
     return result
 
 
-def _label_students(emails: list[str], warnings: list[str]) -> str:
+def _label_students(emails: list[str]) -> tuple[str, list[str]]:
     """Name each student in a pass/fail list, e.g. `Eve Johnson (eve@example.com)`.
 
     Logs are read by people as well as by the automation, and a bare email
     address tells the Education Lead much less than a name. Emails with no
     Neon account are listed on their own and warned about, since clearances
-    won't be applied to them.
+    won't be applied to them. Returns the list and the warnings it raised.
     """
     labels = []
+    warnings = []
     for email in emails:
         info = lookup_student(email)
         if not info["found"]:
@@ -230,12 +215,8 @@ def _label_students(emails: list[str], warnings: list[str]) -> str:
                 f"No Neon account found for {email}; clearances won't be applied to them "
                 "unless they create a Neon account later"
             )
-            labels.append(email)
-        elif info.get("name"):
-            labels.append(f"{info['name']} ({email})")
-        else:
-            labels.append(email)
-    return ", ".join(labels)
+        labels.append(f"{info['name']} ({email})" if info.get("name") else email)
+    return ", ".join(labels), warnings
 
 
 def _req_str(data: dict, key: str, label: str) -> str:
@@ -259,17 +240,17 @@ def _hours_value(data: dict) -> str:
     return formatted
 
 
-def _class_fields(data: dict[str, Any]) -> dict:
+def _class_fields(data: dict[str, Any], values: dict[str, str]) -> dict:
     """Validate the class name, date, hours and session type of a log"""
     class_name = _req_str(data, "class_name", "Class name")
     date = _req_str(data, "date", "Class date")[0:10]
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
         raise InvalidSubmission("Class date must be formatted YYYY-MM-DD")
 
-    session_type = str(data.get("session_type") or "").strip()
-    if not session_type:
-        session_type = get_config("forms/instructor_log/values")["single_session"]
-    if session_type not in _session_types():
+    session_type = (
+        str(data.get("session_type") or "").strip() or values["single_session"]
+    )
+    if session_type not in _session_types(values):
         raise InvalidSubmission(f"Unknown session type: {session_type}")
     return {
         "class_name": class_name,
@@ -284,7 +265,9 @@ def _tool_fields(data: dict[str, Any]) -> list[str]:
     tools = [str(t) for t in (data.get("tools") or [])]
     try:
         known = {
-            t for area in tool_areas() for t in (o["value"] for o in area["options"])
+            o["value"]
+            for area in airtable.get_instructor_log_tool_areas()
+            for o in area["options"]
         }
     except Exception:  # pylint: disable=broad-exception-caught
         # The options came from this same table a moment ago; if it's
@@ -330,7 +313,7 @@ def build_form_data(
     non-fatal warnings for the instructor.
     """
     values = get_config("forms/instructor_log/values")
-    class_fields = _class_fields(data)
+    class_fields = _class_fields(data, values)
 
     pass_emails = _norm_emails(data.get("pass_emails"), "Students who passed")
     fail_emails = _norm_emails(data.get("fail_emails"), "Students who did not pass")
@@ -344,13 +327,14 @@ def build_form_data(
             "Please confirm that all students passed before submitting"
         )
 
-    warnings: list[str] = []
+    pass_labels, warnings = _label_students(pass_emails)
+    fail_labels, fail_warnings = _label_students(fail_emails)
     result: dict[str, Any] = {
         "email": instructor_email,
         "instructor": instructor_name,
         **class_fields,
-        "pass_emails": _label_students(pass_emails, warnings) or "N/A",
-        "fail_emails": _label_students(fail_emails, warnings) or "N/A",
+        "pass_emails": pass_labels or "N/A",
+        "fail_emails": fail_labels or "N/A",
         "event_id": str(event_id or "UNKNOWN"),
         "tool_codes": _tool_fields(data) or None,
     }
@@ -358,7 +342,7 @@ def build_form_data(
         result["volunteer"] = values["volunteer_yes"]
     result.update(_feedback_fields(data))
 
-    return result, warnings
+    return result, warnings + fail_warnings
 
 
 def submit_log(

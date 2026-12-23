@@ -19,6 +19,10 @@ log = logging.getLogger("integrations.models")
 
 WAIVER_REGEX = r"version (.+?) on (.*)"
 
+# An email address on its own: no whitespace or commas, and a dotted domain, so
+# that "a@b" and comma-separated lists don't pass as a single address
+EMAIL_RE = re.compile(r"^[^@\s,]+@[^@\s,]+\.[^@\s,]+$")
+
 
 class NoAttendeeDataError(RuntimeError):
     """Raised when no attendee data is provided for an event to compute derived properties"""
@@ -44,12 +48,8 @@ def strip_clearance_area(value) -> str:
     text = re.sub(r"\s+", " ", str(value or "")).strip()
     if not text:
         return ""
-    head, sep, tail = text.rpartition(" - ")
-    if not sep or not head or not tail:
-        return text
-    # Only strip when the area is a prefix of a "CODE: Name" pair, or when the
-    # whole value is "<area> - <name>"
-    return tail.strip()
+    _, sep, tail = text.rpartition(" - ")
+    return tail.strip() if sep and tail else text
 
 
 def clearance_keys(value) -> set[str]:

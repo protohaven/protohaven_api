@@ -606,18 +606,9 @@ def test_prefill_form(mocker):
     sc = _scheduled_class()
     mocker.patch.object(
         a,
-        "get_instructor_log_tool_areas",
+        "get_instructor_log_tool_options",
         return_value=[
-            {
-                "area": "Welding",
-                "options": [
-                    {
-                        "value": "Welding - SBL: Soldering",
-                        "code": "SBL",
-                        "name": "Soldering",
-                    }
-                ],
-            }
+            {"value": "Welding - SBL: Soldering", "code": "SBL", "name": "Soldering"}
         ],
     )
     mocker.patch.object(
@@ -655,28 +646,23 @@ def test_prefill_form_matches_clearance_names_and_codes(mocker):
     sc = _scheduled_class()
     mocker.patch.object(
         a,
-        "get_instructor_log_tool_areas",
+        "get_instructor_log_tool_options",
         return_value=[
             {
-                "area": "Finishing",
-                "options": [
-                    {
-                        "value": "Finishing - SBL: Sandblaster",
-                        "code": "SBL",
-                        "name": "Sandblaster",
-                    },
-                    {
-                        "value": "Finishing - SPD: Small Powder Coating Oven",
-                        "code": "SPD",
-                        "name": "Small Powder Coating Oven",
-                    },
-                ],
-            }
+                "value": "Finishing - SBL: Sandblaster",
+                "code": "SBL",
+                "name": "Sandblaster",
+            },
+            {
+                "value": "Finishing - SPD: Small Powder Coating Oven",
+                "code": "SPD",
+                "name": "Small Powder Coating Oven",
+            },
         ],
     )
     assert a._tool_prefill_labels(
         ["SBL", "Sandblaster", "SPD: Small Powder Coating Oven", "Nope"],
-        a.get_instructor_log_tool_areas()[0]["options"],
+        a.get_instructor_log_tool_options(),
     ) == [
         "Finishing - SBL: Sandblaster",
         "Finishing - SBL: Sandblaster",
@@ -716,7 +702,7 @@ def test_prefill_form_without_form_options(mocker):
     """Unknown tool clearances are skipped when the Google Form can't be read"""
     sc = _scheduled_class()
     mocker.patch.object(
-        a, "get_instructor_log_tool_areas", side_effect=RuntimeError("no form")
+        a, "get_instructor_log_tool_options", side_effect=RuntimeError("no form")
     )
     mocker.patch.object(
         a,
@@ -1085,11 +1071,12 @@ def test_parse_clearance_uses_form_name_as_label(tool_cfg):
 
 
 def test_parse_clearance_no_area(tool_cfg):
-    """Rows without an area prefix are grouped under Other"""
+    """Rows without an area prefix are grouped under Other, but the checkbox
+    value stays the row's Form Name so it still matches the Google Form"""
     assert a._parse_clearance(
         {"code": "ZZZ", "name": "ZZZ: Mystery", "area": None}
     ) == {
-        "value": "Other - ZZZ: Mystery",
+        "value": "ZZZ: Mystery",
         "area": "Other",
         "code": "ZZZ",
         "name": "Mystery",

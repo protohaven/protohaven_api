@@ -1557,8 +1557,7 @@ LOG_FORM_OPTIONS = {
             "key": "confidence",
             "prompt": "How confident were participants?",
             "options": ["1", "2", "3", "4", "5"],
-            "min_label": "Not Confident",
-            "max_label": "Very Confident",
+            "labels": {"1": "Not Confident", "5": "Very Confident"},
         }
     ],
 }
@@ -1580,6 +1579,12 @@ def test_instructor_log_form(mocker, inst_client):
         instructor.instructor_log, "form_options", return_value=LOG_FORM_OPTIONS
     )
 
+    mocker.patch.object(
+        instructor.airtable,
+        "tool_options_for_clearances",
+        return_value=["Welding - TWD: TIG Welder"],
+    )
+
     response = inst_client.get("/instructor/log_form")
     assert response.status_code == 200
     rep = response.json
@@ -1592,7 +1597,9 @@ def test_instructor_log_form(mocker, inst_client):
     (cls,) = rep["classes"]  # pylint: disable=unbalanced-tuple-unpacking
     assert cls["schedule_id"] == "rec1"
     assert cls["name"] == "Woodworking Basics"
-    assert cls["clearances"] == ["SBL"]
+    # Clearances are sent as the Google Form checkbox labels they tick, so the
+    # UI doesn't have to match them itself
+    assert cls["tools"] == ["Welding - TWD: TIG Welder"]
     assert cls["volunteer"] is True
     assert cls["sessions"] == [
         {

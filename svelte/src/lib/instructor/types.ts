@@ -132,7 +132,8 @@ export interface LogFormClass {
 	schedule_id: string;
 	name: string;
 	sessions: LogFormSession[];
-	clearances: string[];
+	/// Google Form checkbox labels this class is scheduled to grant
+	tools: string[];
 	volunteer: boolean;
 	logged: string[];
 	prefill?: string;
@@ -153,8 +154,6 @@ export interface LogFormFeedbackQuestion {
 	key: string;
 	prompt: string;
 	options: string[];
-	min_label: string;
-	max_label: string;
 	/// Wording for every rating on the scale, e.g. {"1": "Not Confident",
 	/// "3": "Neither confident nor unconfident", "5": "Very Confident"}
 	labels?: Record<string, string>;

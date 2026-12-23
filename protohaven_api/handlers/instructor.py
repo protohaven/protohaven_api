@@ -1373,15 +1373,7 @@ def _instructor_log_name(email: str) -> str:
     """
     if email == (user_email() or "").strip().lower() and user_fullname():
         return user_fullname()
-    try:
-        accounts = neon.cached_get(email) or {}
-    except Exception:  # pylint: disable=broad-exception-caught
-        log.exception("Failed to look up Neon name for %s", email)
-        accounts = {}
-    for m in accounts.values():
-        if getattr(m, "name", None):
-            return m.name
-    return ""
+    return neon.cached_account_name(email)
 
 
 def _log_form_class_response(c, submissions: dict[str, list[Any]]) -> dict[str, Any]:
@@ -1401,7 +1393,7 @@ def _log_form_class_response(c, submissions: dict[str, list[Any]]) -> dict[str, 
             }
             for s, e in c.sessions
         ],
-        "clearances": list(c.clearances or []),
+        "tools": airtable.tool_options_for_clearances(c.clearances),
         "volunteer": bool(c.volunteer),
         "logged": [
             t.isoformat() if hasattr(t, "isoformat") else str(t)
@@ -1436,14 +1428,18 @@ def instructor_log_form():
         submissions = {}
     classes = [
         _log_form_class_response(c, submissions)
-        for c in get_dashboard_schedule_sorted(
-            neon_id, email, now=now, days_after=LOG_FORM_LOOKBACK_DAYS
+        for c in sorted(
+            (
+                c
+                for c in get_dashboard_schedule_sorted(
+                    neon_id, email, now=now, days_after=LOG_FORM_LOOKBACK_DAYS
+                )
+                if c.event_id and c.start_time <= now
+            ),
+            key=lambda c: c.start_time,
+            reverse=True,  # most recent first
         )
-        if c.event_id and c.start_time <= now
     ]
-    classes.sort(
-        key=lambda c: c["sessions"][0]["start"] if c["sessions"] else "", reverse=True
-    )
 
     return {
         "instructor": {"name": _instructor_log_name(email), "email": email},

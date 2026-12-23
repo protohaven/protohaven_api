@@ -6,6 +6,7 @@ import json
 import tarfile
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -516,11 +517,13 @@ def test_cached_membership_and_roles_active(mocker):
         n,
         "cached_get",
         return_value={
-            "1": mocker.MagicMock(
+            "1": SimpleNamespace(
+                name="Eve Johnson",
                 account_current_membership_status="Active",
                 roles=[{"name": "Instructor"}, {"name": "Shop Tech"}],
             ),
-            "2": mocker.MagicMock(
+            "2": SimpleNamespace(
+                name="Eve J",
                 account_current_membership_status="Inactive",
                 roles=[{"name": "Shop Tech"}],
             ),
@@ -531,6 +534,8 @@ def test_cached_membership_and_roles_active(mocker):
         "membership_status": "active",
         "roles": ["Instructor", "Shop Tech"],
     }
+    # Household accounts share an email; the shortest name is the holder's
+    assert n.cached_account_name("a@b.com") == "Eve J"
 
 
 def test_cached_membership_and_roles_guest(mocker):
@@ -545,6 +550,7 @@ def test_cached_membership_and_roles_guest(mocker):
         "membership_status": "guest",
         "roles": [],
     }
+    assert n.cached_account_name("a@b.com") == ""
 
 
 def test_cached_membership_and_roles_no_membership_data_is_guest(mocker):
@@ -553,8 +559,12 @@ def test_cached_membership_and_roles_no_membership_data_is_guest(mocker):
         n,
         "cached_get",
         return_value={
-            "1": mocker.MagicMock(account_current_membership_status=None, roles=[]),
-            "2": mocker.MagicMock(account_current_membership_status="", roles=[]),
+            "1": SimpleNamespace(
+                name="", account_current_membership_status=None, roles=[]
+            ),
+            "2": SimpleNamespace(
+                name=None, account_current_membership_status="", roles=[]
+            ),
         },
     )
 

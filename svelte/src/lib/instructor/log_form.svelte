@@ -15,6 +15,7 @@
 		ToastHeader
 	} from '@sveltestrap/sveltestrap';
 	import { get, post } from '$lib/api.ts';
+	import { debounce } from '$lib/util';
 	import FetchError from '../fetch_error.svelte';
 	import type {
 		LogFormAttendee,
@@ -140,19 +141,13 @@
 	}
 
 	function closest_hour_option(value: number): string {
-		if (!data || data.hours.length === 0) {
+		const options = data?.hours || [];
+		if (options.length === 0) {
 			return String(value);
 		}
-		let best = data.hours[0];
-		let best_diff = Math.abs(parseFloat(best) - value);
-		for (const opt of data.hours) {
-			const diff = Math.abs(parseFloat(opt) - value);
-			if (diff < best_diff) {
-				best = opt;
-				best_diff = diff;
-			}
-		}
-		return best;
+		return options.reduce((best, opt) =>
+			Math.abs(parseFloat(opt) - value) < Math.abs(parseFloat(best) - value) ? opt : best
+		);
 	}
 
 	/// Single-session classes (and "other / private instruction") always log the
@@ -178,49 +173,11 @@
 		session_type = session_type_default(c.sessions.length, idx);
 	}
 
-	/// Drop the "<shop area> - " prefix Clearance Codes rows carry, since the
-	/// area is only there to group the Google Form's checkboxes.
-	function strip_area(value: string): string {
-		const parts = value.split(' - ');
-		return parts.length > 1 ? parts.slice(1).join(' - ').trim() : value.trim();
-	}
-
-	/// Tool option values matching a class' clearance list.
-	///
-	/// Clearances are written as codes ("SBL"), tool names ("Sandblaster"),
-	/// "CODE: Name" strings or the full Google Form checkbox label
-	/// ("Finishing - SBL: Sandblaster"), so match tool options on all of them.
-	function matched_tool_values(clearances: string[]): string[] {
-		if (!data) {
-			return [];
-		}
-		const keys = clearances.flatMap((x) => [x.trim(), strip_area(x)]);
-		const upper = keys.map((x) => x.toUpperCase());
-		const codes = keys.map((x) => x.split(':')[0].trim().toUpperCase());
-		const values: string[] = [];
-		for (const area of data.tool_areas) {
-			for (const opt of area.options) {
-				if (
-					codes.includes((opt.code || '').toUpperCase()) ||
-					upper.includes((opt.name || '').toUpperCase())
-				) {
-					values.push(opt.value);
-				}
-			}
-		}
-		return values;
-	}
-
-	function select_tools_from_clearances(clearances: string[]) {
-		selected_tools = matched_tool_values(clearances);
-	}
-
-	/// Clearances this class is supposed to grant. They stay highlighted even
-	/// if the instructor un-checks one, so it is obvious what the class is
-	/// expected to teach.
-	$: class_tools = new Set(
-		selected_class ? matched_tool_values(selected_class.clearances || []) : []
-	);
+	/// Clearances this class is supposed to grant, as Google Form checkbox
+	/// labels (the server matches them; see `tool_options_for_clearances`).
+	/// They stay highlighted even if the instructor un-checks one, so it is
+	/// obvious what the class is expected to teach.
+	$: class_tools = new Set(selected_class?.tools || []);
 
 	function fetch_attendees(schedule_id: string) {
 		students = [];
@@ -250,27 +207,32 @@
 		return data?.classes.find((c) => c.schedule_id === id) || null;
 	}
 
+	/// Reset the log to a blank one, for classes that aren't on the schedule
+	/// (private instruction, or anything else the instructor has to type out)
+	function blank_form() {
+		class_name = '';
+		date = today_local();
+		hours = closest_hour_option(1);
+		session_type = session_type_default(1, 0);
+		volunteer = false;
+		selected_tools = [];
+		students = [];
+	}
+
 	function on_class_change() {
 		clear_student_search();
 		// Note: `selected_class` is computed reactively and may not have been
 		// updated yet when this runs, so look the class up by ID directly.
-		const cls = class_for(class_id);
-		if (!cls) {
-			class_name = '';
-			date = today_local();
-			hours = closest_hour_option(1);
-			session_type = session_type_default(1, 0);
-			volunteer = false;
-			selected_tools = [];
-			students = [];
+		const c = class_for(class_id);
+		if (!c) {
+			blank_form();
 			return;
 		}
-		const c = cls;
 		class_name = c.name;
 		volunteer = c.volunteer;
 		session_idx = c.sessions.length > 0 ? c.sessions.length - 1 : 0;
 		apply_session(c, session_idx);
-		select_tools_from_clearances(c.clearances || []);
+		selected_tools = [...(c.tools || [])];
 		fetch_attendees(c.schedule_id);
 	}
 
@@ -285,17 +247,10 @@
 	/// Neon lookups happen while typing, but only after a pause that long: the
 	/// account cache is large and every keystroke would be a round trip.
 	const LOOKUP_DEBOUNCE_MS = 400;
-	let lookup_timer: ReturnType<typeof setTimeout> | null = null;
-
-	function cancel_pending_lookup() {
-		if (lookup_timer) {
-			clearTimeout(lookup_timer);
-			lookup_timer = null;
-		}
-	}
+	const debounced_lookup = debounce((q: string) => lookup(q), LOOKUP_DEBOUNCE_MS);
 
 	function clear_student_search() {
-		cancel_pending_lookup();
+		debounced_lookup.cancel();
 		manual_query = '';
 		manual_lookup = null;
 		lookup_pending = false;
@@ -304,15 +259,15 @@
 	/// Look up the typed text once typing pauses; the result is ignored if the
 	/// box has changed again in the meantime.
 	function on_student_input() {
-		cancel_pending_lookup();
 		student_error = null;
 		const q = manual_query.trim();
 		if (!q) {
+			debounced_lookup.cancel();
 			manual_lookup = null;
 			lookup_pending = false;
 			return;
 		}
-		lookup_timer = setTimeout(() => lookup(q), LOOKUP_DEBOUNCE_MS);
+		debounced_lookup(q);
 	}
 
 	/// Enter adds the typed email, the same as clicking "Add", so a student can
@@ -327,7 +282,7 @@
 	/// Blurring looks the address up right away rather than waiting out the
 	/// debounce.
 	function on_student_blur() {
-		cancel_pending_lookup();
+		debounced_lookup.cancel();
 		const q = manual_query.trim();
 		if (q && manual_lookup?.query !== q) {
 			lookup(q);
@@ -361,7 +316,7 @@
 
 	function apply_suggestion(suggestion: EmailSuggestion) {
 		// Swap in the suggested address and vet it like a fresh entry
-		cancel_pending_lookup();
+		debounced_lookup.cancel();
 		manual_query = suggestion.email;
 		manual_lookup = null;
 		lookup(manual_query);
@@ -378,10 +333,19 @@
 		return students.findIndex((s, i) => i !== except && s.email.trim().toLowerCase() === key);
 	}
 
+	/// Refuse an address that is already listed, reporting why. Returns true
+	/// when the address was rejected.
+	function reject_duplicate(addr: string): boolean {
+		if (student_index(addr) < 0) {
+			return false;
+		}
+		student_error = `${addr} is already in the list.`;
+		clear_student_search();
+		return true;
+	}
+
 	function push_student(addr: string, res: StudentLookup | null) {
-		if (student_index(addr) >= 0) {
-			student_error = `${addr} is already in the list.`;
-			clear_student_search();
+		if (reject_duplicate(addr)) {
 			return;
 		}
 		student_error = null;
@@ -400,14 +364,9 @@
 	}
 
 	function add_student() {
-		cancel_pending_lookup();
+		debounced_lookup.cancel();
 		const addr = manual_query.trim();
-		if (!addr.includes('@')) {
-			return;
-		}
-		if (student_index(addr) >= 0) {
-			student_error = `${addr} is already in the list.`;
-			clear_student_search();
+		if (!addr.includes('@') || reject_duplicate(addr)) {
 			return;
 		}
 		student_error = null;
@@ -551,23 +510,14 @@
 	}
 
 	/// The descriptive text for a selected feedback rating, e.g. the
-	/// "Very Confident" end of the confidence scale.
+	/// "Neither confident nor unconfident" middle of the confidence scale.
+	/// The server words every rating; unreachable wording falls back to where
+	/// the rating sits on the scale.
 	function scale_label(q: LogFormFeedbackQuestion, value: string | undefined): string {
 		if (!value || !q.options.length) {
 			return '';
 		}
-		const label = q.labels?.[value];
-		if (label) {
-			return label;
-		}
-		if (value === q.options[0]) {
-			return q.min_label;
-		}
-		if (value === q.options[q.options.length - 1]) {
-			return q.max_label;
-		}
-		// Fall back to where the rating sits if the server sent no wording
-		return `${value} of ${q.options[q.options.length - 1]}`;
+		return q.labels?.[value] || `${value} of ${q.options[q.options.length - 1]}`;
 	}
 
 	function slug(value: string): string {
@@ -596,9 +546,7 @@
 			(result: LogFormData) => {
 				data = result;
 				if (!class_id) {
-					date = today_local();
-					hours = result.hours.includes('1') ? '1' : result.hours[0] || '';
-					session_type = session_type_default(1, 0);
+					blank_form();
 				}
 				return result;
 			}
@@ -1082,18 +1030,17 @@
 							<legend class="form-label fs-6">{q.prompt}</legend>
 							<div class="d-flex align-items-center flex-wrap gap-3">
 								{#each q.options as opt}
+									{@const opt_id = 'fb-' + slug(q.key + '-' + opt)}
 									<div class="form-check">
 										<input
 											class="form-check-input"
 											type="radio"
 											name={'fb-' + q.key}
-											id={'fb-' + slug(q.key + '-' + opt)}
+											id={opt_id}
 											bind:group={feedback[q.key]}
 											value={opt}
 										/>
-										<label class="form-check-label" for={'fb-' + slug(q.key + '-' + opt)}
-											>{opt}</label
-										>
+										<label class="form-check-label" for={opt_id}>{opt}</label>
 									</div>
 								{/each}
 								<span class="text-muted small" data-testid={'fb-label-' + q.key}>

@@ -254,17 +254,7 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
 
     def prefill_form(self, pass_emails: list[str], session_idx: int = 0):
         """Return prefilled instructor log submission form"""
-        # Clearances are prefilled using the option labels on the Google Form
-        # itself (e.g. "Welding - TWD: TIG Welder"); if the table can't be read
-        # we simply leave the tool checkboxes unselected.
-        try:
-            options = [
-                o for area in get_instructor_log_tool_areas() for o in area["options"]
-            ]
-        except Exception as e:  # pylint: disable=broad-except
-            log.warning(f"Unable to read instructor log form tool options: {e}")
-            options = []
-        tool_codes = _tool_prefill_labels(self.clearances, options)
+        tool_codes = tool_options_for_clearances(self.clearances)
 
         # Get form configuration
         form_base = get_config("forms/instructor_log/base_url")
@@ -662,18 +652,16 @@ def _parse_clearance(row: dict[str, Any]) -> dict[str, str] | None:
     """Convert a Clearance Codes table row into a tool checkbox option.
 
     The option `value` is the exact label of the matching checkbox on the
-    Google Form; Google silently drops answers that don't match an option
-    label, so the table's "Form Name" is used as-is (with the fallback "Other"
-    area prefixed when a row doesn't name one).
+    Google Form, as rows are named after the checkbox they tick; Google
+    silently drops answers that don't match an option label, so it is used
+    as-is. The shop area is only a grouping hint for the form UI.
     """
     form_name = str(row.get("name") or row.get("code") or "").strip()
     if not form_name:
         return None
     area, code, name = _split_clearance_form_name(form_name)
     return {
-        "value": (
-            form_name if form_name.startswith(f"{area} - ") else f"{area} - {form_name}"
-        ),
+        "value": form_name,
         "area": area,
         "code": str(row.get("code") or "").strip().upper() or code,
         "name": name or form_name,
@@ -692,6 +680,22 @@ def get_instructor_log_tool_options() -> list[dict[str, str]]:
     options = [o for o in map(_parse_clearance, get_clearance_codes()) if o]
     _tool_options_cache.set("options", options)
     return options
+
+
+def tool_options_for_clearances(clearances: Iterable[str]) -> list[str]:
+    """Tool checkbox labels on the Google Form that a class' clearances grant.
+
+    Clearances are written as codes ("SBL"), tool names ("Sandblaster") or
+    "CODE: Name" strings, so `_tool_prefill_labels` matches all three. If the
+    Clearance Codes table can't be read, no clearances are selected rather than
+    failing the caller (this is called to prefill a form and hint checkboxes).
+    """
+    try:
+        options = get_instructor_log_tool_options()
+    except Exception as e:  # pylint: disable=broad-except
+        log.warning(f"Unable to read instructor log form tool options: {e}")
+        return []
+    return _tool_prefill_labels(clearances, options)
 
 
 def get_instructor_log_tool_areas() -> list[dict[str, Any]]:
@@ -717,7 +721,8 @@ def _tool_prefill_labels(
     """Match class clearances to the tool checkbox labels of the Google Form.
 
     Clearances on a class are written as codes ("SBL"), tool names
-    ("Sandblaster") or "CODE: Name" strings, so match all three.
+    ("Sandblaster"), "CODE: Name" strings or Google Form labels with the shop
+    area in front, so match all of them.
     """
     by_code: dict[str, list[dict[str, Any]]] = {}
     by_name: dict[str, str] = {}
@@ -728,26 +733,22 @@ def _tool_prefill_labels(
             by_name.setdefault(str(opt["name"]).strip().upper(), opt["value"])
     result = []
     for clearance in clearances:
-        plain = strip_clearance_area(clearance)
-        code, _, label = plain.partition(":")
-        candidates = by_code.get(code.strip().upper()) or []
+        code, _, name = strip_clearance_area(clearance).partition(":")
+        code, name = code.strip().upper(), name.strip().upper()
+        candidates = by_code.get(code) or []
+        # Two clearances can share a code (the forge itself and its propane
+        # tanks are both "FRG"), so prefer the candidate whose name matches
         chosen = next(
             (
                 o
                 for o in candidates
-                if label
-                and str(o.get("name") or "").strip().upper() == label.strip().upper()
+                if name and str(o.get("name") or "").strip().upper() == name
             ),
-            None,
+            candidates[0] if candidates else None,
         )
-        if not chosen:
-            # Two clearances can share a code (e.g. the forge itself and its
-            # propane tanks are both "FRG"), so fall back to the first one
-            chosen = candidates[0] if candidates else None
-        label_value = by_name.get((label.strip() or plain.strip()).upper())
-        if not chosen and not label_value:
-            continue
-        result.append(chosen["value"] if chosen else label_value)
+        value = chosen["value"] if chosen else by_name.get(name or code)
+        if value:
+            result.append(value)
     return result
 
 

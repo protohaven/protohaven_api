@@ -51,33 +51,15 @@ TOOL_AREAS = [
 ]
 
 
-def test_tool_areas_comes_from_clearance_codes_table(mocker):
-    """Tool clearances are read from the Class Automation > Clearance Codes
-    table via Airtable, not from a hardcoded list"""
+def test_form_options(cfg, mocker):
+    """Form options include hours, session types and feedback scales; tool
+    clearances come from the Class Automation > Clearance Codes table via
+    Airtable, not from a hardcoded list"""
     getter = mocker.patch.object(
         airtable, "get_instructor_log_tool_areas", return_value=TOOL_AREAS
     )
-    assert il.tool_areas() == TOOL_AREAS
-    assert getter.call_count == 1
-
-
-def test_tool_areas_reports_table_errors(mocker):
-    """Airtable failures propagate so the UI can fall back to the old form"""
-    mocker.patch.object(
-        airtable,
-        "get_instructor_log_tool_areas",
-        side_effect=RuntimeError("airtable down"),
-    )
-    with pytest.raises(RuntimeError):
-        il.tool_areas()
-
-
-def test_form_options(cfg, mocker):
-    """Form options include hours, session types and feedback scales"""
-    mocker.patch.object(
-        airtable, "get_instructor_log_tool_areas", return_value=TOOL_AREAS
-    )
     got = il.form_options()
+    assert getter.call_count == 1
     assert got["hours"] == list(il.HOURS)
     assert got["hours"][0] == "0"
     assert got["hours"][-1] == "8"
@@ -100,8 +82,6 @@ def test_form_options(cfg, mocker):
             "were with the tool(s) or techniques taught?"
         ),
         "options": ["1", "2", "3", "4", "5"],
-        "min_label": "Not Confident",
-        "max_label": "Very Confident",
         # Every rating is worded, so an instructor never has to guess what a
         # bare "3" means
         "labels": {
@@ -122,17 +102,27 @@ def test_form_options(cfg, mocker):
     assert got["tool_areas"] == TOOL_AREAS
 
 
+def test_form_options_reports_table_errors(cfg, mocker):
+    """Airtable failures propagate so the UI can fall back to the old form"""
+    mocker.patch.object(
+        airtable, "get_instructor_log_tool_areas", side_effect=RuntimeError("no db")
+    )
+    with pytest.raises(RuntimeError):
+        il.form_options()
+
+
 def test_lookup_student_found(mocker):
     """Student lookups report the Neon account name, status and roles"""
     mocker.patch.object(
         il.neon,
         "cached_get",
-        return_value={"1": SimpleNamespace(name="Jane Doe")},
-    )
-    mocker.patch.object(
-        il.neon,
-        "cached_membership_and_roles",
-        return_value={"membership_status": "active", "roles": ["Instructor"]},
+        return_value={
+            "1": SimpleNamespace(
+                name="Jane Doe",
+                account_current_membership_status="Active",
+                roles=[{"name": "Instructor"}],
+            )
+        },
     )
     got = il.lookup_student(" Jane.Doe@example.com ")
     assert got == {
