@@ -35,7 +35,7 @@ from protohaven_api.integrations.models import (
     NeonID,
     SignInEvent,
     ToolCode,
-    clearance_short,
+    strip_clearance_area,
 )
 
 log = logging.getLogger("integrations.airtable")
@@ -629,63 +629,6 @@ def _first_area(v) -> str | None:
     return areas[0] if areas else None
 
 
-def _tool_areas_by_code() -> dict[str, str]:
-    """Map a clearance code to the shop area of the tool that carries it.
-
-    Tools are coded per-machine (e.g. `SBL1`, `SBL2`) while clearance codes
-    are the shared prefix (`SBL`), so codes are shortened with
-    `clearance_short` before matching. Tools may also link to the clearance
-    they require directly; that link is preferred when it's present.
-    """
-    result = {}
-    for row in get_tools():
-        fields = row.get("fields") or {}
-        area = _first_area(fields.get("Name (from Shop Area)"))
-        if not area:
-            continue
-        codes = [
-            clearance_short(c)
-            for c in _as_list(fields.get("Clearance Code (from Clearance Required)"))
-        ] or [clearance_short(fields.get("Tool Code"))]
-        for code in codes:
-            if code and code not in result:
-                result[code] = area
-    return result
-
-
-def _class_areas_by_code() -> dict[str, str]:
-    """Map a clearance code to the area of the classes that grant it.
-
-    Clearance Codes rows don't record an area, so it comes from the class
-    templates that award the clearance (their Area), which is also what the
-    instructor dashboard groups classes by.
-    """
-    result = {}
-    for row in get_all_records("class_automation", "classes"):
-        fields = row.get("fields") or {}
-        area = _first_area(fields.get("Name (from Area)"))
-        if not area:
-            continue
-        for clearance in _as_list(fields.get("Form Name (from Clearance)")):
-            code = clearance_short(clearance)
-            if code and code not in result:
-                result[code] = area
-    return result
-
-
-def _clearance_areas_by_code() -> dict[str, str]:
-    """Map every clearance code to the area it belongs to, from the DB.
-
-    Classes are the most complete source (a clearance is taught by a class in
-    a given area), with the shop area of the tools carrying a clearance used
-    to fill in anything no class teaches.
-    """
-    result = _class_areas_by_code()
-    for code, area in _tool_areas_by_code().items():
-        result.setdefault(code, area)
-    return result
-
-
 # Clearance codes are edited by hand, so the instructor log form's tool
 # options are re-read periodically rather than on every page load.
 TOOL_OPTIONS_TTL_SEC = 600
@@ -695,39 +638,45 @@ _tool_options_cache = TTLCache(TOOL_OPTIONS_TTL_SEC)
 FORM_AREA_OTHER = "Other"
 
 
-def _area_label(area: str) -> str:
-    """Area a clearance is grouped under, from the database alone.
+def _split_clearance_form_name(form_name: str) -> tuple[str, str, str]:
+    """Split a Clearance Codes "Form Name" into `(area, code, name)`.
 
-    Clearances that no class grants and no tool requires have no area to group
-    them by, and land in "Other".
+    Rows are named after the checkbox they tick on the Google Form, which
+    spells out the shop area first - e.g. `3D Printing - 3D: 3D Printers` is
+    the "3D: 3D Printers" clearance in the 3D Printing area. Rows without an
+    area prefix are grouped under "Other".
     """
-    return (area or "").strip() or FORM_AREA_OTHER
+    text = str(form_name or "").strip()
+    area, sep, rest = text.partition(" - ")
+    if not sep:
+        area, rest = "", text
+    code, colon, name = rest.partition(":")
+    return (
+        area.strip() or FORM_AREA_OTHER,
+        code.strip().upper() if colon else "",
+        (name if colon else rest).strip(),
+    )
 
 
 def _parse_clearance(row: dict[str, Any]) -> dict[str, str] | None:
     """Convert a Clearance Codes table row into a tool checkbox option.
 
     The option `value` is the exact label of the matching checkbox on the
-    Google Form, which is `<area> - <Form Name>`; Google silently drops answers
-    that don't match an option label, so it's rebuilt here from the table's
-    "Form Name" field (e.g. `TWD: TIG Welder`) and the clearance's shop area.
+    Google Form; Google silently drops answers that don't match an option
+    label, so the table's "Form Name" is used as-is (with the fallback "Other"
+    area prefixed when a row doesn't name one).
     """
     form_name = str(row.get("name") or row.get("code") or "").strip()
     if not form_name:
         return None
-    code = str(row.get("code") or "").strip().upper()
-    if " - " in form_name:
-        # Rows that already spell out the area prefix verbatim
-        area, _, form_name = form_name.partition(" - ")
-    else:
-        area = _area_label(str(row.get("area") or ""))
-    area = area.strip()
-    prefixed_code, _, name = form_name.partition(":")
+    area, code, name = _split_clearance_form_name(form_name)
     return {
-        "value": f"{area} - {form_name.strip()}",
+        "value": (
+            form_name if form_name.startswith(f"{area} - ") else f"{area} - {form_name}"
+        ),
         "area": area,
-        "code": code or prefixed_code.strip().upper(),
-        "name": name.strip() or form_name.strip(),
+        "code": str(row.get("code") or "").strip().upper() or code,
+        "name": name or form_name,
     }
 
 
@@ -770,21 +719,35 @@ def _tool_prefill_labels(
     Clearances on a class are written as codes ("SBL"), tool names
     ("Sandblaster") or "CODE: Name" strings, so match all three.
     """
-    by_code = {}
-    by_name = {}
+    by_code: dict[str, list[dict[str, Any]]] = {}
+    by_name: dict[str, str] = {}
     for opt in options:
         if opt.get("code"):
-            by_code[str(opt["code"]).strip().upper()] = opt["value"]
+            by_code.setdefault(str(opt["code"]).strip().upper(), []).append(opt)
         if opt.get("name"):
-            by_name[str(opt["name"]).strip().upper()] = opt["value"]
+            by_name.setdefault(str(opt["name"]).strip().upper(), opt["value"])
     result = []
     for clearance in clearances:
-        key = str(clearance).strip()
-        label = by_code.get(
-            key.split(":", maxsplit=1)[0].strip().upper()
-        ) or by_name.get(key.upper())
-        if label:
-            result.append(label)
+        plain = strip_clearance_area(clearance)
+        code, _, label = plain.partition(":")
+        candidates = by_code.get(code.strip().upper()) or []
+        chosen = next(
+            (
+                o
+                for o in candidates
+                if label
+                and str(o.get("name") or "").strip().upper() == label.strip().upper()
+            ),
+            None,
+        )
+        if not chosen:
+            # Two clearances can share a code (e.g. the forge itself and its
+            # propane tanks are both "FRG"), so fall back to the first one
+            chosen = candidates[0] if candidates else None
+        label_value = by_name.get((label.strip() or plain.strip()).upper())
+        if not chosen and not label_value:
+            continue
+        result.append(chosen["value"] if chosen else label_value)
     return result
 
 
@@ -795,17 +758,18 @@ def get_clearance_codes() -> list[dict[str, Any]]:
     selected record IDs are written to the linked Private Instruction field on
     their Instructor Capabilities record.
     """
-    areas = _clearance_areas_by_code()
     result = []
     for row in get_all_records("class_automation", "clearance_codes"):
         fields = row["fields"]
+        form_name = str(fields.get("Form Name") or "").strip()
         code = fields.get("Code")
+        area, _, _ = _split_clearance_form_name(form_name)
         result.append(
             {
                 "id": str(row["id"]),
                 "code": code,
-                "name": fields.get("Form Name") or code,
-                "area": areas.get(clearance_short(code)),
+                "name": form_name or code,
+                "area": area if form_name else None,
             }
         )
     return sorted(result, key=lambda c: (c["code"] or c["name"] or "").lower())

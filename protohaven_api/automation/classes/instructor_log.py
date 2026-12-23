@@ -34,7 +34,10 @@ HOURS = tuple(f"{half_hr / 2:g}" for half_hr in range(17))
 # The 1-5 scale options shared by the feedback questions
 FEEDBACK_RATINGS = ("1", "2", "3", "4", "5")
 
-# Feedback scale questions, in the order they appear on the form
+# Feedback scale questions, in the order they appear on the form. The Google
+# Form only words the ends of each scale, so `mid_labels` supply wording for
+# the ratings in between - an instructor shouldn't have to guess what a bare
+# "3" means.
 FEEDBACK_SCALES = {
     "confidence": {
         "prompt": (
@@ -43,6 +46,11 @@ FEEDBACK_SCALES = {
         ),
         "min_label": "Not Confident",
         "max_label": "Very Confident",
+        "mid_labels": {
+            "2": "Slightly not confident",
+            "3": "Neither confident nor unconfident",
+            "4": "Confident",
+        },
     },
     "materials": {
         "prompt": (
@@ -51,13 +59,24 @@ FEEDBACK_SCALES = {
         ),
         "min_label": "Poor",
         "max_label": "Excellent",
+        "mid_labels": {"2": "Below average", "3": "Average", "4": "Good"},
     },
     "overall": {
         "prompt": "Overall, how would you rate the class as a teaching experience?",
         "min_label": "Poor",
         "max_label": "Excellent",
+        "mid_labels": {"2": "Below average", "3": "Average", "4": "Good"},
     },
 }
+
+
+def _scale_labels(spec: dict[str, Any]) -> dict[str, str]:
+    """Wording for every rating on a feedback scale, lowest to highest"""
+    ratings = list(FEEDBACK_RATINGS)
+    labels = dict(spec.get("mid_labels") or {})
+    labels[ratings[0]] = spec["min_label"]
+    labels[ratings[-1]] = spec["max_label"]
+    return {rating: labels.get(rating, "") for rating in ratings}
 
 
 class InvalidSubmission(ValueError):
@@ -106,6 +125,7 @@ def form_options() -> dict[str, Any]:
                 "options": list(FEEDBACK_RATINGS),
                 "min_label": spec["min_label"],
                 "max_label": spec["max_label"],
+                "labels": _scale_labels(spec),
             }
             for key, spec in FEEDBACK_SCALES.items()
         ],

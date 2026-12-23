@@ -102,6 +102,22 @@ def test_form_options(cfg, mocker):
         "options": ["1", "2", "3", "4", "5"],
         "min_label": "Not Confident",
         "max_label": "Very Confident",
+        # Every rating is worded, so an instructor never has to guess what a
+        # bare "3" means
+        "labels": {
+            "1": "Not Confident",
+            "2": "Slightly not confident",
+            "3": "Neither confident nor unconfident",
+            "4": "Confident",
+            "5": "Very Confident",
+        },
+    }
+    assert got["feedback"][2]["labels"] == {
+        "1": "Poor",
+        "2": "Below average",
+        "3": "Average",
+        "4": "Good",
+        "5": "Excellent",
     }
     assert got["tool_areas"] == TOOL_AREAS
 

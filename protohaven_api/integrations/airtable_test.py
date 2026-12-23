@@ -684,6 +684,34 @@ def test_prefill_form_matches_clearance_names_and_codes(mocker):
     ]
 
 
+def test_prefill_labels_with_area_prefixed_clearances():
+    """Class clearances named like the Google Form checkbox still match
+
+    Clearance Codes rows read `Forge - FRG: Forge`, and some codes are shared
+    by several checkboxes (`FRG` is both the forge and its propane tanks), so
+    the clearance's own name picks between them.
+    """
+    options = [
+        {"value": "Forge - FRG: Forge", "code": "FRG", "name": "Forge"},
+        {"value": "Forge - PT: Propane Tanks", "code": "FRG", "name": "Propane Tanks"},
+        {"value": "General Wood - TB: Table Saw", "code": "TB", "name": "Table Saw"},
+    ]
+    assert a._tool_prefill_labels(
+        ["Forge - FRG: Forge", "General Wood - TB: Table Saw", "TB"], options
+    ) == [
+        "Forge - FRG: Forge",
+        "General Wood - TB: Table Saw",
+        "General Wood - TB: Table Saw",
+    ]
+    assert a._tool_prefill_labels(["Forge - PT: Propane Tanks"], options) == [
+        "Forge - PT: Propane Tanks"
+    ]
+    # Tool names still match on their own
+    assert a._tool_prefill_labels(["Table Saw"], options) == [
+        "General Wood - TB: Table Saw"
+    ]
+
+
 def test_prefill_form_without_form_options(mocker):
     """Unknown tool clearances are skipped when the Google Form can't be read"""
     sc = _scheduled_class()
@@ -963,163 +991,60 @@ def test_log_comms_success_and_error(mocker):
 
 
 def test_get_clearance_codes(mocker):
-    """Clearance code options are sorted and include their record IDs and area"""
-    mocker.patch.object(
-        a,
-        "get_tools",
-        return_value=[
-            {
-                "fields": {
-                    "Tool Code": "WOD",
-                    "Name (from Shop Area)": ["Woodshop"],
-                }
-            },
-            {
-                "fields": {
-                    "Tool Code": "MET",
-                    "Name (from Shop Area)": ["Metal Shop"],
-                }
-            },
-        ],
-    )
+    """Clearance code options carry the area their Form Name spells out"""
     mocker.patch.object(
         a,
         "get_all_records",
         return_value=[
-            {"id": "cc2", "fields": {"Code": "WOD", "Form Name": "Woodshop"}},
-            {"id": "cc1", "fields": {"Code": "MET", "Form Name": "Metal Shop"}},
+            {
+                "id": "cc2",
+                "fields": {"Code": "WOD", "Form Name": "Woodshop - WOD: Tablesaw"},
+            },
+            {
+                "id": "cc1",
+                "fields": {"Code": "MET", "Form Name": "Metal Shop - MET: Lathe"},
+            },
             {"id": "cc3", "fields": {"Code": None, "Form Name": "Lathe"}},
         ],
     )
     assert a.get_clearance_codes() == [
-        {"id": "cc3", "code": None, "name": "Lathe", "area": None},
-        {"id": "cc1", "code": "MET", "name": "Metal Shop", "area": "Metal Shop"},
-        {"id": "cc2", "code": "WOD", "name": "Woodshop", "area": "Woodshop"},
-    ]
-
-
-def test_get_clearance_codes_numeric_tool_suffixes(mocker):
-    """Tools are coded per machine (SBL1, SBL2) while clearance codes are the
-    shared prefix (SBL), so the areas of both tools are attributed to SBL"""
-    mocker.patch.object(
-        a,
-        "get_tools",
-        return_value=[
-            {"fields": {"Tool Code": "SBL1", "Name (from Shop Area)": ["Finishing"]}},
-            {"fields": {"Tool Code": "SBL2", "Name (from Shop Area)": ["Finishing"]}},
-        ],
-    )
-    mocker.patch.object(
-        a,
-        "get_all_records",
-        side_effect=lambda base, tbl, *args, **kwargs: (
-            [{"id": "cc1", "fields": {"Code": "SBL", "Form Name": "SBL: Sandblaster"}}]
-            if tbl == "clearance_codes"
-            else []
-        ),
-    )
-    assert a.get_clearance_codes() == [
+        {"id": "cc3", "code": None, "name": "Lathe", "area": "Other"},
         {
             "id": "cc1",
-            "code": "SBL",
-            "name": "SBL: Sandblaster",
-            "area": "Finishing",
-        }
-    ]
-
-
-def test_get_clearance_codes_area_from_classes(mocker):
-    """Clearances are grouped by the area of the classes that grant them.
-
-    Clearance Codes rows have no area of their own, so it comes from the class
-    templates that award the clearance, which is the grouping the Google Form
-    uses for its checkboxes.
-    """
-    mocker.patch.object(a, "get_tools", return_value=[])
-    mocker.patch.object(
-        a,
-        "get_all_records",
-        side_effect=lambda base, tbl, *args, **kwargs: {
-            "classes": [
-                {
-                    "fields": {
-                        "Name (from Area)": ["Lasers"],
-                        "Form Name (from Clearance)": [
-                            "LS: Laser (Rabbit)",
-                            "TRT: Laser 3 (Trotec)",
-                        ],
-                    }
-                },
-                # Areas come from the classes only; sections without one are
-                # skipped rather than grouping a clearance under an empty area
-                {
-                    "fields": {
-                        "Name (from Area)": [],
-                        "Form Name (from Clearance)": ["X"],
-                    }
-                },
-            ],
-            "clearance_codes": [
-                {
-                    "id": "cc1",
-                    "fields": {"Code": "LS", "Form Name": "LS: Laser (Rabbit)"},
-                },
-                {"id": "cc2", "fields": {"Code": "TRT", "Form Name": "TRT: Laser 3"}},
-                {
-                    "id": "cc3",
-                    "fields": {"Code": "RTO", "Form Name": "RTO: Orientation"},
-                },
-            ],
-        }[tbl],
-    )
-    # Sorted by clearance code, with RTO left without an area
-    assert a.get_clearance_codes() == [
-        {
-            "id": "cc1",
-            "code": "LS",
-            "name": "LS: Laser (Rabbit)",
-            "area": "Lasers",
+            "code": "MET",
+            "name": "Metal Shop - MET: Lathe",
+            "area": "Metal Shop",
         },
-        {"id": "cc3", "code": "RTO", "name": "RTO: Orientation", "area": None},
         {
             "id": "cc2",
-            "code": "TRT",
-            "name": "TRT: Laser 3",
-            "area": "Lasers",
+            "code": "WOD",
+            "name": "Woodshop - WOD: Tablesaw",
+            "area": "Woodshop",
         },
     ]
-
-
-def test_tool_clearance_links_are_preferred(mocker):
-    """A tool's linked clearance codes give better areas than its tool code"""
-    mocker.patch.object(
-        a,
-        "get_tools",
-        return_value=[
-            {
-                "fields": {
-                    "Tool Code": "LS1",
-                    "Name (from Shop Area)": ["Sheet Metals"],
-                    "Clearance Code (from Clearance Required)": ["SHM"],
-                }
-            },
-            {
-                "fields": {
-                    "Tool Code": "LS1",
-                    "Name (from Shop Area)": '["Lasers"]',
-                }
-            },
-        ],
-    )
-    assert a._tool_areas_by_code() == {"SHM": "Sheet Metals", "LS": "Lasers"}
 
 
 CLEARANCE_CODES = [
-    {"id": "1", "code": "TWD", "name": "TWD: TIG Welder", "area": "Welding"},
-    {"id": "2", "code": "MWD", "name": "MWD: MIG Welder", "area": "Welding"},
-    {"id": "3", "code": "WLH", "name": "WLH: Wood Lathe", "area": "Wood Lathe"},
-    {"id": "4", "code": "RTO", "name": "RTO: Tech Orientation", "area": None},
-    {"id": "5", "code": "MTR", "name": "MTR: Miter Saw", "area": "General Wood Tools"},
+    {"id": "1", "code": "TWD", "name": "Welding - TWD: TIG Welder", "area": "Welding"},
+    {"id": "2", "code": "MWD", "name": "Welding - MWD: MIG Welder", "area": "Welding"},
+    {
+        "id": "3",
+        "code": "WLH",
+        "name": "Wood Lathe - WLH: Wood Lathe",
+        "area": "Wood Lathe",
+    },
+    {
+        "id": "4",
+        "code": "RTO",
+        "name": "Tech Clearance - RTO: Orientation",
+        "area": "Tech Clearance",
+    },
+    {
+        "id": "5",
+        "code": "MTR",
+        "name": "General Wood - MTR: Miter Saw",
+        "area": "General Wood",
+    },
     {"id": "6", "code": "ZZZ", "name": "ZZZ: Mystery", "area": None},
 ]
 
@@ -1130,8 +1055,12 @@ def fixture_tool_cfg(mocker):
     a._tool_options_cache.clear()
 
 
-def test_parse_clearance_builds_form_label(tool_cfg):
-    """Options are labelled `<area> - <Form Name>`, matching the Google Form"""
+def test_parse_clearance_uses_form_name_as_label(tool_cfg):
+    """The Google Form checkbox label is the Form Name itself
+
+    Clearance Codes rows spell out their area first, so no separate area
+    lookup is needed to rebuild the label.
+    """
     assert a._parse_clearance(CLEARANCE_CODES[0]) == {
         "value": "Welding - TWD: TIG Welder",
         "area": "Welding",
@@ -1139,27 +1068,24 @@ def test_parse_clearance_builds_form_label(tool_cfg):
         "name": "TIG Welder",
     }
     assert a._parse_clearance(CLEARANCE_CODES[4]) == {
-        "value": "General Wood Tools - MTR: Miter Saw",
-        "area": "General Wood Tools",
+        "value": "General Wood - MTR: Miter Saw",
+        "area": "General Wood",
         "code": "MTR",
         "name": "Miter Saw",
     }
-
-
-def test_parse_clearance_already_prefixed(tool_cfg):
-    """Form Names that already carry the area prefix aren't prefixed twice"""
+    # The clearance's own code wins over the one in its display name
     assert a._parse_clearance(
-        {"code": "TWD", "name": "Welding - TWD: TIG Welder", "area": "Welding"}
+        {"code": "FRG", "name": "Forge - PT: Propane Tanks", "area": "Forge"}
     ) == {
-        "value": "Welding - TWD: TIG Welder",
-        "area": "Welding",
-        "code": "TWD",
-        "name": "TIG Welder",
+        "value": "Forge - PT: Propane Tanks",
+        "area": "Forge",
+        "code": "FRG",
+        "name": "Propane Tanks",
     }
 
 
 def test_parse_clearance_no_area(tool_cfg):
-    """Clearances with no area in the DB are grouped under Other"""
+    """Rows without an area prefix are grouped under Other"""
     assert a._parse_clearance(
         {"code": "ZZZ", "name": "ZZZ: Mystery", "area": None}
     ) == {
@@ -1171,17 +1097,37 @@ def test_parse_clearance_no_area(tool_cfg):
     assert a._parse_clearance({"code": None, "name": None, "area": None}) is None
 
 
+def test_split_clearance_form_name(tool_cfg):
+    """`<area> - <code>: <name>` rows split into their three parts"""
+    assert a._split_clearance_form_name("3D Printing - 3D: 3D Printers") == (
+        "3D Printing",
+        "3D",
+        "3D Printers",
+    )
+    assert a._split_clearance_form_name("Sheet Metal - MSS: Shrinker/Stretcher") == (
+        "Sheet Metal",
+        "MSS",
+        "Shrinker/Stretcher",
+    )
+    assert a._split_clearance_form_name(
+        "Powder Coating & Sandblasting - SBL: Sandblaster"
+    ) == ("Powder Coating & Sandblasting", "SBL", "Sandblaster")
+    # Rows without an area or a code are still usable
+    assert a._split_clearance_form_name("Laser") == ("Other", "", "Laser")
+
+
 def test_get_instructor_log_tool_areas(tool_cfg, mocker):
     """Tool options come from the Clearance Codes table, grouped and sorted"""
     fetch = mocker.patch.object(a, "get_clearance_codes", return_value=CLEARANCE_CODES)
     got = a.get_instructor_log_tool_areas()
     assert [g["area"] for g in got] == [
-        "General Wood Tools",
+        "General Wood",
         "Other",
+        "Tech Clearance",
         "Welding",
         "Wood Lathe",
     ]
-    welding = got[2]["options"]
+    welding = got[3]["options"]
     assert [o["code"] for o in welding] == ["MWD", "TWD"]
     assert welding[0] == {
         "value": "Welding - MWD: MIG Welder",
@@ -1189,7 +1135,8 @@ def test_get_instructor_log_tool_areas(tool_cfg, mocker):
         "name": "MIG Welder",
     }
     # Grouped by area, then sorted by the clearance's display name
-    assert [o["code"] for o in got[1]["options"]] == ["ZZZ", "RTO"]
+    assert [o["code"] for o in got[1]["options"]] == ["ZZZ"]
+    assert [o["code"] for o in got[2]["options"]] == ["RTO"]
     # Cached: the table is read once per TTL, not per class on the log form
     a.get_instructor_log_tool_areas()
     assert fetch.call_count == 1
