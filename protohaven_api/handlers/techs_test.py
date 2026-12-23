@@ -114,6 +114,7 @@ def test_tech_update_as_tech(tech_client, mocker):
         {"shop_tech_shift": ["Funday", "AM"]},
         {"shop_tech_shift": ["Sunday"]},
         {"shop_tech_shift": ["Sunday", "XM"]},
+        {"shop_tech_shift": ["Sun", "AM"]},
         {"shop_tech_shift": "Tue PM extra"},
         {"shop_tech_first_day": "01/02/2024"},
         {"shop_tech_last_day": "2024-02-30"},
@@ -136,7 +137,7 @@ def test_tech_update_rejects_invalid_fields(lead_client, mocker, fields):
     "fields",
     [
         {"shop_tech_shift": ["Sunday", "AM"]},
-        {"shop_tech_shift": ["Sat", "PM"]},
+        {"shop_tech_shift": ["Saturday", "PM"]},
         {"shop_tech_shift": []},
         {"shop_tech_shift": ""},
         {"shop_tech_first_day": "2024-06-01", "shop_tech_last_day": "2024-06-01"},

@@ -447,8 +447,8 @@ DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def _valid_shift(value: Any) -> bool:
-    """Verify a shop tech shift is blank or a weekday (optionally abbreviated,
-    as seen in older data) followed by AM or PM"""
+    """Verify a shop tech shift is blank or a full weekday name followed by AM
+    or PM"""
     if isinstance(value, list):
         value = " ".join(str(v) for v in value if v)
     if not isinstance(value, str):
@@ -458,10 +458,7 @@ def _valid_shift(value: Any) -> bool:
         return True  # Blank shift ("None" in the roster UI) clears the field
     if len(parts) != 2 or parts[1].upper() not in ("AM", "PM"):
         return False
-    day = parts[0].lower()
-    return any(
-        day == d or (len(day) >= 3 and d.startswith(day)) for d in TECH_SHIFT_DAYS
-    )
+    return parts[0].lower() in TECH_SHIFT_DAYS
 
 
 def _valid_date(value: Any) -> bool:

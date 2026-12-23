@@ -12,23 +12,24 @@ import {
 } from './roster_fields';
 
 describe('shift parsing', () => {
-	it('parses full and abbreviated day names', () => {
+	it('parses weekday names case-insensitively', () => {
 		expect(parse_shift('Tuesday PM')).toEqual({ day: 'Tuesday', ap: 'PM' });
-		expect(parse_shift(['Sun', 'AM'])).toEqual({ day: 'Sunday', ap: 'AM' });
-		expect(parse_shift('tues pm')).toEqual({ day: 'Tuesday', ap: 'PM' });
+		expect(parse_shift(['Sunday', 'AM'])).toEqual({ day: 'Sunday', ap: 'AM' });
+		expect(parse_shift('tuesDAY pm')).toEqual({ day: 'Tuesday', ap: 'PM' });
 	});
 
-	it('treats missing or unrecognized shifts as None', () => {
+	it('treats missing, abbreviated or unrecognized shifts as None', () => {
 		expect(parse_shift('')).toEqual({ day: '', ap: '' });
 		expect(parse_shift([null, null])).toEqual({ day: '', ap: '' });
 		expect(parse_shift('Funday AM')).toEqual({ day: '', ap: '' });
-		expect(parse_shift('S AM')).toEqual({ day: '', ap: '' });
+		expect(parse_shift(['Sun', 'AM'])).toEqual({ day: '', ap: '' });
+		expect(parse_shift('Tues PM')).toEqual({ day: '', ap: '' });
 	});
 
 	it('round trips through format_shift', () => {
 		expect(format_shift({ day: 'Monday', ap: 'PM' })).toEqual('Monday PM');
 		expect(format_shift({ day: '', ap: 'PM' })).toEqual('');
-		expect(format_shift(parse_shift('Sat AM'))).toEqual('Saturday AM');
+		expect(format_shift(parse_shift('Saturday AM'))).toEqual('Saturday AM');
 	});
 });
 

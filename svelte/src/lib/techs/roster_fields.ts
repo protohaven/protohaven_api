@@ -26,27 +26,18 @@ export interface AreaOption {
 	lead_emails: string[];
 }
 
-/** Matches a weekday name, tolerating abbreviations found in older data (e.g. "Sun") */
+/** Matches a full weekday name (case-insensitively) */
 function match_day(raw: string): string {
 	const v = (raw || '').trim().toLowerCase();
 	if (!v) {
 		return '';
 	}
-	const exact = SHIFT_DAYS.find((d) => d.toLowerCase() === v);
-	if (exact) {
-		return exact;
-	}
-	if (v.length >= 3) {
-		const matches = SHIFT_DAYS.filter((d) => d.toLowerCase().startsWith(v));
-		if (matches.length === 1) {
-			return matches[0];
-		}
-	}
-	return '';
+	return SHIFT_DAYS.find((d) => d.toLowerCase() === v) || '';
 }
 
-/** Parses a shift ("Sunday AM", ["Sunday", "AM"], ...) into its parts. Unknown
- * or missing shifts return an empty day, which the UI renders as "None". */
+/** Parses a shift ("Sunday AM", ["Sunday", "AM"], ...) into its parts. Any
+ * shift that doesn't parse strictly as "<weekday> <AM|PM>" is treated as
+ * "None", which the UI shows as an empty day. */
 export function parse_shift(raw: string | (string | null)[] | null | undefined): Shift {
 	const text = Array.isArray(raw) ? raw.filter(Boolean).join(' ') : raw || '';
 	const parts = text.trim().split(/\s+/).filter(Boolean);

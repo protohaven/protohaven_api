@@ -5,7 +5,7 @@ const ada = {
 	name: 'Ada Lovelace',
 	email: 'ada@example.com',
 	clearances: ['Woodshop'],
-	shop_tech_shift: ['Sun', 'AM'],
+	shop_tech_shift: ['Sunday', 'AM'],
 	shop_tech_first_day: '2024-01-01',
 	shop_tech_last_day: '2025-01-01',
 	area_lead: ['Woodshop'],
@@ -20,7 +20,7 @@ const grace = {
 	name: 'Grace Hopper',
 	email: 'grace@example.com',
 	clearances: ['Woodshop', 'Metal Shop', 'Lathe'],
-	shop_tech_shift: ['Mon', 'PM'],
+	shop_tech_shift: ['Monday', 'PM'],
 	shop_tech_first_day: '2024-02-01',
 	shop_tech_last_day: '2025-02-01',
 	area_lead: ['Metal Shop'],
@@ -31,9 +31,9 @@ const grace = {
 // Ada leads Woodshop; Grace leads Laser Shop
 const areaLeads = {
 	area_leads: {
-		Woodshop: [{ name: 'Ada Lovelace', email: 'ada@example.com', shift: ['Sun', 'AM'] }],
+		Woodshop: [{ name: 'Ada Lovelace', email: 'ada@example.com', shift: ['Sunday', 'AM'] }],
 		'Metal Shop': [],
-		'Laser Shop': [{ name: 'Grace Hopper', email: 'grace@example.com', shift: ['Mon', 'PM'] }]
+		'Laser Shop': [{ name: 'Grace Hopper', email: 'grace@example.com', shift: ['Monday', 'PM'] }]
 	},
 	other_leads: {}
 };
