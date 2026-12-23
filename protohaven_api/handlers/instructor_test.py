@@ -1608,6 +1608,25 @@ def test_instructor_log_form(mocker, inst_client):
     assert "EVT1" not in json.dumps(rep)
 
 
+def test_instructor_log_form_submissions_unavailable(mocker, inst_client):
+    """The tab still loads when the submissions sheet can't be read"""
+    mocker.patch.object(
+        instructor,
+        "get_dashboard_schedule_sorted",
+        return_value=[_log_form_class(mocker)],
+    )
+    mocker.patch.object(
+        instructor, "_submissions_by_event", side_effect=RuntimeError("no token.json")
+    )
+    mocker.patch.object(
+        instructor.instructor_log, "form_options", return_value=LOG_FORM_OPTIONS
+    )
+    response = inst_client.get("/instructor/log_form")
+    assert response.status_code == 200
+    assert len(response.json["classes"]) == 1
+    assert response.json["classes"][0]["logged"] == []
+
+
 def test_instructor_log_form_skips_unposted_and_future_classes(mocker, inst_client):
     """Only classes that have run and were posted to Eventbrite can be logged"""
     mocker.patch.object(

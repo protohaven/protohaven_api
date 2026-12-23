@@ -1427,7 +1427,13 @@ def instructor_log_form():
         return rep
 
     now = tznow()
-    submissions = _submissions_by_event(email)
+    try:
+        submissions = _submissions_by_event(email)
+    except Exception:  # pylint: disable=broad-exception-caught
+        # "Already logged" markers are a nicety; don't block the log tab when
+        # the submissions sheet is unavailable.
+        log.exception("Failed to fetch existing instructor log submissions")
+        submissions = {}
     classes = [
         _log_form_class_response(c, submissions)
         for c in get_dashboard_schedule_sorted(
