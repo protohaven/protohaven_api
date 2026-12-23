@@ -6,7 +6,7 @@ independently from the main Flask application.
 
 Endpoints:
   GET /find_best_match?search=...&top_n=10&score_cutoff=65
-  GET /find_email_matches?search=...&top_n=5&score_cutoff=80
+  GET /find_account_matches?search=...&top_n=5&score_cutoff=80
   GET /neon_id_from_booked_id?booked_id=<int>
   GET /get?key=<email>
   GET /get_by_neon_id?neon_id=<id>
@@ -89,12 +89,12 @@ def create_app() -> Flask:
 
         return jsonify(results)
 
-    @fapp.route("/find_email_matches")
-    def find_email_matches() -> tuple[Response, int] | Response:
-        """Fuzzy-match a mistyped email address against cached account emails.
+    @fapp.route("/find_account_matches")
+    def find_account_matches() -> tuple[Response, int] | Response:
+        """Fuzzy-match a name or (mistyped) email against cached accounts.
 
         Query params:
-            search: The email address to match (required)
+            search: The name or email address to match (required)
             top_n: Max results to return (default 5)
             score_cutoff: Minimum fuzzy match score 0-100 (default 80)
         """
@@ -106,7 +106,7 @@ def create_app() -> Flask:
         score_cutoff: int = int(request.args.get("score_cutoff", 80))
 
         return jsonify(
-            neon.cache.find_email_matches(
+            neon.cache.find_account_matches(
                 search, top_n=top_n, score_cutoff=score_cutoff
             )
         )

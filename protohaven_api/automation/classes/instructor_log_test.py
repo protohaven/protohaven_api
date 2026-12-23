@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from protohaven_api.automation.classes import instructor_log as il
+from protohaven_api.integrations import airtable
 
 FORM_VALUES = {
     "volunteer_yes": "Yes, please donate my time.",
@@ -14,13 +15,6 @@ FORM_VALUES = {
     "multi_session_continue": "No, we're not done yet",
     "multi_session_wrapup": "Yes, this was the wrap-up session",
 }
-
-TOOLS = (
-    "Welding - TWD: TIG Welder",
-    "Welding - MWD: MIG Welder",
-    "Wood Lathe - WLH: Wood Lathe",
-    "Tech Clearance - RTO: Tech Orientation",
-)
 
 
 @pytest.fixture(name="cfg")
@@ -36,47 +30,53 @@ def fixture_cfg(mocker):
     )
 
 
-def test_split_tool_label():
-    """Tool labels are split into area, code and tool name"""
-    assert il.split_tool_label("Welding - WGR: Tungsten Grinder") == (
-        "Welding",
-        "WGR",
-        "Tungsten Grinder",
+TOOL_AREAS = [
+    {
+        "area": "General Wood",
+        "options": [
+            {
+                "value": "General Wood - MTR: Miter Saw",
+                "code": "MTR",
+                "name": "Miter Saw",
+            }
+        ],
+    },
+    {
+        "area": "Welding",
+        "options": [
+            {"value": "Welding - MWD: MIG Welder", "code": "MWD", "name": "MIG Welder"},
+            {"value": "Welding - TWD: TIG Welder", "code": "TWD", "name": "TIG Welder"},
+        ],
+    },
+]
+
+
+def test_tool_areas_comes_from_clearance_codes_table(mocker):
+    """Tool clearances are read from the Class Automation > Clearance Codes
+    table via Airtable, not from a hardcoded list"""
+    getter = mocker.patch.object(
+        airtable, "get_instructor_log_tool_areas", return_value=TOOL_AREAS
     )
-    assert il.split_tool_label("3D Printing - 3D: 3D Printers") == (
-        "3D Printing",
-        "3D",
-        "3D Printers",
+    assert il.tool_areas() == TOOL_AREAS
+    assert getter.call_count == 1
+
+
+def test_tool_areas_reports_table_errors(mocker):
+    """Airtable failures propagate so the UI can fall back to the old form"""
+    mocker.patch.object(
+        airtable,
+        "get_instructor_log_tool_areas",
+        side_effect=RuntimeError("airtable down"),
     )
-    assert il.split_tool_label("Misc") == ("Other", "", "Misc")
-    assert il.split_tool_label("Scan - QR") == ("Scan", "", "QR")
-
-
-def test_tool_areas_groups_and_sorts(mocker):
-    """Tool options are grouped by area, sorted by area then tool name"""
-    mocker.patch.object(il, "TOOL_OPTIONS", TOOLS)
-    got = il.tool_areas()
-    assert [g["area"] for g in got] == ["Tech Clearance", "Welding", "Wood Lathe"]
-    welding = got[1]["options"]
-    assert [o["code"] for o in welding] == ["MWD", "TWD"]
-    assert welding[0] == {
-        "value": "Welding - MWD: MIG Welder",
-        "code": "MWD",
-        "name": "MIG Welder",
-    }
-
-
-def test_tool_areas_covers_every_form_option():
-    """Every hardcoded tool option lands in exactly one group"""
-    got = il.tool_areas()
-    values = [o["value"] for g in got for o in g["options"]]
-    assert sorted(values) == sorted(il.TOOL_OPTIONS)
-    assert len(values) == len(set(values))
+    with pytest.raises(RuntimeError):
+        il.tool_areas()
 
 
 def test_form_options(cfg, mocker):
     """Form options include hours, session types and feedback scales"""
-    mocker.patch.object(il, "TOOL_OPTIONS", TOOLS)
+    mocker.patch.object(
+        airtable, "get_instructor_log_tool_areas", return_value=TOOL_AREAS
+    )
     got = il.form_options()
     assert got["hours"] == list(il.HOURS)
     assert got["hours"][0] == "0"
@@ -103,7 +103,7 @@ def test_form_options(cfg, mocker):
         "min_label": "Not Confident",
         "max_label": "Very Confident",
     }
-    assert len(got["tool_areas"]) == 3
+    assert got["tool_areas"] == TOOL_AREAS
 
 
 def test_lookup_student_found(mocker):
@@ -118,9 +118,11 @@ def test_lookup_student_found(mocker):
         "cached_membership_and_roles",
         return_value={"membership_status": "active", "roles": ["Instructor"]},
     )
-    got = il.lookup_student(" Jane@Example.com ")
+    got = il.lookup_student(" Jane.Doe@example.com ")
     assert got == {
-        "email": "jane@example.com",
+        "query": "Jane.Doe@example.com",
+        "is_email": True,
+        "email": "jane.doe@example.com",
         "found": True,
         "name": "Jane Doe",
         "membership_status": "active",
@@ -131,7 +133,7 @@ def test_lookup_student_found(mocker):
 def test_lookup_student_not_found(mocker):
     """Unknown emails are reported as not found, not as an error"""
     mocker.patch.object(il.neon, "cached_get", return_value={})
-    mocker.patch.object(il.neon, "cached_find_email_matches", return_value=[])
+    mocker.patch.object(il.neon, "cached_find_account_matches", return_value=[])
     got = il.lookup_student("nobody@example.com")
     assert got["found"] is False
     assert got["membership_status"] == "guest"
@@ -143,7 +145,7 @@ def test_lookup_student_suggestions(mocker):
     mocker.patch.object(il.neon, "cached_get", return_value={})
     mocker.patch.object(
         il.neon,
-        "cached_find_email_matches",
+        "cached_find_account_matches",
         return_value=[
             {"email": "jane.doe@example.com", "name": "Jane Doe", "score": 96}
         ],
@@ -154,27 +156,48 @@ def test_lookup_student_suggestions(mocker):
         {"email": "jane.doe@example.com", "name": "Jane Doe", "score": 96}
     ]
     # pylint: disable-next=no-member
-    il.neon.cached_find_email_matches.assert_called_with("jane.doe@exmple.com", top_n=5)
+    il.neon.cached_find_account_matches.assert_called_with(
+        "jane.doe@exmple.com", top_n=5
+    )
+
+
+def test_lookup_student_by_name(mocker):
+    """Anything that isn't an email is searched against cached account names"""
+    matches = [{"email": "jane.doe@example.com", "name": "Jane Doe", "score": 88}]
+    finder = mocker.patch.object(
+        il.neon, "cached_find_account_matches", return_value=matches
+    )
+    got = il.lookup_student("Jane D")
+    assert got == {
+        "query": "Jane D",
+        "is_email": False,
+        "email": None,
+        "found": False,
+        "name": None,
+        "membership_status": None,
+        "roles": [],
+        "suggestions": matches,
+    }
+    finder.assert_called_with("Jane D", top_n=5)
 
 
 def test_lookup_student_suggestion_failure(mocker):
     """Unavailable suggestions never break a student lookup"""
     mocker.patch.object(il.neon, "cached_get", return_value={})
     mocker.patch.object(
-        il.neon, "cached_find_email_matches", side_effect=RuntimeError("cache down")
+        il.neon, "cached_find_account_matches", side_effect=RuntimeError("cache down")
     )
     assert il.lookup_student("nobody@example.com")["suggestions"] == []
+    assert il.lookup_student("Jane")["suggestions"] == []
 
 
-def test_lookup_student_invalid_and_failure(mocker):
-    """Malformed emails are rejected, Neon errors degrade to 'not found'"""
-    mocker.patch.object(il.neon, "cached_find_email_matches", return_value=[])
-    got = il.lookup_student("not-an-email")
-    assert got["error"] == "Not a valid email address"
-    assert got["found"] is False
+def test_lookup_student_neon_failure(mocker):
+    """Neon errors degrade to 'not found' rather than failing the lookup"""
+    mocker.patch.object(il.neon, "cached_find_account_matches", return_value=[])
     mocker.patch.object(il.neon, "cached_get", side_effect=RuntimeError("boom"))
     got = il.lookup_student("foo@example.com")
     assert got["found"] is False
+    assert got["membership_status"] == "guest"
 
 
 def _data(**kwargs):
@@ -193,6 +216,9 @@ def _data(**kwargs):
 
 def test_build_form_data(cfg, mocker):
     """A complete submission is mapped onto the Google Form's fields"""
+    mocker.patch.object(
+        airtable, "get_instructor_log_tool_areas", return_value=TOOL_AREAS
+    )
     mocker.patch.object(il, "lookup_student", return_value={"found": True})
     got, warnings = il.build_form_data(
         _data(

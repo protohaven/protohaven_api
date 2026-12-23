@@ -186,8 +186,8 @@ def test_find_best_match_without_cache(mocker):
     assert list(c.find_best_match("Albert Bobson", top_n=2)) == ["A"]
 
 
-def test_find_email_matches(mocker):
-    """Typo'd emails are matched against cached account emails only"""
+def test_find_account_matches(mocker):
+    """Typo'd emails and names are matched against cached accounts"""
     c = n.AccountCache()
     mocker.patch.object(
         n,
@@ -199,27 +199,32 @@ def test_find_email_matches(mocker):
         ("bob@protohaven.org", "Bob", "Smith", 2),
         ("x@y.com", "X", "Y", 3),
     ]:
-        c.update(
-            mocker.MagicMock(
-                email=email,
-                fname=fname,
-                lname=lname,
-                neon_id=neon_id,
-                booked_id=None,
-                discord_user=None,
-            )
+        m = mocker.MagicMock(
+            email=email,
+            fname=fname,
+            lname=lname,
+            neon_id=neon_id,
+            booked_id=None,
+            discord_user=None,
         )
+        m.name = f"{fname} {lname}"
+        c.update(m)
 
-    got = c.find_email_matches("jane.doe@exmple.com")
+    got = c.find_account_matches("jane.doe@exmple.com")
     assert [(m["email"], m["score"]) for m in got] == [("jane.doe@example.com", 97)]
 
-    # Names are matched too, but only emails are suggested
-    assert [m["email"] for m in c.find_email_matches("BOB@protohaven.com")] == [
+    # Partial emails are matched
+    assert [m["email"] for m in c.find_account_matches("BOB@protohaven.com")] == [
         "bob@protohaven.org"
     ]
+    # Names are matched too, so students can be found without their email
+    assert [m["email"] for m in c.find_account_matches("Jane Doe")] == [
+        "jane.doe@example.com"
+    ]
+    assert c.find_account_matches("jane doe")[0]["name"] == "Jane Doe"
     # Nothing similar enough, or an empty search
-    assert c.find_email_matches("nobody@nowhere.net") == []
-    assert c.find_email_matches("") == []
+    assert c.find_account_matches("nobody@nowhere.net") == []
+    assert c.find_account_matches("") == []
 
 
 def test_find_best_match(mocker):

@@ -6,9 +6,11 @@ hand (`forms/instructor_log` in config.yaml), so downstream automation (the
 instructor hours spreadsheet, clearance automation, etc) keeps working.
 
 The form's field IDs live in config.yaml and its fixed choice lists (hours,
-tool clearances, feedback scales) are hardcoded below, so submitting a log is
-a single POST to the form's formResponse endpoint - same as the other Google
-Forms we submit to.
+feedback scales) are hardcoded below, so submitting a log is a single POST to
+the form's formResponse endpoint - same as the other Google Forms we submit
+to. Tool clearance choices come from the Class Automation > Clearance Codes
+table instead, so Education Leads can add or rename clearances without a code
+change.
 """
 
 import logging
@@ -27,25 +29,7 @@ _EMAIL_RE = re.compile(r"^[^@\s,]+@[^@\s,]+\.[^@\s,]+$")
 _PAGE_HISTORY = "0,1"
 
 # "Scheduled Class Hours" dropdown, in half-hour steps
-HOURS = (
-    "0",
-    "0.5",
-    "1",
-    "1.5",
-    "2",
-    "2.5",
-    "3",
-    "3.5",
-    "4",
-    "4.5",
-    "5",
-    "5.5",
-    "6",
-    "6.5",
-    "7",
-    "7.5",
-    "8",
-)
+HOURS = tuple(f"{half_hr / 2:g}" for half_hr in range(17))
 
 # The 1-5 scale options shared by the feedback questions
 FEEDBACK_RATINGS = ("1", "2", "3", "4", "5")
@@ -75,141 +59,22 @@ FEEDBACK_SCALES = {
     },
 }
 
-# Checkbox options on the Google Form's tool clearances question, verbatim.
-# Google silently drops answers that don't exactly match an option label, so
-# these must be updated if Education Leads edit the form.
-TOOL_OPTIONS = (
-    "3D Printing - 3D: 3D Printers",
-    "CNC Plasma - CPS: CNC Plasma Cutter",
-    "CNC Router - CCR: CNC Router",
-    "Digital - CAD: Fusion 360",
-    "Digital - INK: Inkscape",
-    "Electronics - BPS: Bench Power Supply",
-    "Electronics - ERO: Reflow Oven",
-    "Electronics - FGR: Function Generator",
-    "Electronics - HAS: Hot Air Rework Station",
-    "Electronics - MCM: Micro Mill",
-    "Electronics - OSC: Oscilloscope",
-    "Finishing - LPC: Large Powder Coating Oven",
-    "Finishing - PDB: Powder Coating Booth",
-    "Finishing - SBL: Sandblaster",
-    "Finishing - SPD: Small Powder Coating Oven",
-    "Forge - BGR: Belt Grinder",
-    "Forge - FRG: Forge",
-    "Forge - FTH: Forge Torches",
-    "Forge - PHR: Power Hammer",
-    "Forge - PT: Propane Tanks",
-    "General Metal - ABG: Aluminium Bench Grinder",
-    "General Metal - GDD: Disc Grinder",
-    "General Metal - MCS: Metal Chopsaw",
-    "General Metal - MDP: Metal Drill Press",
-    "General Wood - MTR: Miter Saw",
-    "General Wood - PNL: Panel Saw",
-    "General Metal - RBP: Arbor Press",
-    "General Metal - SBG: Steel Bench Grinder",
-    "General Wood - SCS: Scroll Saw",
-    "General Metal - SHP: Shop Press",
-    "General Wood - SPS: Spindle Sander",
-    "General Wood - TB: Table Saw",
-    "General Metal - VMB: Vertical Metal Bandsaw",
-    "General Wood - WDB: Woodworking Bandsaw",
-    "General Wood - WDP: Woodshop Drill Press",
-    "General Wood - WDS: Belt and Disc Sander",
-    "Graphics - CHP: Cap Press",
-    "Graphics - DSB: Dye Sublimation Printer",
-    "Graphics - HPR: Heat Press",
-    "Graphics - VLC: Vinyl Cutter",
-    "Industrial Metal - CLD: Cold Saw",
-    "Industrial Metal - HRB: Horizontal Bandsaw",
-    "Industrial Metal - IRN: Ironworker",
-    "Jewelry - JHS: Jewelry Hand Shearer",
-    "Jewelry - JHT: Hand Tools (Jewelry)",
-    "Jewelry - KLN: Kiln",
-    "Jewelry - PKL: Pickle",
-    "Jewelry - PMC: Buffer",
-    "Jewelry - RLM: Rolling Mill",
-    "Jewelry - RTT: Rotary Tool",
-    "Jewelry - SLT: Jewelry Torch",
-    "Jewelry - TMB: Tumbler",
-    "Jewelry - USC: Ultrasonic Cleaner",
-    "Lasers - LS: Laser (Rabbit)",
-    "Lasers - TRT: Laser 3 (Trotec)",
-    "Machining - MLL: Manual Mill",
-    "Machining - MML: Manual Metal Lathe",
-    "Machining - PGM: Pantograph Mill",
-    "Machining - SRG: Surface Grinder",
-    "Machining - TMH: Tormach",
-    "Metrology - HTG: Height Gauge",
-    "Metrology - RHT: Rockwell Hardness Tester",
-    "Metrology - SFP: Surface Plate",
-    "Millwork - DRS: Drum Sander",
-    "Millwork - JNT: Jointer",
-    "Millwork - PNR: Planer",
-    "Millwork - PRT: PantoRouter",
-    "Millwork - RSB: Resaw Bandsaw",
-    "Millwork - RTB: Router Table",
-    "Millwork - TGR: Tool Grinder",
-    "Plastics - IJM: Injection Molder",
-    "Plastics - PPS: Precious Plastics Shredder",
-    "Plastics - VFM: Vacuum Former",
-    "Sheet Metal - ESR: Electric Slip Roll",
-    "Sheet Metal - HBR: Finger Brake",
-    "Sheet Metal - HNR: Hand Notcher",
-    "Sheet Metal - MSS: Metal Shrinker/Stretcher",
-    "Sheet Metal - SHR: Shear",
-    "Sheet Metal - TRP: Turret Punch",
-    "Textiles - CEM: Embroidery Machine",
-    "Textiles - ISG: Juki Serger",
-    "Textiles - ISS: Juki Straight Stitch",
-    "Textiles - IWF: Juki Walking Foot",
-    "Welding - OAT: Oxy-Acetylene Torch",
-    "Welding - MPL: Manual Plasma Cutter",
-    "Welding - MWD: MIG Welder",
-    "Welding - SPW: Spot Welder",
-    "Welding - TWD: TIG Welder",
-    "Welding - WGR: Tungsten Grinder",
-    "Wood Lathe - WLH: Wood Lathe",
-    "Tech Clearance - MAB: Maintenance (Basics)",
-    "Tech Clearance - MGT: Maintenance (Gas Tanks)",
-    "Tech Clearance - MLO: Maintenance (Laser Optics)",
-    "Tech Clearance - RTO: Tech Orientation",
-    "Tech Clearance - RDS: Tech Digital Systems",
-)
-
 
 class InvalidSubmission(ValueError):
     """Raised when an instructor log submission is missing or malformed"""
 
 
-def split_tool_label(label: str) -> tuple[str, str, str]:
-    """Split a tool option label into (area, code, name).
-
-    Google Form tool options look like `Welding - WGR: Tungsten Grinder`.
-    """
-    area, sep, rest = label.partition(" - ")
-    if not sep:
-        area, rest = "Other", label
-    code, colon, name = rest.partition(":")
-    if not colon:
-        return area.strip(), "", rest.strip()
-    return area.strip(), code.strip().upper(), name.strip()
-
-
 def tool_areas() -> list[dict[str, Any]]:
-    """Tool clearance checkbox options, grouped by shop area"""
-    groups: dict[str, list[dict[str, str]]] = {}
-    for label in TOOL_OPTIONS:
-        area, code, name = split_tool_label(label)
-        groups.setdefault(area, []).append(
-            {"value": label, "code": code, "name": name or label}
-        )
-    return [
-        {
-            "area": area,
-            "options": sorted(options, key=lambda o: o["name"].lower()),
-        }
-        for area, options in sorted(groups.items())
-    ]
+    """Tool clearance checkbox options, grouped by shop area
+
+    Options come from the Class Automation > Clearance Codes table, so
+    Education Leads can add or rename clearances without a code change.
+    """
+    # Imported here to avoid a circular import at module load
+    # pylint: disable=import-outside-toplevel
+    from protohaven_api.integrations import airtable
+
+    return airtable.get_instructor_log_tool_areas()
 
 
 def _session_types() -> list[str]:
@@ -247,46 +112,52 @@ def form_options() -> dict[str, Any]:
     }
 
 
-def suggest_student_emails(email: str, top_n: int = 5) -> list[dict[str, Any]]:
-    """Suggest Neon account emails close to a (likely mistyped) address.
+def suggest_student_matches(query: str, top_n: int = 5) -> list[dict[str, Any]]:
+    """Suggest Neon accounts matching a student name or (mistyped) email.
 
     Returns `{"email", "name", "score"}` dicts, best match first. Best-effort:
     failures to reach the cache/cache server result in no suggestions.
     """
     try:
-        return neon.cached_find_email_matches(email, top_n=top_n) or []
+        return neon.cached_find_account_matches(query, top_n=top_n) or []
     except Exception:  # pylint: disable=broad-exception-caught
-        log.exception(f"Failed to look up similar emails for {email}")
+        log.exception(f"Failed to look up Neon accounts matching {query}")
         return []
 
 
-def lookup_student(email: str) -> dict[str, Any]:
-    """Vet a student email against Neon accounts.
+def lookup_student(query: str) -> dict[str, Any]:
+    """Vet a student email - or search for a student by name - in Neon.
 
     Used by the log form UI so instructors pick registered students instead of
-    typing (and mistyping) their emails. When no account is found, close
-    matches from the account cache are returned as `suggestions` so typos can
-    be corrected before submitting.
+    typing (and mistyping) their emails. Emails are vetted against the Neon
+    account cache; anything else is treated as a name search, with matching
+    accounts returned as `suggestions` to pick from. Emails with no Neon
+    account also get close matches as `suggestions`, so typos can be corrected
+    before submitting.
     """
-    email = (email or "").strip().lower()
+    query = (query or "").strip()
+    is_email = bool(_EMAIL_RE.match(query.lower()))
     result: dict[str, Any] = {
-        "email": email,
+        "query": query,
+        "is_email": is_email,
+        "email": query.lower() if is_email else None,
         "found": False,
         "name": None,
-        "membership_status": "guest",
+        "membership_status": None,
         "roles": [],
     }
-    if not _EMAIL_RE.match(email):
-        result["error"] = "Not a valid email address"
-        result["suggestions"] = suggest_student_emails(email)
+    if not is_email:
+        result["suggestions"] = suggest_student_matches(query)
         return result
+    email = result["email"]
+    result["membership_status"] = "guest"
     try:
         accounts = neon.cached_get(email) or {}
     except Exception:  # pylint: disable=broad-exception-caught
         log.exception(f"Failed to look up Neon account for {email}")
         accounts = {}
     if not accounts:
-        result["suggestions"] = suggest_student_emails(email)
+        result["suggestions"] = suggest_student_matches(email)
         return result
     info = neon.cached_membership_and_roles(email)
     result["membership_status"] = info.get("membership_status", "guest")
@@ -365,12 +236,21 @@ def _class_fields(data: dict[str, Any]) -> dict:
 
 
 def _tool_fields(data: dict[str, Any]) -> list[str]:
-    """Validate tool clearances against the options on the Google Form"""
+    """Validate tool clearances against the Clearance Codes table"""
     tools = [str(t) for t in (data.get("tools") or [])]
-    unknown = [t for t in tools if t not in TOOL_OPTIONS]
+    try:
+        known = {
+            t for area in tool_areas() for t in (o["value"] for o in area["options"])
+        }
+    except Exception:  # pylint: disable=broad-exception-caught
+        # The options came from this same table a moment ago; if it's
+        # unreachable now, trust the submission rather than dropping clearances.
+        log.exception("Unable to validate tool clearances; submitting as-is")
+        return tools
+    unknown = [t for t in tools if t not in known]
     if unknown:
         log.warning(f"Dropping unrecognized tool clearances: {unknown}")
-    return [t for t in tools if t in TOOL_OPTIONS]
+    return [t for t in tools if t in known]
 
 
 def _feedback_fields(data: dict[str, Any]) -> dict[str, str]:

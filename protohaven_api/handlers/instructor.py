@@ -1499,11 +1499,16 @@ def instructor_log_attendees():
     Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
 )
 def instructor_log_student_lookup():
-    """Vet a student email against Neon accounts for the instructor log tab"""
-    email = request.args.get("email")
-    if not email:
-        return Response("Requires URL parameter 'email'", status=400)
-    return instructor_log.lookup_student(email)
+    """Vet a student email (or search by name) against Neon accounts.
+
+    `q` is what the instructor has typed so far: an email address is vetted
+    against Neon, anything else is searched against cached account names.
+    `email` is accepted as an alias for backwards compatibility.
+    """
+    query = request.args.get("q") or request.args.get("email")
+    if not query:
+        return Response("Requires URL parameter 'q'", status=400)
+    return instructor_log.lookup_student(query)
 
 
 @page.route("/instructor/log_form", methods=["POST"])

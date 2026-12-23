@@ -724,41 +724,71 @@ class AccountCache(WarmDict):
         ):
             yield m[2]
 
-    def find_email_matches(
+    def _match_candidates(self):
+        """Index cached accounts by the text they can be searched on.
+
+        Returns `(candidates, names)`: `candidates` holds an
+        `(email, processed_text)` pair per searchable field, so an account with
+        both a name and an email appears twice; `names` maps email to name.
+        """
+        with self.mu:
+            emails = list(self.fuzzy.keys())
+        names: dict[str, str | None] = {}
+        candidates: list[tuple[str, str]] = []
+        for email in emails:
+            accounts = super().get(email) or {}
+            name = next(
+                (
+                    a.name
+                    for a in accounts.values()
+                    if isinstance(getattr(a, "name", None), str)
+                ),
+                None,
+            )
+            names[email] = name
+            for text in (email, name):
+                processed = rapidfuzz.utils.default_process(text or "")
+                if processed:
+                    candidates.append((email, processed))
+        return candidates, names
+
+    def find_account_matches(
         self, search_string: str, top_n: int = 5, score_cutoff: int = 80
     ) -> list[dict[str, Any]]:
-        """Fuzzy-match a (likely mistyped) email address against cached emails.
+        """Fuzzy-match a search string against cached account names and emails.
 
-        Unlike `find_best_match`, only email addresses are considered, so
-        callers can suggest corrections for an address that isn't on file.
-        Returns dicts of `{"email", "name", "score"}`, best match first.
+        Used to vet (and correct) the student emails/names entered in the
+        instructor log form. Returns dicts of `{"email", "name", "score"}`,
+        best match first.
         """
         needle = rapidfuzz.utils.default_process(search_string or "")
         if not needle:
             return []
-        with self.mu:
-            choices = {
-                email: rapidfuzz.utils.default_process(email) for email in self.fuzzy
-            }
+        # rapidfuzz scores the text of each choice and hands back its index; an
+        # account that matches on both name and email is deduplicated below.
+        candidates, names = self._match_candidates()
+        found = set()
         result = []
-        for _, score, email in rapidfuzz.process.extract(
+        for _, score, idx in rapidfuzz.process.extract(
             needle,
-            choices,
+            [c[1] for c in candidates],
             scorer=rapidfuzz.fuzz.ratio,
             score_cutoff=score_cutoff,
-            limit=top_n,
+            limit=top_n * 2,  # accounts can match on both name and email
         ):
-            accounts = super().get(email) or {}
+            email = candidates[idx][0]
+            if email in found:
+                continue
+            found.add(email)
             result.append(
                 {
                     "email": email,
-                    "name": next(
-                        (a.name for a in accounts.values() if getattr(a, "name", None)),
-                        None,
-                    ),
+                    "name": names.get(email),
                     "score": round(score),
                 }
             )
+            if len(result) >= top_n:
+                break
         return result
 
     def find_best_match(self, search_string, top_n=10, score_cutoff=65):
@@ -813,20 +843,20 @@ def cached_find_best_match(
     return [Member(**m) for m in data]
 
 
-def cached_find_email_matches(
+def cached_find_account_matches(
     search_string: str, top_n: int = 5, score_cutoff: int = 80
 ) -> list[dict[str, Any]]:
-    """Suggest cached Neon account emails close to a mistyped address.
+    """Suggest cached Neon accounts matching a name or (mistyped) email.
 
     Falls back to local neon.cache if cache_server is not enabled in config.
     """
     if not get_config("cache_server/enabled", False, as_bool=True):
-        return cache.find_email_matches(
+        return cache.find_account_matches(
             search_string, top_n=top_n, score_cutoff=score_cutoff
         )
 
     data = get_connector().cache_server_request(
-        "/find_email_matches",
+        "/find_account_matches",
         {
             "search": search_string,
             "top_n": top_n,

@@ -12,7 +12,6 @@ from typing import Any, Iterable
 
 from dateutil import parser as dateparser
 
-from protohaven_api.automation.classes import instructor_log
 from protohaven_api.config import get_config, safe_parse_datetime, tz, tznow
 from protohaven_api.integrations.airtable_base import (
     _apply_fields_param,
@@ -28,7 +27,7 @@ from protohaven_api.integrations.airtable_base import (
     update_record,
     write_backup_tar,
 )
-from protohaven_api.integrations.data.warm_cache import WarmDict
+from protohaven_api.integrations.data.warm_cache import TTLCache, WarmDict
 from protohaven_api.integrations.models import (
     AreaID,
     ClearanceCodeFull,
@@ -36,6 +35,7 @@ from protohaven_api.integrations.models import (
     NeonID,
     SignInEvent,
     ToolCode,
+    clearance_short,
 )
 
 log = logging.getLogger("integrations.airtable")
@@ -255,21 +255,16 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
     def prefill_form(self, pass_emails: list[str], session_idx: int = 0):
         """Return prefilled instructor log submission form"""
         # Clearances are prefilled using the option labels on the Google Form
-        # itself (e.g. "Welding - TWD: TIG Welder"); if the form can't be read
+        # itself (e.g. "Welding - TWD: TIG Welder"); if the table can't be read
         # we simply leave the tool checkboxes unselected.
         try:
-            by_code = {
-                o["code"].upper(): o["value"]
-                for a in instructor_log.tool_areas()
-                for o in a["options"]
-                if o.get("code")
-            }
+            options = [
+                o for area in get_instructor_log_tool_areas() for o in area["options"]
+            ]
         except Exception as e:  # pylint: disable=broad-except
             log.warning(f"Unable to read instructor log form tool options: {e}")
-            by_code = {}
-        tool_codes = [
-            by_code[c.upper()] for c in self.clearances if c.upper() in by_code
-        ]
+            options = []
+        tool_codes = _tool_prefill_labels(self.clearances, options)
 
         # Get form configuration
         form_base = get_config("forms/instructor_log/base_url")
@@ -616,16 +611,128 @@ def _first_area(v) -> str | None:
 
 
 def _tool_areas_by_code() -> dict[str, str]:
-    """Map normalized tool code to the first shop area for that tool."""
+    """Map short clearance code to the first shop area of its tools.
+
+    Tools are coded per-machine (e.g. `SBL1`, `SBL2`) while clearance codes
+    are the shared prefix (`SBL`), so codes are shortened with
+    `clearance_short` before matching.
+    """
     result = {}
     for row in get_tools():
         fields = row["fields"]
-        code = _tool_code(fields.get("Tool Code") or fields.get("Tool_Code"))
+        code = clearance_short(fields.get("Tool Code") or fields.get("Tool_Code"))
         if not code:
             continue
         area = _first_area(fields.get("Name (from Shop Area)") or fields.get("Areas"))
-        if area:
+        if area and code not in result:
             result[code] = area
+    return result
+
+
+# Clearance codes are edited by hand, so the instructor log form's tool
+# options are re-read periodically rather than on every page load.
+TOOL_OPTIONS_TTL_SEC = 600
+_tool_options_cache = TTLCache(TOOL_OPTIONS_TTL_SEC)
+
+
+def _area_label(area: str, code: str = "") -> str:
+    """Map a clearance's shop area to the wording used on the Google Form.
+
+    The Google Form's tool checkboxes are labelled `<area> - <Form Name>` (e.g.
+    `General Wood - MTR: Miter Saw`), and the shop area names in the Tools &
+    Equipment base don't always match the form's wording, so
+    `forms/instructor_log/tool_area_labels` in config.yaml renames them.
+    Clearances that aren't tied to a tool (e.g. Tech Orientation) have no shop
+    area at all; `tool_area_by_code` assigns one so they can still be grouped.
+    """
+    if not area:
+        by_code = get_config("forms/instructor_log/tool_area_by_code") or {}
+        return by_code.get(code.upper()) or "Other"
+    labels = get_config("forms/instructor_log/tool_area_labels") or {}
+    return labels.get(area) or area
+
+
+def _parse_clearance(row: dict[str, Any]) -> dict[str, str] | None:
+    """Convert a Clearance Codes table row into a tool checkbox option.
+
+    The option `value` is the exact label of the matching checkbox on the
+    Google Form, which is `<area> - <Form Name>`; Google silently drops answers
+    that don't match an option label, so it's rebuilt here from the table's
+    "Form Name" field (e.g. `TWD: TIG Welder`) and the clearance's shop area.
+    """
+    form_name = str(row.get("name") or row.get("code") or "").strip()
+    if not form_name:
+        return None
+    code = str(row.get("code") or "").strip().upper()
+    if " - " in form_name:
+        # Rows that already spell out the Google Form's area prefix verbatim
+        area, _, form_name = form_name.partition(" - ")
+    else:
+        area = _area_label(str(row.get("area") or "").strip(), code)
+    area = area.strip()
+    prefixed_code, _, name = form_name.partition(":")
+    return {
+        "value": f"{area} - {form_name.strip()}",
+        "area": area,
+        "code": code or prefixed_code.strip().upper(),
+        "name": name.strip() or form_name.strip(),
+    }
+
+
+def get_instructor_log_tool_options() -> list[dict[str, str]]:
+    """Tool clearance checkbox options for the instructor log form, from the
+    Class Automation > Clearance Codes table
+
+    Cached briefly, as these are read for every class listed on the log form.
+    """
+    cached = _tool_options_cache.get("options")
+    if cached is not None:
+        return cached
+    options = [o for o in map(_parse_clearance, get_clearance_codes()) if o]
+    _tool_options_cache.set("options", options)
+    return options
+
+
+def get_instructor_log_tool_areas() -> list[dict[str, Any]]:
+    """Tool clearance checkbox options for the instructor log form, grouped by
+    shop area"""
+    groups: dict[str, list[dict[str, str]]] = {}
+    for opt in get_instructor_log_tool_options():
+        groups.setdefault(opt["area"], []).append(
+            {"value": opt["value"], "code": opt["code"], "name": opt["name"]}
+        )
+    return [
+        {
+            "area": area,
+            "options": sorted(options, key=lambda o: o["name"].lower()),
+        }
+        for area, options in sorted(groups.items())
+    ]
+
+
+def _tool_prefill_labels(
+    clearances: Iterable[str], options: Iterable[dict[str, Any]]
+) -> list[str]:
+    """Match class clearances to the tool checkbox labels of the Google Form.
+
+    Clearances on a class are written as codes ("SBL"), tool names
+    ("Sandblaster") or "CODE: Name" strings, so match all three.
+    """
+    by_code = {}
+    by_name = {}
+    for opt in options:
+        if opt.get("code"):
+            by_code[str(opt["code"]).strip().upper()] = opt["value"]
+        if opt.get("name"):
+            by_name[str(opt["name"]).strip().upper()] = opt["value"]
+    result = []
+    for clearance in clearances:
+        key = str(clearance).strip()
+        label = by_code.get(
+            key.split(":", maxsplit=1)[0].strip().upper()
+        ) or by_name.get(key.upper())
+        if label:
+            result.append(label)
     return result
 
 
@@ -646,7 +753,7 @@ def get_clearance_codes() -> list[dict[str, Any]]:
                 "id": str(row["id"]),
                 "code": code,
                 "name": fields.get("Form Name") or code,
-                "area": areas.get(_tool_code(code)),
+                "area": areas.get(clearance_short(code)),
             }
         )
     return sorted(result, key=lambda c: (c["code"] or c["name"] or "").lower())
