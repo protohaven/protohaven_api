@@ -185,6 +185,7 @@ def _data(**kwargs):
         "session_type": "Nope, just a single session class",
         "pass_emails": ["student@example.com"],
         "fail_emails": [],
+        "all_passed_confirmed": True,
     }
     data.update(kwargs)
     return data
@@ -259,6 +260,14 @@ def test_build_form_data_defaults(cfg, mocker):
             "both pass and fail",
         ),
         ({"feedback": {"confidence": 9}}, "Invalid feedback rating"),
+        (
+            {"all_passed_confirmed": False},
+            "confirm that all students passed",
+        ),
+        (
+            {"all_passed_confirmed": None},
+            "confirm that all students passed",
+        ),
     ],
 )
 def test_build_form_data_validation(cfg, mocker, kwargs, match):
@@ -266,6 +275,26 @@ def test_build_form_data_validation(cfg, mocker, kwargs, match):
     mocker.patch.object(il, "lookup_student", return_value={"found": True})
     with pytest.raises(il.InvalidSubmission, match=match):
         il.build_form_data(_data(**kwargs), "Jane Doe", "jane@example.com")
+
+
+def test_build_form_data_all_passed_confirmation_only_when_all_pass(cfg, mocker):
+    """'Everyone passed' needs confirmation, but a failed student or no
+    students at all doesn't"""
+    mocker.patch.object(il, "lookup_student", return_value={"found": True})
+    # Someone did not pass - no confirmation needed
+    got, _ = il.build_form_data(
+        _data(all_passed_confirmed=False, fail_emails=["bob@example.com"]),
+        "Jane Doe",
+        "jane@example.com",
+    )
+    assert got["fail_emails"] == "bob@example.com"
+    # No students listed at all - nothing to confirm
+    got, _ = il.build_form_data(
+        _data(all_passed_confirmed=False, pass_emails=[], fail_emails=[]),
+        "Jane Doe",
+        "jane@example.com",
+    )
+    assert got["pass_emails"] == "N/A"
 
 
 def test_build_form_data_email_string_and_warnings(cfg, mocker):

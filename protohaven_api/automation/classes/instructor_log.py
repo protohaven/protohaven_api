@@ -401,6 +401,7 @@ def build_form_data(
 ) -> tuple[dict[str, Any], list[str]]:
     """Convert a log form submission into Google Form field values.
 
+    `all_passed_confirmed` must be set when every listed student passed.
     Returns the form data (keyed by config.yaml form key names) and a list of
     non-fatal warnings for the instructor.
     """
@@ -412,6 +413,12 @@ def build_form_data(
     both = sorted(set(pass_emails) & set(fail_emails))
     if both:
         raise InvalidSubmission("Students can't both pass and fail: " + ", ".join(both))
+    if pass_emails and not fail_emails and not data.get("all_passed_confirmed"):
+        # Failing to notice that someone didn't pass is a common mistake, so
+        # "everyone passed" has to be explicitly confirmed by the instructor.
+        raise InvalidSubmission(
+            "Please confirm that all students passed before submitting"
+        )
 
     result: dict[str, Any] = {
         "email": instructor_email,

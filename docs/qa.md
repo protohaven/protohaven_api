@@ -114,6 +114,9 @@ If they require a production environment to test, add them to `qa/`.
     from the Neon account cache, and clicking one re-vets the corrected address
   - Submit Log tab: guests without a Neon account are accepted with a notice
     that clearances won't apply until they create an account
+  - Submit Log tab: when every listed student passed, Submit is disabled until
+    "Confirm all students passed" is checked; marking anyone as not-passed
+    removes the requirement
   - Submit Log tab: tool clearances are grouped by area and Select all / Clear
     selects an entire area; search filters options
   - Submit Log tab: submission appears in Logged Hours (and the Google Form

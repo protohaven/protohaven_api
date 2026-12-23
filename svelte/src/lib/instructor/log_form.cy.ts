@@ -174,6 +174,46 @@ describe('instructor log form', () => {
 		cy.contains('Guests without a Neon account are fine').should('be.visible');
 	});
 
+	it('requires confirming that all students passed', () => {
+		cy.intercept('POST', '**/instructor/log_form*', {
+			body: { success: true, warnings: [] }
+		}).as('submit');
+		mountLogForm();
+		cy.wait('@logForm');
+
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@attendees');
+
+		// Everyone is marked as having passed, so the form can't be submitted
+		// until the instructor confirms it
+		cy.contains('label', 'Confirm all students passed').should('be.visible');
+		cy.contains('button', 'Submit Log').should('be.disabled');
+
+		cy.get('input#log-all-passed').check();
+		cy.contains('button', 'Submit Log').should('not.be.disabled');
+		cy.contains('button', 'Submit Log').click();
+		cy.wait('@submit')
+			.its('request.body')
+			.then((body) => {
+				expect(body.pass_emails).to.deep.equal(['stu@example.com']);
+				expect(body.fail_emails).to.deep.equal([]);
+				expect(body.all_passed_confirmed).to.equal(true);
+			});
+	});
+
+	it('does not require the all-passed confirmation when someone failed', () => {
+		mountLogForm();
+		cy.wait('@logForm');
+
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@attendees');
+		cy.contains('label', 'Confirm all students passed').should('be.visible');
+
+		cy.contains('button', 'Did not pass').click();
+		cy.contains('label', 'Confirm all students passed').should('not.exist');
+		cy.contains('button', 'Submit Log').should('not.be.disabled');
+	});
+
 	it('submits the log with pass/fail marks and feedback', () => {
 		cy.intercept('POST', '**/instructor/log_form*', {
 			body: { success: true, warnings: ['new@example.com has no Neon account'] }

@@ -45,6 +45,7 @@
 	let volunteer = false;
 
 	let students: LogFormStudent[] = [];
+	let all_passed_confirmed = false;
 	let manual_email = '';
 	let manual_lookup: StudentLookup | null = null;
 	let lookup_pending = false;
@@ -95,6 +96,7 @@
 
 	$: selected_class = data?.classes.find((c) => c.schedule_id === class_id) || null;
 	$: fallback_url = selected_class?.prefill || data?.fallback_url || '';
+	$: needs_all_passed_confirm = students.length > 0 && !students.some((s) => s.mark === 'fail');
 
 	function closest_hour_option(value: number): string {
 		if (!data || data.hours.length === 0) {
@@ -151,6 +153,7 @@
 
 	function fetch_attendees(schedule_id: string) {
 		students = [];
+		all_passed_confirmed = false;
 		get('/instructor/log_form/attendees?schedule_id=' + encodeURIComponent(schedule_id))
 			.then((attendees: LogFormAttendee[]) => {
 				students = (attendees || []).map((a) => ({
@@ -248,6 +251,7 @@
 		];
 		manual_email = '';
 		manual_lookup = null;
+		all_passed_confirmed = false;
 	}
 
 	function add_student() {
@@ -270,10 +274,12 @@
 
 	function set_mark(idx: number, mark: 'pass' | 'fail') {
 		students = students.map((s, i) => (i === idx ? { ...s, mark } : s));
+		all_passed_confirmed = false;
 	}
 
 	function remove_student(idx: number) {
 		students = students.filter((_, i) => i !== idx);
+		all_passed_confirmed = false;
 	}
 
 	$: filtered_areas = (data?.tool_areas || [])
@@ -339,6 +345,7 @@
 			volunteer,
 			pass_emails: students.filter((s) => s.mark === 'pass').map((s) => s.email),
 			fail_emails: students.filter((s) => s.mark === 'fail').map((s) => s.email),
+			all_passed_confirmed,
 			tools: selected_tools,
 			feedback: { ...feedback, comments: comments }
 		};
@@ -352,6 +359,10 @@
 		}
 		if (!date) {
 			submit_error = 'Please enter the class date.';
+			return;
+		}
+		if (needs_all_passed_confirm && !all_passed_confirmed) {
+			submit_error = 'Please confirm that all students passed before submitting.';
 			return;
 		}
 		submitting = true;
@@ -712,6 +723,20 @@
 					></textarea>
 				</div>
 
+				{#if needs_all_passed_confirm}
+					<div class="form-check mb-3">
+						<input
+							class="form-check-input"
+							type="checkbox"
+							id="log-all-passed"
+							bind:checked={all_passed_confirmed}
+						/>
+						<label class="form-check-label" for="log-all-passed">
+							Confirm all students passed
+						</label>
+					</div>
+				{/if}
+
 				{#if submit_error}
 					<Alert color="danger">
 						{submit_error}
@@ -722,7 +747,11 @@
 					</Alert>
 				{/if}
 
-				<Button color="primary" on:click={submit} disabled={submitting}>
+				<Button
+					color="primary"
+					on:click={submit}
+					disabled={submitting || (needs_all_passed_confirm && !all_passed_confirmed)}
+				>
 					{#if submitting}
 						<Spinner size="sm" aria-label="Submitting..." />
 						Submitting...
