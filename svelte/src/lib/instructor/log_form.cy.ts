@@ -463,6 +463,15 @@ describe('instructor log form', () => {
 
 		cy.get('[data-testid="required-note"]').should('have.text', '* required field');
 		cy.contains('button', 'Submit Log').parent().should('contain', '* required field');
+
+		// "Confirm all students passed" is required too, while it applies
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@attendees');
+		cy.get('label[for="log-all-passed"]')
+			.find('.text-danger')
+			.should('have.text', '*')
+			.and('have.attr', 'aria-hidden', 'true');
+		cy.get('input#log-all-passed').should('have.attr', 'aria-required', 'true');
 	});
 
 	it('offers the old Google Form when the log form fails to load', () => {
@@ -603,6 +612,88 @@ describe('instructor log form', () => {
 		cy.wait('@lookup');
 
 		cy.contains('td', 'someone.else@example.com').should('contain', 'guest');
+		cy.get('[data-testid="email-fix"]').should('not.exist');
+	});
+
+	it('refuses to list the same student twice', () => {
+		mountLogForm();
+		cy.wait('@logForm');
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@attendees');
+
+		// The roster already has stu@example.com: typing it in again (in any
+		// capitalization) is refused rather than adding a duplicate row
+		cy.get('input#log-student-search').type('STU@Example.com');
+		cy.wait('@lookup');
+		cy.contains('button', 'Add').click();
+		cy.get('[data-testid="student-error"]').should(
+			'contain',
+			'STU@Example.com is already in the list.'
+		);
+		// Only the roster's own row is listed
+		cy.get('[data-testid="log-students"] tbody tr')
+			.filter(':has(button:contains("Passed"))')
+			.should('have.length', 1);
+
+		// Typing again clears the complaint
+		cy.get('input#log-student-search').type('n');
+		cy.get('[data-testid="student-error"]').should('not.exist');
+
+		// So is adding a hand-entered guest a second time
+		cy.get('input#log-student-search').clear().type('new@example.com');
+		cy.wait('@lookup');
+		cy.contains('button', 'Add').click();
+		cy.contains('td', 'new@example.com').should('be.visible');
+		cy.get('input#log-student-search').type('new@example.com');
+		cy.wait('@lookup');
+		cy.contains('button', 'Add').click();
+		cy.get('[data-testid="student-error"]').should(
+			'contain',
+			'new@example.com is already in the list.'
+		);
+		// The roster student and the guest, plus the add row and the complaint
+		cy.get('[data-testid="log-students"] tbody tr').should('have.length', 4);
+	});
+
+	it('collapses a roster that lists the same email twice', () => {
+		mountLogForm();
+		cy.intercept('GET', '**/instructor/log_form/attendees*', {
+			body: [
+				{ name: 'Stu Dent', email: 'stu@example.com', membership_status: 'active' },
+				{ name: 'Stu Dent', email: 'STU@Example.com', membership_status: 'active' }
+			]
+		}).as('dupAttendees');
+		cy.wait('@logForm');
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@dupAttendees');
+
+		// One student, plus the row for adding another
+		cy.get('[data-testid="log-students"] tbody tr').should('have.length', 2);
+		cy.contains('td', 'stu@example.com').should('be.visible');
+	});
+
+	it('does not offer a typo fix that is already in the list', () => {
+		mountLogForm(logFormData, (q) => ({
+			query: q,
+			is_email: true,
+			email: q,
+			found: false,
+			suggestions: [{ email: 'stu@example.com', name: 'Stu Dent', score: 96 }]
+		}));
+		cy.intercept('GET', '**/instructor/log_form/attendees*', {
+			body: [
+				{ name: 'Stu Dent', email: 'stu@example.com', membership_status: 'active' },
+				{ name: 'Stu Dent', email: 'stuu@example.com', membership_status: 'guest' }
+			]
+		}).as('attendees');
+		cy.wait('@logForm');
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@attendees');
+		cy.wait('@lookup');
+
+		// Fixing "stuu@example.com" would duplicate stu@example.com, so it isn't
+		// offered - the guest is just a guest
+		cy.contains('td', 'stuu@example.com').should('contain', 'guest');
 		cy.get('[data-testid="email-fix"]').should('not.exist');
 	});
 

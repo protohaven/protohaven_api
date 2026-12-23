@@ -201,15 +201,21 @@
 	function fetch_attendees(schedule_id: string) {
 		students = [];
 		all_passed_confirmed = false;
+		student_error = null;
 		get('/instructor/log_form/attendees?schedule_id=' + encodeURIComponent(schedule_id))
 			.then((attendees: LogFormAttendee[]) => {
-				students = (attendees || []).map((a) => ({
-					email: a.email,
-					name: a.name,
-					membership_status: a.membership_status,
-					mark: 'pass' as const,
-					attendee: true
-				}));
+				students = (attendees || [])
+					.filter(
+						(a, i, all) =>
+							all.findIndex((b) => b.email.toLowerCase() === a.email.toLowerCase()) === i
+					)
+					.map((a) => ({
+						email: a.email,
+						name: a.name,
+						membership_status: a.membership_status,
+						mark: 'pass' as const,
+						attendee: true
+					}));
 			})
 			.catch((e) => {
 				console.warn('Failed to load attendees', e);
@@ -275,6 +281,7 @@
 	/// box has changed again in the meantime.
 	function on_student_input() {
 		cancel_pending_lookup();
+		student_error = null;
 		const q = manual_query.trim();
 		if (!q) {
 			manual_lookup = null;
@@ -327,7 +334,24 @@
 		lookup(manual_query);
 	}
 
+	/// The same student must not appear twice: they'd end up in both the passed
+	/// and did-not-pass columns, or be counted twice in the log.
+	let student_error: string | null = null;
+
+	/// Index of the student with this email address, or -1 when they're not in
+	/// the list yet. Emails are compared case-insensitively.
+	function student_index(addr: string, except: number = -1): number {
+		const key = addr.trim().toLowerCase();
+		return students.findIndex((s, i) => i !== except && s.email.trim().toLowerCase() === key);
+	}
+
 	function push_student(addr: string, res: StudentLookup | null) {
+		if (student_index(addr) >= 0) {
+			student_error = `${addr} is already in the list.`;
+			clear_student_search();
+			return;
+		}
+		student_error = null;
 		students = [
 			...students,
 			{
@@ -348,10 +372,12 @@
 		if (!addr.includes('@')) {
 			return;
 		}
-		if (students.some((s) => s.email.toLowerCase() === addr.toLowerCase())) {
+		if (student_index(addr) >= 0) {
+			student_error = `${addr} is already in the list.`;
 			clear_student_search();
 			return;
 		}
+		student_error = null;
 		// Don't add until the email has been vetted against Neon
 		if (manual_lookup?.is_email && manual_lookup.query === addr) {
 			push_student(addr, manual_lookup);
@@ -384,6 +410,14 @@
 		)
 	);
 
+	/// Offered typo fixes, minus any whose address is already listed - applying
+	/// one of those would just duplicate an existing student.
+	$: visible_fixes = Object.fromEntries(
+		Object.entries(email_fixes).filter(
+			([, fix]) => !students.some((s) => s.email.toLowerCase() === fix.email.toLowerCase())
+		)
+	) as Record<string, EmailSuggestion>;
+
 	$: if (unchecked_emails.length > 0) {
 		check_email_fixes(unchecked_emails);
 	}
@@ -412,6 +446,10 @@
 	/// Replace a mistyped address with the Neon account it was meant to be, and
 	/// vet it again so the row shows the student's real membership status.
 	function apply_email_fix(idx: number, fix: EmailSuggestion) {
+		if (student_index(fix.email, idx) >= 0) {
+			student_error = `${fix.email} is already in the list.`;
+			return;
+		}
 		const previous = students[idx]?.email;
 		students = students.map((s, i) =>
 			i === idx
@@ -567,6 +605,11 @@
 		}
 		if (students.length === 0) {
 			submit_error = 'Please add at least one student.';
+			return;
+		}
+		const duplicate = students.find((s, i) => student_index(s.email, i) >= 0);
+		if (duplicate) {
+			submit_error = `${duplicate.email} is listed more than once. Please remove one of them.`;
 			return;
 		}
 		if (needs_all_passed_confirm && !all_passed_confirmed) {
@@ -770,8 +813,8 @@
 									{:else}
 										<Badge color="secondary" title={membership_help('guest')}>guest</Badge>
 									{/if}
-									{#if email_fixes[s.email.toLowerCase()]}
-										{@const fix = email_fixes[s.email.toLowerCase()]}
+									{#if visible_fixes[s.email.toLowerCase()]}
+										{@const fix = visible_fixes[s.email.toLowerCase()]}
 										<div class="small" data-testid="email-fix">
 											<span class="text-warning-emphasis">Did you mean</span>
 											<button
@@ -836,59 +879,65 @@
 								>
 							</td>
 						</tr>
-						{#if manual_lookup}
+						{#if student_error || manual_lookup}
 							<tr>
 								<td colspan="3" class="border-top-0 pt-0">
-									<small class="d-block">
-										{#if manual_lookup.found}
-											<span class="text-success">
-												Neon account: {manual_lookup.name || manual_lookup.email}
-												{manual_lookup.membership_status
-													? ` (${manual_lookup.membership_status})`
-													: ''}
-											</span>
-										{:else if manual_lookup.error}
-											<span class="text-danger">Lookup failed: {manual_lookup.error}</span>
-										{:else if lookup_is_email}
-											<span class="text-warning-emphasis">
-												No Neon account found for {manual_lookup.query}. Guests are fine, but
-												clearances won't apply to them unless they create a Neon account later.
-												Double check the spelling.
-											</span>
-										{:else}
-											<span class="text-muted">
-												Searching Neon accounts by name. Pick a student below, or type their email
-												address.
-											</span>
+									{#if student_error}
+										<small class="d-block text-danger" data-testid="student-error">
+											{student_error}
+										</small>
+									{:else if manual_lookup}
+										<small class="d-block">
+											{#if manual_lookup.found}
+												<span class="text-success">
+													Neon account: {manual_lookup.name || manual_lookup.email}
+													{manual_lookup.membership_status
+														? ` (${manual_lookup.membership_status})`
+														: ''}
+												</span>
+											{:else if manual_lookup.error}
+												<span class="text-danger">Lookup failed: {manual_lookup.error}</span>
+											{:else if lookup_is_email}
+												<span class="text-warning-emphasis">
+													No Neon account found for {manual_lookup.query}. Guests are fine, but
+													clearances won't apply to them unless they create a Neon account later.
+													Double check the spelling.
+												</span>
+											{:else}
+												<span class="text-muted">
+													Searching Neon accounts by name. Pick a student below, or type their email
+													address.
+												</span>
+											{/if}
+										</small>
+										{#if !manual_lookup.found && (manual_lookup.suggestions || []).length > 0}
+											<div class="mt-1" data-testid="student-suggestions">
+												<small class="text-muted">
+													{lookup_is_email ? 'Did you mean:' : 'Matching Neon accounts:'}
+												</small>
+												<ul class="list-unstyled d-flex flex-column gap-1 mb-0">
+													{#each manual_lookup.suggestions || [] as sug}
+														<li>
+															<button
+																type="button"
+																class="btn btn-link btn-sm p-0 text-start"
+																on:click={() => apply_suggestion(sug)}
+															>
+																{#if lookup_is_email}
+																	{sug.email}{#if sug.name}<span class="text-muted">
+																			({sug.name})</span
+																		>{/if}
+																{:else}
+																	{sug.name || sug.email}{#if sug.name}<span class="text-muted">
+																			({sug.email})</span
+																		>{/if}
+																{/if}
+															</button>
+														</li>
+													{/each}
+												</ul>
+											</div>
 										{/if}
-									</small>
-									{#if !manual_lookup.found && (manual_lookup.suggestions || []).length > 0}
-										<div class="mt-1" data-testid="student-suggestions">
-											<small class="text-muted">
-												{lookup_is_email ? 'Did you mean:' : 'Matching Neon accounts:'}
-											</small>
-											<ul class="list-unstyled d-flex flex-column gap-1 mb-0">
-												{#each manual_lookup.suggestions || [] as sug}
-													<li>
-														<button
-															type="button"
-															class="btn btn-link btn-sm p-0 text-start"
-															on:click={() => apply_suggestion(sug)}
-														>
-															{#if lookup_is_email}
-																{sug.email}{#if sug.name}<span class="text-muted">
-																		({sug.name})</span
-																	>{/if}
-															{:else}
-																{sug.name || sug.email}{#if sug.name}<span class="text-muted">
-																		({sug.email})</span
-																	>{/if}
-															{/if}
-														</button>
-													</li>
-												{/each}
-											</ul>
-										</div>
 									{/if}
 								</td>
 							</tr>
@@ -902,10 +951,12 @@
 							class="form-check-input"
 							type="checkbox"
 							id="log-all-passed"
+							aria-required="true"
 							bind:checked={all_passed_confirmed}
 						/>
 						<label class="form-check-label" for="log-all-passed">
-							Confirm all students passed
+							<span class="text-danger" aria-hidden="true">*</span> Confirm all students passed
+							<span class="text-muted small">(required unless someone did not pass)</span>
 						</label>
 					</div>
 				{/if}

@@ -120,7 +120,13 @@ If they require a production environment to test, add them to `qa/`.
     that clearances won't apply until they create an account
   - Submit Log tab: when every listed student passed, Submit is disabled until
     "Confirm all students passed" is checked; marking anyone as not-passed
-    removes the requirement
+    removes the requirement. The checkbox is marked with a red asterisk while
+    it applies
+  - Submit Log tab: the same student can't be listed twice - adding an email
+    that's already in the list (in any capitalization) is refused with
+    "already in the list", a roster that repeats an email is collapsed, a
+    typo fix that would duplicate an existing student isn't offered, and
+    submitting a duplicated list is refused
   - Submit Log tab: tool clearances are grouped by area and Select all / Clear
     selects an entire area; search matches area names (e.g. "Elec" lists the
     Electronics section), tool names and clearance codes
