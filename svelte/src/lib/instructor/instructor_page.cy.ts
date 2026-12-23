@@ -1,5 +1,15 @@
 import Page from '../../routes/instructor/+page.svelte';
 
+const LOG_FORM_CLASS = {
+	schedule_id: 'rec1',
+	name: 'Woodworking Basics',
+	sessions: [{ start: '2025-01-08T10:00:00-05:00', end: '2025-01-08T13:00:00-05:00', hours: 3 }],
+	tools: [],
+	volunteer: false,
+	logged: [],
+	prefill: 'https://docs.google.com/forms/d/e/abc/viewform'
+};
+
 function mountInstructorPage(
 	profile: Record<string, unknown>,
 	roles: string[] = [],
@@ -8,7 +18,8 @@ function mountInstructorPage(
 		counts: { missing: 0, duplicate: 0, needs_approval: 0 },
 		total_issues: 0,
 		approvals_url: 'https://wiki.protohaven.org/approvals'
-	}
+	},
+	schedule: Record<string, unknown>[] = []
 ) {
 	cy.clearLocalStorage();
 	cy.intercept('GET', '**/whoami', {
@@ -33,20 +44,28 @@ function mountInstructorPage(
 		}
 	}).as('loggedHours');
 	cy.intercept('GET', '**/instructor/class_details*', {
-		body: { schedule: [] }
+		body: { schedule }
 	}).as('classDetails');
+	cy.intercept('GET', '**/instructor/class/attendees*', { body: [] }).as('attendees');
+	cy.intercept('GET', '**/instructor/class/neon_state*', {
+		body: { publishEvent: true, archived: false }
+	}).as('eventState');
 	cy.intercept('GET', '**/instructor/wiki_docs*', { body: wikiDocs }).as('wikiDocs');
-	cy.intercept('GET', '**/instructor/log_form?*', {
-		body: {
-			instructor: { name: 'Ada Lovelace', email: 'ada@example.com' },
-			fallback_url: 'https://docs.google.com/forms/d/e/abc/viewform',
-			hours: ['1', '2'],
-			session_types: ['Nope, just a single session class'],
-			session_type_defaults: { single: 'Nope, just a single session class' },
-			tool_areas: [],
-			feedback: [],
-			classes: []
-		}
+	cy.intercept('GET', '**/instructor/log_form?*', (req) => {
+		// Like the real endpoint, echo back the class asked for by schedule_id
+		const wanted = new URL(req.url).searchParams.get('schedule_id');
+		req.reply({
+			body: {
+				instructor: { name: 'Ada Lovelace', email: 'ada@example.com' },
+				fallback_url: 'https://docs.google.com/forms/d/e/abc/viewform',
+				hours: ['1', '2', '3'],
+				session_types: ['Nope, just a single session class'],
+				session_type_defaults: { single: 'Nope, just a single session class' },
+				tool_areas: [],
+				feedback: [],
+				classes: wanted === 'rec1' ? [LOG_FORM_CLASS] : []
+			}
+		});
 	}).as('logForm');
 	cy.intercept('GET', '**/instructor/private_instruction*', {
 		body: {
@@ -196,6 +215,50 @@ describe('instructor dashboard', () => {
 			.should('be.visible')
 			.and('have.attr', 'href')
 			.and('contain', 'docs.google.com/forms');
+	});
+
+	it("opens the Submit Log tab from a class' Actions menu, prefilled", () => {
+		cy.window().then((win) => {
+			cy.stub(win, 'open').as('windowOpen');
+		});
+		mountInstructorPage({ email: 'ada@example.com' }, [], undefined, [
+			{
+				schedule_id: 'rec1',
+				name: 'Woodworking Basics',
+				sessions: [['2025-01-08T10:00:00-05:00', '2025-01-08T13:00:00-05:00']],
+				clearances: ['LS'],
+				event_id: 'EVT1',
+				capacity: 6,
+				supply_state: 'Supplies Confirmed',
+				volunteer: false,
+				confirmed: '2025-01-01T00:00:00-05:00'
+			}
+		]);
+		cy.wait('@classDetails');
+
+		cy.contains('button', 'Actions').click();
+		// The dropdown item, not the navbar's Submit Log tab link
+		cy.contains('.dropdown-item', 'Submit Log').click();
+
+		// The dashboard's own Submit Log tab replaces the Google Form
+		cy.get('@windowOpen').should('not.have.been.called');
+		cy.wait('@logForm').its('request.url').should('include', 'schedule_id=rec1');
+		cy.wait('@attendees');
+		cy.contains('Submit Class Log').should('be.visible');
+		cy.get('select#log-class').should('have.value', 'rec1');
+		// ...prefilled for that class
+		cy.get('input#log-name').should('have.value', 'Woodworking Basics');
+		cy.get('input#log-date').should('have.value', '2025-01-08');
+		cy.get('select#log-hours').should('have.value', '3');
+	});
+
+	it('starts from a blank log when the tab is opened from the nav', () => {
+		mountInstructorPage({ email: 'ada@example.com' }, []);
+
+		cy.contains('a', 'Submit Log').click();
+		cy.wait('@logForm');
+		cy.get('select#log-class').should('have.value', '');
+		cy.get('input#log-name').should('have.value', '');
 	});
 
 	it('no longer links to the Google Forms from the navbar', () => {

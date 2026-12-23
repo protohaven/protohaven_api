@@ -30,6 +30,8 @@
 	} from './types';
 
 	export let email: string;
+	/// Class to preselect, when the tab was opened from a class' Actions menu
+	export let schedule_id: string | null = null;
 
 	/// Session start times are all in shop-local time, so dates must be
 	/// formatted in that timezone rather than the browser's.
@@ -542,15 +544,27 @@
 	}
 
 	function fetch_data(): Promise<LogFormData> {
-		return get('/instructor/log_form?email=' + encodeURIComponent(email)).then(
-			(result: LogFormData) => {
-				data = result;
-				if (!class_id) {
-					blank_form();
-				}
+		// The class being logged is echoed back in the list when it's outside the
+		// usual log window (e.g. opened from the Classes tab), so ask for it
+		const wanted = class_id || schedule_id;
+		const url =
+			'/instructor/log_form?email=' +
+			encodeURIComponent(email) +
+			(wanted ? '&schedule_id=' + encodeURIComponent(wanted) : '');
+		return get(url).then((result: LogFormData) => {
+			data = result;
+			if (class_id) {
 				return result;
 			}
-		);
+			if (schedule_id && result.classes.some((c) => c.schedule_id === schedule_id)) {
+				// Opened from a class' Actions menu: fill this log in for it
+				class_id = schedule_id;
+				on_class_change();
+			} else {
+				blank_form();
+			}
+			return result;
+		});
 	}
 
 	onMount(() => {

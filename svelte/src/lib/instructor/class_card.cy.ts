@@ -244,39 +244,25 @@ describe('instructor class card', () => {
 			.and('have.attr', 'title', 'No Neon membership data found');
 	});
 
-	it('opens the pre-filled log form with attendee names and clearances', () => {
+	it('asks the dashboard to open its log form for this class', () => {
 		cy.window().then((win) => {
 			cy.stub(win, 'open').as('windowOpen');
 		});
+		const on_submit_log = cy.stub().as('submitLog');
 
-		mountClassCard(
-			{
-				c_init: {
-					event_id: '111',
-					clearances: ['Woodshop'],
-					prefill: 'https://example.com/log?attendees=ATTENDEE_NAMES'
-				}
-			},
-			[
-				{
-					name: 'John Doe',
-					email: 'john@example.com',
-					registration_status: 'SUCCEEDED',
-					registration_date: '2025-01-15'
-				}
-			]
-		);
+		mountClassCard({
+			c_init: { event_id: '111', clearances: ['Woodshop'] },
+			on_submit_log
+		});
 
 		cy.contains('Clearances earned').should('be.visible');
 		cy.contains('Woodshop').should('be.visible');
 
 		cy.contains('button', 'Actions').click();
-		cy.contains('Submit Log').click();
+		cy.contains('.dropdown-item', 'Submit Log').click();
 
-		cy.get('@windowOpen').should(
-			'be.calledWith',
-			'https://example.com/log?attendees=John%20Doe%20(john%40example.com)',
-			'_blank'
-		);
+		cy.get('@submitLog').should('have.been.calledWith', 'sched-1');
+		// The dashboard's own Submit Log tab replaces the Google Form here
+		cy.get('@windowOpen').should('not.have.been.called');
 	});
 });

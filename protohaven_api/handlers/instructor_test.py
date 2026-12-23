@@ -1657,6 +1657,50 @@ def test_instructor_log_form_skips_unposted_and_future_classes(mocker, inst_clie
     assert [c["schedule_id"] for c in rep["classes"]] == ["ok"]
 
 
+def test_instructor_log_form_includes_requested_class(mocker, inst_client):
+    """A class named by `schedule_id` is listed even outside the log window
+
+    The Classes tab offers Submit Log for every class with an Eventbrite event,
+    including ones too old (or not yet run) for the usual log window, so the
+    form can preselect whichever the instructor picked.
+    """
+    mocker.patch.object(
+        instructor,
+        "get_dashboard_schedule_sorted",
+        return_value=[_log_form_class(mocker, schedule_id="recent")],
+    )
+    mocker.patch.object(
+        instructor.airtable,
+        "get_scheduled_class",
+        return_value=_log_form_class(
+            mocker, schedule_id="ancient", start=d(-90, 10), event_id="EVT2"
+        ),
+    )
+    mocker.patch.object(instructor, "_submissions_by_event", return_value={})
+    mocker.patch.object(
+        instructor.instructor_log, "form_options", return_value=LOG_FORM_OPTIONS
+    )
+    mocker.patch.object(
+        instructor.airtable,
+        "tool_options_for_clearances",
+        return_value=[],
+    )
+
+    rep = inst_client.get("/instructor/log_form?schedule_id=ancient").json
+    assert [c["schedule_id"] for c in rep["classes"]] == ["recent", "ancient"]
+
+    # Classes the caller doesn't own aren't added
+    mocker.patch.object(
+        instructor.airtable,
+        "get_scheduled_class",
+        return_value=_log_form_class(
+            mocker, schedule_id="theirs", email="who@else.com"
+        ),
+    )
+    rep = inst_client.get("/instructor/log_form?schedule_id=theirs").json
+    assert [c["schedule_id"] for c in rep["classes"]] == ["recent"]
+
+
 def test_instructor_log_student_lookup(mocker, inst_client):
     """Student emails can be vetted against Neon before submitting a log"""
     mocker.patch.object(

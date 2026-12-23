@@ -67,6 +67,8 @@
 	};
 
 	let activeTab = 'classes';
+	/// Class to preselect in the Submit Log tab, set by a class' Actions menu
+	let log_form_class: string | null = null;
 	$: page_title = `Instructor Dashboard: ${tab_titles[activeTab] || 'Classes'}`;
 	onMount(() => {
 		activeTab = (window.location.hash || '#classes').substring(1).trim();
@@ -112,9 +114,18 @@
 		if (!target.href) {
 			return;
 		}
+		// Opening the tab from the nav starts from a blank log
+		log_form_class = null;
 		activeTab = target.href.split('#')[1] || 'classes';
 		window.location.hash = activeTab;
 		console.log('activeTab', activeTab);
+	}
+
+	/// Switch to the Submit Log tab with a class picked from the Classes tab
+	function open_log_form(schedule_id: string) {
+		log_form_class = schedule_id;
+		activeTab = 'log_form';
+		window.location.hash = activeTab;
 	}
 
 	let profile: Promise<InstructorProfile> = new Promise<InstructorProfile>(() => {});
@@ -229,7 +240,7 @@
 						}}>Open Scheduler</Button
 					>
 
-					<ClassDetails email={p.email} {scheduler_open} />
+					<ClassDetails email={p.email} {scheduler_open} on_submit_log={open_log_form} />
 				{/if}
 
 				<!-- Private Instruction Tab -->
@@ -239,7 +250,7 @@
 
 				<!-- Submit Log Tab -->
 				{#if activeTab === 'log_form'}
-					<LogForm email={p.email ?? ''} />
+					<LogForm email={p.email ?? ''} schedule_id={log_form_class} />
 				{/if}
 
 				<!-- Logged Hours Tab -->

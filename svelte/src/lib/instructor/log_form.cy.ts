@@ -82,7 +82,8 @@ type LookupBody = Record<string, unknown>;
 
 function mountLogForm(
 	data: Record<string, unknown> = logFormData,
-	studentLookup: LookupBody | ((email: string) => LookupBody) | null = null
+	studentLookup: LookupBody | ((email: string) => LookupBody) | null = null,
+	props: Record<string, unknown> = {}
 ) {
 	cy.intercept('GET', '**/instructor/log_form?*', { body: data }).as('logForm');
 	cy.intercept('GET', '**/instructor/log_form/attendees*', { body: attendees }).as('attendees');
@@ -101,7 +102,7 @@ function mountLogForm(
 			}
 		);
 	}).as('lookup');
-	cy.mount(LogForm, { props: { email: 'ada@example.com' } });
+	cy.mount(LogForm, { props: { email: 'ada@example.com', ...props } });
 }
 
 describe('instructor log form', () => {
@@ -130,6 +131,31 @@ describe('instructor log form', () => {
 		cy.get('input#tool-MWD').should('not.be.checked');
 		cy.contains('td', 'stu@example.com').should('be.visible');
 		cy.contains('.badge', 'active').should('be.visible');
+	});
+
+	it('preselects a class the tab was opened for', () => {
+		mountLogForm(logFormData, null, { schedule_id: 'rec1' });
+		// The class is asked for by ID, so the server can include it even when
+		// it's outside the usual log window
+		cy.wait('@logForm').its('request.url').should('include', 'schedule_id=rec1');
+		cy.wait('@attendees');
+
+		cy.get('select#log-class').should('have.value', 'rec1');
+		cy.get('input#log-name').should('have.value', 'Woodworking Basics');
+		cy.get('input#log-date').should('have.value', '2025-01-08');
+		cy.get('select#log-hours').should('have.value', '3');
+		cy.get('input#tool-LS').should('be.checked');
+		cy.contains('td', 'stu@example.com').should('be.visible');
+	});
+
+	it('starts from a blank log when the class to preselect is gone', () => {
+		mountLogForm(logFormData, null, { schedule_id: 'deleted' });
+		cy.wait('@logForm');
+
+		cy.get('select#log-class').should('have.value', '');
+		cy.get('input#log-name').should('have.value', '');
+		cy.get('input#log-date').should('not.have.value', '');
+		cy.get('input#tool-LS').should('not.be.checked');
 	});
 
 	it('selects and clears all clearances for an area', () => {

@@ -103,8 +103,10 @@ If they require a production environment to test, add them to `qa/`.
   - Class timing is correct (i.e. 6pm on scheduler -> 6pm when scheduled)
   - Can set supplies needed / supplies OK; sends notice to #supply-automation
   - Can switch between volunteer and paid state for class
-  - Log submission button works; log form is correctly populated (especially
-    clearances)
+  - "Actions > Submit Log" on a class switches to the Submit Log tab with that
+    class selected and its details prefilled (no new window or Google Form) -
+    including classes too old for the log tab's usual window, and future ones;
+    the Submit Log nav link still starts from a blank log
   - Submit Log tab: selecting a class prefills name/date/hours/session type,
     preselects the class clearances, and lists the class roster with Neon
     membership badges

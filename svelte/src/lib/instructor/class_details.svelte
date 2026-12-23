@@ -15,11 +15,12 @@
 		supply_state?: string;
 		volunteer?: boolean;
 		confirmed?: string;
-		prefill?: string;
 	}
 
 	export let email: string = '';
 	export let scheduler_open: boolean = false; // Watched to trigger refresh
+	/// Passed through to each class card's "Submit Log" action
+	export let on_submit_log: ((schedule_id: string) => void) | null = null;
 
 	let promise: Promise<ClassScheduleItem[]> = Promise.resolve([]);
 	let submissions: Record<string, string[]> | Error | null = null;
@@ -60,7 +61,7 @@
 
 		{#each classes as c}
 			{#if !c['Rejected']}
-				<ClassCard schedule_id={c.schedule_id} c_init={c} {submissions} />
+				<ClassCard schedule_id={c.schedule_id} c_init={c} {submissions} {on_submit_log} />
 			{/if}
 		{/each}
 

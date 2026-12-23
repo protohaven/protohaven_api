@@ -1413,6 +1413,10 @@ def instructor_log_form():
 
     The tab replaces the Google instructor log form with a class-aware UI; see
     `automation.classes.instructor_log` for how answers are forwarded.
+
+    `schedule_id` names the class the instructor opened the tab for (from a
+    class' Actions menu); it's included in the list even when it falls outside
+    the log window, so the form can preselect it.
     """
     email, neon_id, rep = resolve_id_and_email(request.args.get("email"))
     if rep:
@@ -1426,19 +1430,21 @@ def instructor_log_form():
         # the submissions sheet is unavailable.
         log.exception("Failed to fetch existing instructor log submissions")
         submissions = {}
+    sched = [
+        c
+        for c in get_dashboard_schedule_sorted(
+            neon_id, email, now=now, days_after=LOG_FORM_LOOKBACK_DAYS
+        )
+        if c.event_id and c.start_time <= now
+    ]
+    wanted = request.args.get("schedule_id")
+    if wanted and all(c.schedule_id != wanted for c in sched):
+        c, _ = _resolve_log_class(wanted)
+        if c and c.event_id:
+            sched.append(c)
     classes = [
         _log_form_class_response(c, submissions)
-        for c in sorted(
-            (
-                c
-                for c in get_dashboard_schedule_sorted(
-                    neon_id, email, now=now, days_after=LOG_FORM_LOOKBACK_DAYS
-                )
-                if c.event_id and c.start_time <= now
-            ),
-            key=lambda c: c.start_time,
-            reverse=True,  # most recent first
-        )
+        for c in sorted(sched, key=lambda c: c.start_time, reverse=True)  # newest first
     ]
 
     return {

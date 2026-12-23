@@ -31,7 +31,6 @@
 		confirmed?: string;
 		clearances: string[];
 		schedule_id?: string;
-		prefill?: string;
 	}
 
 	interface Attendee {
@@ -50,6 +49,9 @@
 
 	export let schedule_id: string;
 	export let submissions: Record<string, string[]> | Error | null = null;
+	/// Called when the instructor picks "Submit Log" for this class; the
+	/// dashboard switches to its Submit Log tab with this class preselected.
+	export let on_submit_log: ((schedule_id: string) => void) | null = null;
 
 	export let c_init: ClassData;
 	let meta_promise: Promise<ClassData> = Promise.resolve(c_init);
@@ -114,15 +116,8 @@
 		event_state_promise = meta_promise.then(fetch_event_state);
 	}
 
-	function submit_log(url: string | undefined) {
-		let attendees_for_log: string[] = [];
-		for (const d of attendees) {
-			attendees_for_log.push(`${d.name} (${d.email})`);
-		}
-		console.log('Attendees:', attendees_for_log);
-		url = (url ?? '').replace('ATTENDEE_NAMES', encodeURIComponent(attendees_for_log.join(', ')));
-		console.log('Opening log url', url);
-		window.open(url, '_blank');
+	function submit_log() {
+		on_submit_log?.(schedule_id);
 	}
 
 	function supply(ok: boolean) {
@@ -388,7 +383,7 @@
 					<DropdownItem divider />
 
 					{#if c.event_id}
-						<DropdownItem on:click={() => submit_log(c.prefill)}>Submit Log</DropdownItem>
+						<DropdownItem on:click={submit_log}>Submit Log</DropdownItem>
 					{/if}
 
 					{#if !c.event_id}
