@@ -217,12 +217,47 @@ def techs_area_leads():
 
     for t in neon.search_members_with_role(Role.SHOP_TECH, fields):
         for a in t.area_lead:
-            data = {"name": t.name, "email": t.email, "shift": t.shop_tech_shift}
+            data = {
+                "neon_id": t.neon_id,
+                "name": t.name,
+                "email": t.email,
+                "shift": t.shop_tech_shift,
+            }
             if a not in area_map:
                 extras_map[a].append(data)
             else:
                 area_map[a].append(data)
     return {"area_leads": area_map, "other_leads": dict(extras_map)}
+
+
+@page.route("/techs/area_leads/remove", methods=["POST"])
+@require_login_role(
+    Role.SHOP_TECH_LEAD,
+    Role.EDUCATION_LEAD,
+    Role.STAFF,
+    Role.BOARD_MEMBER,
+    redirect_to_login=False,
+)
+def techs_area_leads_remove():
+    """Unsets a single area lead assignment on a Neon account, leaving any
+    other areas that account leads intact"""
+    data = request.json or {}
+    nid = data.get("neon_id")
+    area = str(data.get("area") or "").strip()
+    if not nid or not area:
+        return Response("neon_id and area are required", status=400)
+
+    member = neon.search_member_by_neon_id(nid, [neon.CustomField.AREA_LEAD])
+    if not member:
+        return Response(f"Neon account {nid} not found", status=404)
+
+    remaining = [a for a in member.area_lead if a.strip().lower() != area.lower()]
+    if len(remaining) == len(member.area_lead):
+        return Response(
+            f"Neon account {nid} is not an area lead for {area}", status=400
+        )
+
+    return neon.set_tech_custom_fields(nid, area_lead=", ".join(remaining))
 
 
 DEFAULT_FORECAST_LEN = 14
@@ -433,6 +468,72 @@ def techs_list():
     return {"tech_lead": am_lead_role(), "techs": techs_results}
 
 
+TECH_SHIFT_DAYS = (
+    "sunday",
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+)
+
+DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _valid_shift(value: Any) -> bool:
+    """Verify a shop tech shift is blank or a full weekday name followed by AM
+    or PM"""
+    if isinstance(value, list):
+        value = " ".join(str(v) for v in value if v)
+    if not isinstance(value, str):
+        return False
+    parts = value.split()
+    if len(parts) == 0:
+        return True  # Blank shift ("None" in the roster UI) clears the field
+    if len(parts) != 2 or parts[1].upper() not in ("AM", "PM"):
+        return False
+    return parts[0].lower() in TECH_SHIFT_DAYS
+
+
+def _valid_date(value: Any) -> bool:
+    """Verify a value is blank or a YYYY-MM-DD date"""
+    if not isinstance(value, str):
+        return False
+    if not value.strip():
+        return True
+    if not DATE_ONLY_RE.match(value.strip()):
+        return False
+    try:
+        datetime.datetime.strptime(value.strip(), "%Y-%m-%d")
+    except ValueError:
+        return False
+    return True
+
+
+def validate_tech_fields(body: dict[str, Any]) -> str | None:
+    """Returns an error message if any tech field value is malformed, else None.
+    The roster UI restricts these fields to dropdowns and date pickers, but the
+    API can be called directly, so the same constraints apply here."""
+    if "shop_tech_shift" in body and not _valid_shift(body["shop_tech_shift"]):
+        return (
+            "Invalid shop tech shift; expected a weekday and AM/PM (e.g. 'Sunday AM')"
+        )
+
+    for field, label in (
+        ("shop_tech_first_day", "first day"),
+        ("shop_tech_last_day", "last day"),
+    ):
+        if field in body and not _valid_date(body[field]):
+            return f"Invalid {label}; expected YYYY-MM-DD or blank"
+
+    first_day = str(body.get("shop_tech_first_day") or "").strip()
+    last_day = str(body.get("shop_tech_last_day") or "").strip()
+    if first_day and last_day and last_day < first_day:
+        return "Last day cannot be before first day"
+    return None
+
+
 @page.route("/techs/update", methods=["POST"])
 @require_login_role(
     Role.SHOP_TECH_LEAD,
@@ -463,6 +564,9 @@ def tech_update():
             return Response("Access Denied", status=401)
 
     body = {k: v for k, v in data.items() if k in editable_fields}
+    err = validate_tech_fields(body)
+    if err:
+        return Response(err, status=400)
     return neon.set_tech_custom_fields(nid, **body)
 
 
