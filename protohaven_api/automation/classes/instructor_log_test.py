@@ -75,31 +75,36 @@ def test_form_options(cfg, mocker):
         "wrapup": "Yes, this was the wrap-up session",
     }
     assert [f["key"] for f in got["feedback"]] == ["confidence", "materials", "overall"]
-    assert got["feedback"][0] == {
-        "key": "confidence",
-        "prompt": (
-            "At the end of the class, how confident do you think participants "
-            "were with the tool(s) or techniques taught?"
-        ),
-        "options": ["1", "2", "3", "4", "5"],
-        # Every rating is worded, so an instructor never has to guess what a
-        # bare "3" means
-        "labels": {
-            "1": "Not Confident",
-            "2": "Slightly not confident",
-            "3": "Neither confident nor unconfident",
-            "4": "Confident",
-            "5": "Very Confident",
-        },
-    }
-    assert got["feedback"][2]["labels"] == {
-        "1": "Poor",
-        "2": "Below average",
-        "3": "Average",
-        "4": "Good",
-        "5": "Excellent",
-    }
+    confidence = got["feedback"][0]
+    assert confidence["prompt"] == (
+        "At the end of the class, how confident do you think participants "
+        "were with the tool(s) or techniques taught?"
+    )
+    assert confidence["options"] == ["1", "2", "3", "4", "5"]
+    # Every rating is worded, so an instructor never has to guess what a
+    # bare "3" means
+    assert confidence["labels"]["1"] == "Not Confident"
+    assert confidence["labels"]["3"] == "Neither confident nor unconfident"
+    assert confidence["labels"]["5"] == "Very Confident"
+    assert got["feedback"][2]["labels"]["5"] == "Excellent"
     assert got["tool_areas"] == TOOL_AREAS
+
+
+def test_feedback_scales_word_every_rating():
+    """Each scale words every rating the form offers, ends first
+
+    The Google Form only names the ends of its scales, and the UI falls back
+    to "3 of 5" when a rating has no wording, so keep the wording complete.
+    """
+    ends = {
+        "confidence": ("Not Confident", "Very Confident"),
+        "materials": ("Poor", "Excellent"),
+        "overall": ("Poor", "Excellent"),
+    }
+    for key, spec in il.FEEDBACK_SCALES.items():
+        assert list(spec["labels"]) == list(il.FEEDBACK_RATINGS), key
+        assert (spec["labels"]["1"], spec["labels"]["5"]) == ends[key], key
+        assert spec["labels"]["3"], key
 
 
 def test_form_options_reports_table_errors(cfg, mocker):
@@ -262,11 +267,11 @@ def test_build_form_data(cfg, mocker):
 
 
 def test_build_form_data_defaults(cfg, mocker):
-    """Empty student lists submit N/A, hours round to form options and
-    the event ID defaults when the class isn't a scheduled one"""
+    """Empty student lists submit N/A and the event ID defaults when the class
+    isn't a scheduled one"""
     mocker.patch.object(il, "lookup_student", return_value={"found": True})
     got, _ = il.build_form_data(
-        _data(pass_emails=[], hours=2.7, session_type=""),
+        _data(pass_emails=[], hours=2.5, session_type=""),
         "Jane Doe",
         "jane@example.com",
     )
@@ -285,6 +290,8 @@ def test_build_form_data_defaults(cfg, mocker):
         ({"class_name": ""}, "Class name is required"),
         ({"date": "01/05/2025"}, "YYYY-MM-DD"),
         ({"hours": "three"}, "must be a number"),
+        ({"hours": 2.7}, "must be in half-hour steps"),
+        ({"hours": 9}, "must be in half-hour steps"),
         ({"session_type": "bogus"}, "Unknown session type"),
         ({"pass_emails": ["not-an-email"]}, "invalid email address"),
         (

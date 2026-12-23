@@ -34,21 +34,21 @@ HOURS = tuple(f"{half_hr / 2:g}" for half_hr in range(17))
 FEEDBACK_RATINGS = ("1", "2", "3", "4", "5")
 
 # Feedback scale questions, in the order they appear on the form. The Google
-# Form only words the ends of each scale, so `mid_labels` supply wording for
-# the ratings in between - an instructor shouldn't have to guess what a bare
-# "3" means.
+# Form only words the ends of each scale, so `labels` word every rating in
+# between as well - an instructor shouldn't have to guess what a bare "3"
+# means.
 FEEDBACK_SCALES = {
     "confidence": {
         "prompt": (
             "At the end of the class, how confident do you think participants "
             "were with the tool(s) or techniques taught?"
         ),
-        "min_label": "Not Confident",
-        "max_label": "Very Confident",
-        "mid_labels": {
+        "labels": {
+            "1": "Not Confident",
             "2": "Slightly not confident",
             "3": "Neither confident nor unconfident",
             "4": "Confident",
+            "5": "Very Confident",
         },
     },
     "materials": {
@@ -56,26 +56,25 @@ FEEDBACK_SCALES = {
             "How would you rate effectiveness of teaching materials (e.g., "
             "handouts, slides, demonstrations)?"
         ),
-        "min_label": "Poor",
-        "max_label": "Excellent",
-        "mid_labels": {"2": "Below average", "3": "Average", "4": "Good"},
+        "labels": {
+            "1": "Poor",
+            "2": "Below average",
+            "3": "Average",
+            "4": "Good",
+            "5": "Excellent",
+        },
     },
     "overall": {
         "prompt": "Overall, how would you rate the class as a teaching experience?",
-        "min_label": "Poor",
-        "max_label": "Excellent",
-        "mid_labels": {"2": "Below average", "3": "Average", "4": "Good"},
+        "labels": {
+            "1": "Poor",
+            "2": "Below average",
+            "3": "Average",
+            "4": "Good",
+            "5": "Excellent",
+        },
     },
 }
-
-
-def _scale_labels(spec: dict[str, Any]) -> dict[str, str]:
-    """Wording for every rating on a feedback scale, lowest to highest"""
-    ratings = list(FEEDBACK_RATINGS)
-    labels = dict(spec.get("mid_labels") or {})
-    labels[ratings[0]] = spec["min_label"]
-    labels[ratings[-1]] = spec["max_label"]
-    return {rating: labels.get(rating, "") for rating in ratings}
 
 
 class InvalidSubmission(ValueError):
@@ -119,7 +118,7 @@ def form_options() -> dict[str, Any]:
                 "key": key,
                 "prompt": spec["prompt"],
                 "options": list(FEEDBACK_RATINGS),
-                "labels": _scale_labels(spec),
+                "labels": spec["labels"],
             }
             for key, spec in FEEDBACK_SCALES.items()
         ],
@@ -227,16 +226,23 @@ def _req_str(data: dict, key: str, label: str) -> str:
 
 
 def _hours_value(data: dict) -> str:
-    """Round the submitted hours to the closest option the form accepts"""
+    """Check the submitted hours are one of the options the form accepts
+
+    The Google Form drops answers that don't match one of its "Scheduled Class
+    Hours" options exactly, so anything off the half-hour grid is refused
+    rather than rounded into a number the instructor didn't enter.
+    """
+    raw = data.get("hours")
     try:
-        hours = float(data.get("hours"))
+        hours = float(raw)
     except (TypeError, ValueError) as exc:
         raise InvalidSubmission("Class hours must be a number") from exc
-    hours = min(max(hours, 0), 8)
-    hours = round(hours * 2) / 2
-    formatted = str(int(hours)) if float(hours).is_integer() else f"{hours:.1f}"
+    formatted = f"{hours:g}"
     if formatted not in HOURS:
-        raise InvalidSubmission(f"Unsupported class hours value: {formatted}")
+        raise InvalidSubmission(
+            f"Class hours must be in half-hour steps from {HOURS[0]} to "
+            f"{HOURS[-1]}, got {raw}"
+        )
     return formatted
 
 
