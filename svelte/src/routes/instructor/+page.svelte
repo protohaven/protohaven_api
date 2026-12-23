@@ -15,6 +15,7 @@
 		Spinner
 	} from '@sveltestrap/sveltestrap';
 	import ClassDetails from '$lib/instructor/class_details.svelte';
+	import LogForm from '$lib/instructor/log_form.svelte';
 	import LoggedHours from '$lib/instructor/logged_hours.svelte';
 	import Profile from '$lib/instructor/profile.svelte';
 	import Scheduler from '$lib/instructor/scheduler.svelte';
@@ -61,10 +62,13 @@
 		classes: 'Classes',
 		profile: 'Profile',
 		private_instruction: 'Private Instruction',
+		log_form: 'Submit Log',
 		logged_hours: 'Logged Hours'
 	};
 
 	let activeTab = 'classes';
+	/// Class to preselect in the Submit Log tab, set by a class' Actions menu
+	let log_form_class: string | null = null;
 	$: page_title = `Instructor Dashboard: ${tab_titles[activeTab] || 'Classes'}`;
 	onMount(() => {
 		activeTab = (window.location.hash || '#classes').substring(1).trim();
@@ -110,9 +114,18 @@
 		if (!target.href) {
 			return;
 		}
+		// Opening the tab from the nav starts from a blank log
+		log_form_class = null;
 		activeTab = target.href.split('#')[1] || 'classes';
 		window.location.hash = activeTab;
 		console.log('activeTab', activeTab);
+	}
+
+	/// Switch to the Submit Log tab with a class picked from the Classes tab
+	function open_log_form(schedule_id: string) {
+		log_form_class = schedule_id;
+		activeTab = 'log_form';
+		window.location.hash = activeTab;
 	}
 
 	let profile: Promise<InstructorProfile> = new Promise<InstructorProfile>(() => {});
@@ -150,18 +163,6 @@
 <Navbar color="primary-subtle" sticky="">
 	<NavbarBrand>Instructor Dashboard</NavbarBrand>
 	<Nav>
-		<NavItem>
-			<NavLink
-				href="https://docs.google.com/forms/d/e/1FAIpQLScX3HbZJ1-Fm_XPufidvleu6iLWvMCASZ4rc8rPYcwu_G33gg/viewform"
-				target="_blank">Log Form (Blank)</NavLink
-			>
-		</NavItem>
-		<NavItem>
-			<NavLink
-				href="https://docs.google.com/forms/d/e/1FAIpQLScX3HbZJ1-Fm_XPufidvleu6iLWvMCASZ4rc8rPYcwu_G33gg/viewform?usp=pp_url&entry.654625226=Private+Instruction&entry.362496408=Nope,+just+a+single+session+class"
-				target="_blank">Private Instruction Log</NavLink
-			>
-		</NavItem>
 		<NavItem>
 			<NavLink href="https://wiki.protohaven.org/books/instructors-handbook" target="_blank"
 				>Wiki/Help</NavLink
@@ -203,6 +204,7 @@
 	<NavItem
 		><NavLink href="#private_instruction" on:click={on_tab}>Private Instruction</NavLink></NavItem
 	>
+	<NavItem><NavLink href="#log_form" on:click={on_tab}>Submit Log</NavLink></NavItem>
 	<NavItem><NavLink href="#logged_hours" on:click={on_tab}>Logged Hours</NavLink></NavItem>
 </Nav>
 {#await promise}
@@ -238,12 +240,17 @@
 						}}>Open Scheduler</Button
 					>
 
-					<ClassDetails email={p.email} {scheduler_open} />
+					<ClassDetails email={p.email} {scheduler_open} on_submit_log={open_log_form} />
 				{/if}
 
 				<!-- Private Instruction Tab -->
 				{#if activeTab === 'private_instruction'}
 					<PrivateInstruction email={p.email ?? ''} />
+				{/if}
+
+				<!-- Submit Log Tab -->
+				{#if activeTab === 'log_form'}
+					<LogForm email={p.email ?? ''} schedule_id={log_form_class} />
 				{/if}
 
 				<!-- Logged Hours Tab -->

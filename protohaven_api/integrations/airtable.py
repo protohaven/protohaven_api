@@ -8,7 +8,6 @@ import traceback
 import urllib.parse
 from collections import defaultdict
 from dataclasses import asdict, dataclass
-from functools import lru_cache
 from typing import Any, Iterable
 
 from dateutil import parser as dateparser
@@ -28,7 +27,7 @@ from protohaven_api.integrations.airtable_base import (
     update_record,
     write_backup_tar,
 )
-from protohaven_api.integrations.data.warm_cache import WarmDict
+from protohaven_api.integrations.data.warm_cache import TTLCache, WarmDict
 from protohaven_api.integrations.models import (
     AreaID,
     ClearanceCodeFull,
@@ -36,6 +35,7 @@ from protohaven_api.integrations.models import (
     NeonID,
     SignInEvent,
     ToolCode,
+    strip_clearance_area,
 )
 
 log = logging.getLogger("integrations.airtable")
@@ -254,14 +254,7 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
 
     def prefill_form(self, pass_emails: list[str], session_idx: int = 0):
         """Return prefilled instructor log submission form"""
-        individual = get_instructor_log_tool_codes()
-        clearance_codes = []
-        tool_codes = []
-        for c in self.clearances:
-            if c in individual:
-                tool_codes.append(c)
-            else:
-                clearance_codes.append(c)
+        tool_codes = tool_options_for_clearances(self.clearances)
 
         # Get form configuration
         form_base = get_config("forms/instructor_log/base_url")
@@ -279,22 +272,25 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
         )
         result += f"&{form_keys['class_name']}={urllib.parse.quote(self.name)}"
         if self.volunteer:
-            result += f"&{form_keys['volunteer']}={form_values['volunteer_yes']}"
-        result += f"&{form_keys['session_type']}={form_values['single_session']}"
+            result += (
+                f"&{form_keys['volunteer']}="
+                f"{urllib.parse.quote(form_values['volunteer_yes'])}"
+            )
+        if self.days > 1:
+            session_type = (
+                form_values["multi_session_wrapup"]
+                if session_idx >= self.days - 1
+                else form_values["multi_session_continue"]
+            )
+        else:
+            session_type = form_values["single_session"]
+        result += f"&{form_keys['session_type']}={urllib.parse.quote(session_type)}"
         result += (
             f"&{form_keys['pass_emails']}={urllib.parse.quote(', '.join(pass_emails))}"
         )
-        for cc in clearance_codes:
-            result += f"&{form_keys['clearance_codes']}={cc}"
-        tool_usage_value = (
-            form_values["tool_usage_yes"]
-            if len(tool_codes) > 0
-            else form_values["tool_usage_no"]
-        )
-        result += f"&{form_keys['tool_usage']}={tool_usage_value}"
         result += f"&{form_keys['event_id']}={self.event_id or 'UNKNOWN'}"
         for tc in tool_codes:
-            result += f"&{form_keys['tool_codes']}={tc}"
+            result += f"&{form_keys['tool_codes']}={urllib.parse.quote(tc)}"
         return result
 
     @property
@@ -585,13 +581,6 @@ def log_comms(tag, to, subject, status):
         raise RuntimeError(content)
 
 
-@lru_cache(maxsize=1)
-def get_instructor_log_tool_codes():
-    """Fetch tool codes used in the instructor log form"""
-    codes = get_all_records("class_automation", "clearance_codes")
-    return tuple(c["fields"]["Form Name"] for c in codes)
-
-
 def _tool_code(v) -> str | None:
     """Normalize a tool code for matching clearance codes to tools."""
     if v is None:
@@ -600,28 +589,166 @@ def _tool_code(v) -> str | None:
     return code or None
 
 
+def _as_list(v) -> list[str]:
+    """Normalize an Airtable/NocoDB list, lookup or link field into strings.
+
+    Lookup fields come back as lists of display values, or (through some
+    NocoDB endpoints) as a JSON-encoded or comma-separated string.
+    """
+    if v is None:
+        return []
+    if isinstance(v, str):
+        text = v.strip()
+        if text.startswith("["):
+            try:
+                v = json.loads(text)
+            except ValueError:
+                return [text] if text else []
+        else:
+            return [a.strip() for a in text.split(",") if a.strip()]
+    if isinstance(v, dict):
+        v = [v]
+    if not isinstance(v, list):
+        return []
+    return [str(a).strip() for a in v if str(a).strip()]
+
+
 def _first_area(v) -> str | None:
     """Return the first area from Airtable/NocoDB tool area field formats."""
-    if isinstance(v, str):
-        areas = [a.strip() for a in v.split(",") if a.strip()]
-    elif isinstance(v, list):
-        areas = [str(a).strip() for a in v if str(a).strip()]
-    else:
-        areas = []
+    areas = _as_list(v)
     return areas[0] if areas else None
 
 
-def _tool_areas_by_code() -> dict[str, str]:
-    """Map normalized tool code to the first shop area for that tool."""
-    result = {}
-    for row in get_tools():
-        fields = row["fields"]
-        code = _tool_code(fields.get("Tool Code") or fields.get("Tool_Code"))
-        if not code:
-            continue
-        area = _first_area(fields.get("Name (from Shop Area)") or fields.get("Areas"))
-        if area:
-            result[code] = area
+# Clearance codes are edited by hand, so the instructor log form's tool
+# options are re-read periodically rather than on every page load.
+TOOL_OPTIONS_TTL_SEC = 600
+_tool_options_cache = TTLCache(TOOL_OPTIONS_TTL_SEC)
+
+
+FORM_AREA_OTHER = "Other"
+
+
+def _split_clearance_form_name(form_name: str) -> tuple[str, str, str]:
+    """Split a Clearance Codes "Form Name" into `(area, code, name)`.
+
+    Rows are named after the checkbox they tick on the Google Form, which
+    spells out the shop area first - e.g. `3D Printing - 3D: 3D Printers` is
+    the "3D: 3D Printers" clearance in the 3D Printing area. Rows without an
+    area prefix are grouped under "Other".
+    """
+    text = str(form_name or "").strip()
+    area, sep, rest = text.partition(" - ")
+    if not sep:
+        area, rest = "", text
+    code, colon, name = rest.partition(":")
+    return (
+        area.strip() or FORM_AREA_OTHER,
+        code.strip().upper() if colon else "",
+        (name if colon else rest).strip(),
+    )
+
+
+def _parse_clearance(row: dict[str, Any]) -> dict[str, str] | None:
+    """Convert a Clearance Codes table row into a tool checkbox option.
+
+    The option `value` is the exact label of the matching checkbox on the
+    Google Form, as rows are named after the checkbox they tick; Google
+    silently drops answers that don't match an option label, so it is used
+    as-is. The shop area is only a grouping hint for the form UI.
+    """
+    form_name = str(row.get("name") or row.get("code") or "").strip()
+    if not form_name:
+        return None
+    area, code, name = _split_clearance_form_name(form_name)
+    return {
+        "value": form_name,
+        "area": area,
+        "code": str(row.get("code") or "").strip().upper() or code,
+        "name": name or form_name,
+    }
+
+
+def get_instructor_log_tool_options() -> list[dict[str, str]]:
+    """Tool clearance checkbox options for the instructor log form, from the
+    Class Automation > Clearance Codes table
+
+    Cached briefly, as these are read for every class listed on the log form.
+    """
+    cached = _tool_options_cache.get("options")
+    if cached is not None:
+        return cached
+    options = [o for o in map(_parse_clearance, get_clearance_codes()) if o]
+    _tool_options_cache.set("options", options)
+    return options
+
+
+def tool_options_for_clearances(clearances: Iterable[str]) -> list[str]:
+    """Tool checkbox labels on the Google Form that a class' clearances grant.
+
+    Clearances are written as codes ("SBL"), tool names ("Sandblaster") or
+    "CODE: Name" strings, so `_tool_prefill_labels` matches all three. If the
+    Clearance Codes table can't be read, no clearances are selected rather than
+    failing the caller (this is called to prefill a form and hint checkboxes).
+    """
+    try:
+        options = get_instructor_log_tool_options()
+    except Exception as e:  # pylint: disable=broad-except
+        log.warning(f"Unable to read instructor log form tool options: {e}")
+        return []
+    return _tool_prefill_labels(clearances, options)
+
+
+def get_instructor_log_tool_areas() -> list[dict[str, Any]]:
+    """Tool clearance checkbox options for the instructor log form, grouped by
+    shop area"""
+    groups: dict[str, list[dict[str, str]]] = {}
+    for opt in get_instructor_log_tool_options():
+        groups.setdefault(opt["area"], []).append(
+            {"value": opt["value"], "code": opt["code"], "name": opt["name"]}
+        )
+    return [
+        {
+            "area": area,
+            "options": sorted(options, key=lambda o: o["name"].lower()),
+        }
+        for area, options in sorted(groups.items())
+    ]
+
+
+def _tool_prefill_labels(
+    clearances: Iterable[str], options: Iterable[dict[str, Any]]
+) -> list[str]:
+    """Match class clearances to the tool checkbox labels of the Google Form.
+
+    Clearances on a class are written as codes ("SBL"), tool names
+    ("Sandblaster"), "CODE: Name" strings or Google Form labels with the shop
+    area in front, so match all of them.
+    """
+    by_code: dict[str, list[dict[str, Any]]] = {}
+    by_name: dict[str, str] = {}
+    for opt in options:
+        if opt.get("code"):
+            by_code.setdefault(str(opt["code"]).strip().upper(), []).append(opt)
+        if opt.get("name"):
+            by_name.setdefault(str(opt["name"]).strip().upper(), opt["value"])
+    result = []
+    for clearance in clearances:
+        code, _, name = strip_clearance_area(clearance).partition(":")
+        code, name = code.strip().upper(), name.strip().upper()
+        candidates = by_code.get(code) or []
+        # Two clearances can share a code (the forge itself and its propane
+        # tanks are both "FRG"), so prefer the candidate whose name matches
+        chosen = next(
+            (
+                o
+                for o in candidates
+                if name and str(o.get("name") or "").strip().upper() == name
+            ),
+            candidates[0] if candidates else None,
+        )
+        value = chosen["value"] if chosen else by_name.get(name or code)
+        if value:
+            result.append(value)
     return result
 
 
@@ -632,17 +759,18 @@ def get_clearance_codes() -> list[dict[str, Any]]:
     selected record IDs are written to the linked Private Instruction field on
     their Instructor Capabilities record.
     """
-    areas = _tool_areas_by_code()
     result = []
     for row in get_all_records("class_automation", "clearance_codes"):
         fields = row["fields"]
+        form_name = str(fields.get("Form Name") or "").strip()
         code = fields.get("Code")
+        area, _, _ = _split_clearance_form_name(form_name)
         result.append(
             {
                 "id": str(row["id"]),
                 "code": code,
-                "name": fields.get("Form Name") or code,
-                "area": areas.get(_tool_code(code)),
+                "name": form_name or code,
+                "area": area if form_name else None,
             }
         )
     return sorted(result, key=lambda c: (c["code"] or c["name"] or "").lower())

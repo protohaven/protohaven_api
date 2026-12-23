@@ -19,6 +19,10 @@ log = logging.getLogger("integrations.models")
 
 WAIVER_REGEX = r"version (.+?) on (.*)"
 
+# An email address on its own: no whitespace or commas, and a dotted domain, so
+# that "a@b" and comma-separated lists don't pass as a single address
+EMAIL_RE = re.compile(r"^[^@\s,]+@[^@\s,]+\.[^@\s,]+$")
+
 
 class NoAttendeeDataError(RuntimeError):
     """Raised when no attendee data is provided for an event to compute derived properties"""
@@ -33,6 +37,21 @@ ClearanceCodeShort = str  # e.g. "FRG". Prefix of ClearanceCodeFull
 ClearanceCodeFull = str  # e.g. "FRG: Forge". Comes from the Clearance Codes table
 
 
+def strip_clearance_area(value) -> str:
+    """Drop the ``<shop area> - `` prefix some clearance names carry.
+
+    Clearance Codes rows are named after the checkbox they tick on the Google
+    Form, so they read ``3D Printing - 3D: 3D Printers``: the leading shop area
+    is only there to group the checkboxes. Everything that matches or displays
+    a clearance code wants the rest of it (``3D: 3D Printers``).
+    """
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    if not text:
+        return ""
+    _, sep, tail = text.rpartition(" - ")
+    return tail.strip() if sep and tail else text
+
+
 def clearance_keys(value) -> set[str]:
     """Return normalized comparison keys for a clearance-like string.
 
@@ -43,11 +62,13 @@ def clearance_keys(value) -> set[str]:
     value = re.sub(r"\s+", " ", str(value or "")).strip().lower()
     if not value:
         return set()
-    result = {value}
-    if ":" in value:
-        short, name = value.split(":", 1)
-        result.add(short.strip())
-        result.add(name.strip())
+    stripped = strip_clearance_area(value).lower()
+    result = {value, stripped}
+    for candidate in (value, stripped):
+        if ":" in candidate:
+            short, name = candidate.split(":", 1)
+            result.add(short.strip())
+            result.add(name.strip())
     return result
 
 
@@ -62,7 +83,7 @@ def clearance_short(value) -> str | None:
     Comparison keys for a clearance are built with `clearance_keys`; this is
     for the display/identity form of the clearance code itself.
     """
-    value = re.sub(r"\s+", " ", str(value or "")).strip()
+    value = strip_clearance_area(value)
     if not value:
         return None
     if ":" in value:

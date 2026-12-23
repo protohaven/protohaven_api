@@ -261,6 +261,25 @@ class Connector:  # pylint: disable=too-many-public-methods
         """Submit a google form with data"""
         return requests.get(url, params, timeout=self.timeout)
 
+    def sheets_request(self, sheet_id: str, range_name: str) -> list[list[str]]:
+        """Read a range of values from a Google Sheet.
+
+        The service account in `google/token_path` must have read access to the
+        spreadsheet (`protohaven-cli@protohaven-api.iam.gserviceaccount.com`,
+        managed by the `workshop` account).
+        """
+        creds = service_account.Credentials.from_service_account_file(
+            get_config("google/token_path")
+        ).with_scopes(get_config("google/scopes"))
+        service = build("sheets", "v4", credentials=creds)
+        result = (
+            service.spreadsheets()  # pylint: disable=no-member
+            .values()
+            .get(spreadsheetId=sheet_id, range=range_name)
+            .execute()
+        )
+        return result.get("values", [])
+
     def discord_webhook(self, webhook, content):
         """Send content to a Discord webhook"""
         return requests.post(webhook, json={"content": content}, timeout=self.timeout)

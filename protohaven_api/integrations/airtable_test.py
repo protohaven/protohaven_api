@@ -602,9 +602,15 @@ def test_scheduled_class_end_time_neon_id_as_response(mocker):
 
 
 def test_prefill_form(mocker):
-    """prefill_form builds instructor log URL for tool and non-tool clearances"""
+    """prefill_form builds an instructor log URL with form tool option labels"""
     sc = _scheduled_class()
-    mocker.patch.object(a, "get_instructor_log_tool_codes", return_value=("SBL",))
+    mocker.patch.object(
+        a,
+        "get_instructor_log_tool_options",
+        return_value=[
+            {"value": "Welding - SBL: Soldering", "code": "SBL", "name": "Soldering"}
+        ],
+    )
     mocker.patch.object(
         a,
         "get_config",
@@ -618,16 +624,12 @@ def test_prefill_form(mocker):
                 "volunteer": "vol",
                 "session_type": "session",
                 "pass_emails": "pass",
-                "clearance_codes": "cc",
-                "tool_usage": "tu",
                 "event_id": "evt",
                 "tool_codes": "tc",
             },
             "forms/instructor_log/values": {
                 "volunteer_yes": "Y",
                 "single_session": "S",
-                "tool_usage_yes": "TY",
-                "tool_usage_no": "TN",
             },
         }[k],
     )
@@ -636,9 +638,97 @@ def test_prefill_form(mocker):
     assert "date=" + d(6).strftime("%Y-%m-%d") in got
     assert "hours=3" in got
     assert "vol=Y" in got
-    assert "cc=NonToolClearance" in got
-    assert "tu=TY" in got
-    assert "tc=SBL" in got
+    assert "tc=Welding%20-%20SBL%3A%20Soldering" in got
+
+
+def test_prefill_form_matches_clearance_names_and_codes(mocker):
+    """Class clearances match tool options by code, name or "CODE: Name"."""
+    sc = _scheduled_class()
+    mocker.patch.object(
+        a,
+        "get_instructor_log_tool_options",
+        return_value=[
+            {
+                "value": "Finishing - SBL: Sandblaster",
+                "code": "SBL",
+                "name": "Sandblaster",
+            },
+            {
+                "value": "Finishing - SPD: Small Powder Coating Oven",
+                "code": "SPD",
+                "name": "Small Powder Coating Oven",
+            },
+        ],
+    )
+    assert a._tool_prefill_labels(
+        ["SBL", "Sandblaster", "SPD: Small Powder Coating Oven", "Nope"],
+        a.get_instructor_log_tool_options(),
+    ) == [
+        "Finishing - SBL: Sandblaster",
+        "Finishing - SBL: Sandblaster",
+        "Finishing - SPD: Small Powder Coating Oven",
+    ]
+
+
+def test_prefill_labels_with_area_prefixed_clearances():
+    """Class clearances named like the Google Form checkbox still match
+
+    Clearance Codes rows read `Forge - FRG: Forge`, and some codes are shared
+    by several checkboxes (`FRG` is both the forge and its propane tanks), so
+    the clearance's own name picks between them.
+    """
+    options = [
+        {"value": "Forge - FRG: Forge", "code": "FRG", "name": "Forge"},
+        {"value": "Forge - PT: Propane Tanks", "code": "FRG", "name": "Propane Tanks"},
+        {"value": "General Wood - TB: Table Saw", "code": "TB", "name": "Table Saw"},
+    ]
+    assert a._tool_prefill_labels(
+        ["Forge - FRG: Forge", "General Wood - TB: Table Saw", "TB"], options
+    ) == [
+        "Forge - FRG: Forge",
+        "General Wood - TB: Table Saw",
+        "General Wood - TB: Table Saw",
+    ]
+    assert a._tool_prefill_labels(["Forge - PT: Propane Tanks"], options) == [
+        "Forge - PT: Propane Tanks"
+    ]
+    # Tool names still match on their own
+    assert a._tool_prefill_labels(["Table Saw"], options) == [
+        "General Wood - TB: Table Saw"
+    ]
+
+
+def test_prefill_form_without_form_options(mocker):
+    """Unknown tool clearances are skipped when the Google Form can't be read"""
+    sc = _scheduled_class()
+    mocker.patch.object(
+        a, "get_instructor_log_tool_options", side_effect=RuntimeError("no form")
+    )
+    mocker.patch.object(
+        a,
+        "get_config",
+        side_effect=lambda k: {
+            "forms/instructor_log/base_url": "https://forms.example/log",
+            "forms/instructor_log/keys": {
+                "instructor": "instr",
+                "date": "date",
+                "hours": "hours",
+                "class_name": "class",
+                "volunteer": "vol",
+                "session_type": "session",
+                "pass_emails": "pass",
+                "event_id": "evt",
+                "tool_codes": "tc",
+            },
+            "forms/instructor_log/values": {
+                "volunteer_yes": "Y",
+                "single_session": "S",
+            },
+        }[k],
+    )
+    got = sc.prefill_form(["a@example.com"])
+    assert "instr=Jane%20Doe" in got
+    assert "tc=" not in got
 
 
 def test_get_class_automation_schedule_raw(mocker):
@@ -886,50 +976,160 @@ def test_log_comms_success_and_error(mocker):
         a.log_comms("n1", "a@x.com", "Subject", "sent")
 
 
-def test_get_instructor_log_tool_codes(mocker):
-    """Tool codes for instructor log forms are cached as a tuple"""
-    a.get_instructor_log_tool_codes.cache_clear()
-    mocker.patch.object(
-        a, "get_all_records", return_value=[{"fields": {"Form Name": "SBL"}}]
-    )
-    assert a.get_instructor_log_tool_codes() == ("SBL",)
-    a.get_instructor_log_tool_codes.cache_clear()
-
-
 def test_get_clearance_codes(mocker):
-    """Clearance code options are sorted and include their record IDs and area"""
-    mocker.patch.object(
-        a,
-        "get_tools",
-        return_value=[
-            {
-                "fields": {
-                    "Tool Code": "WOD",
-                    "Name (from Shop Area)": ["Woodshop"],
-                }
-            },
-            {
-                "fields": {
-                    "Tool Code": "MET",
-                    "Name (from Shop Area)": ["Metal Shop"],
-                }
-            },
-        ],
-    )
+    """Clearance code options carry the area their Form Name spells out"""
     mocker.patch.object(
         a,
         "get_all_records",
         return_value=[
-            {"id": "cc2", "fields": {"Code": "WOD", "Form Name": "Woodshop"}},
-            {"id": "cc1", "fields": {"Code": "MET", "Form Name": "Metal Shop"}},
+            {
+                "id": "cc2",
+                "fields": {"Code": "WOD", "Form Name": "Woodshop - WOD: Tablesaw"},
+            },
+            {
+                "id": "cc1",
+                "fields": {"Code": "MET", "Form Name": "Metal Shop - MET: Lathe"},
+            },
             {"id": "cc3", "fields": {"Code": None, "Form Name": "Lathe"}},
         ],
     )
     assert a.get_clearance_codes() == [
-        {"id": "cc3", "code": None, "name": "Lathe", "area": None},
-        {"id": "cc1", "code": "MET", "name": "Metal Shop", "area": "Metal Shop"},
-        {"id": "cc2", "code": "WOD", "name": "Woodshop", "area": "Woodshop"},
+        {"id": "cc3", "code": None, "name": "Lathe", "area": "Other"},
+        {
+            "id": "cc1",
+            "code": "MET",
+            "name": "Metal Shop - MET: Lathe",
+            "area": "Metal Shop",
+        },
+        {
+            "id": "cc2",
+            "code": "WOD",
+            "name": "Woodshop - WOD: Tablesaw",
+            "area": "Woodshop",
+        },
     ]
+
+
+CLEARANCE_CODES = [
+    {"id": "1", "code": "TWD", "name": "Welding - TWD: TIG Welder", "area": "Welding"},
+    {"id": "2", "code": "MWD", "name": "Welding - MWD: MIG Welder", "area": "Welding"},
+    {
+        "id": "3",
+        "code": "WLH",
+        "name": "Wood Lathe - WLH: Wood Lathe",
+        "area": "Wood Lathe",
+    },
+    {
+        "id": "4",
+        "code": "RTO",
+        "name": "Tech Clearance - RTO: Orientation",
+        "area": "Tech Clearance",
+    },
+    {
+        "id": "5",
+        "code": "MTR",
+        "name": "General Wood - MTR: Miter Saw",
+        "area": "General Wood",
+    },
+    {"id": "6", "code": "ZZZ", "name": "ZZZ: Mystery", "area": None},
+]
+
+
+@pytest.fixture(name="tool_cfg")
+def fixture_tool_cfg(mocker):
+    """Patch config used when building instructor log tool options"""
+    a._tool_options_cache.clear()
+
+
+def test_parse_clearance_uses_form_name_as_label(tool_cfg):
+    """The Google Form checkbox label is the Form Name itself
+
+    Clearance Codes rows spell out their area first, so no separate area
+    lookup is needed to rebuild the label.
+    """
+    assert a._parse_clearance(CLEARANCE_CODES[0]) == {
+        "value": "Welding - TWD: TIG Welder",
+        "area": "Welding",
+        "code": "TWD",
+        "name": "TIG Welder",
+    }
+    assert a._parse_clearance(CLEARANCE_CODES[4]) == {
+        "value": "General Wood - MTR: Miter Saw",
+        "area": "General Wood",
+        "code": "MTR",
+        "name": "Miter Saw",
+    }
+    # The clearance's own code wins over the one in its display name
+    assert a._parse_clearance(
+        {"code": "FRG", "name": "Forge - PT: Propane Tanks", "area": "Forge"}
+    ) == {
+        "value": "Forge - PT: Propane Tanks",
+        "area": "Forge",
+        "code": "FRG",
+        "name": "Propane Tanks",
+    }
+
+
+def test_parse_clearance_no_area(tool_cfg):
+    """Rows without an area prefix are grouped under Other, but the checkbox
+    value stays the row's Form Name so it still matches the Google Form"""
+    assert a._parse_clearance(
+        {"code": "ZZZ", "name": "ZZZ: Mystery", "area": None}
+    ) == {
+        "value": "ZZZ: Mystery",
+        "area": "Other",
+        "code": "ZZZ",
+        "name": "Mystery",
+    }
+    assert a._parse_clearance({"code": None, "name": None, "area": None}) is None
+
+
+def test_split_clearance_form_name(tool_cfg):
+    """`<area> - <code>: <name>` rows split into their three parts"""
+    assert a._split_clearance_form_name("3D Printing - 3D: 3D Printers") == (
+        "3D Printing",
+        "3D",
+        "3D Printers",
+    )
+    assert a._split_clearance_form_name("Sheet Metal - MSS: Shrinker/Stretcher") == (
+        "Sheet Metal",
+        "MSS",
+        "Shrinker/Stretcher",
+    )
+    assert a._split_clearance_form_name(
+        "Powder Coating & Sandblasting - SBL: Sandblaster"
+    ) == ("Powder Coating & Sandblasting", "SBL", "Sandblaster")
+    # Rows without an area or a code are still usable
+    assert a._split_clearance_form_name("Laser") == ("Other", "", "Laser")
+
+
+def test_get_instructor_log_tool_areas(tool_cfg, mocker):
+    """Tool options come from the Clearance Codes table, grouped and sorted"""
+    fetch = mocker.patch.object(a, "get_clearance_codes", return_value=CLEARANCE_CODES)
+    got = a.get_instructor_log_tool_areas()
+    assert [g["area"] for g in got] == [
+        "General Wood",
+        "Other",
+        "Tech Clearance",
+        "Welding",
+        "Wood Lathe",
+    ]
+    welding = got[3]["options"]
+    assert [o["code"] for o in welding] == ["MWD", "TWD"]
+    assert welding[0] == {
+        "value": "Welding - MWD: MIG Welder",
+        "code": "MWD",
+        "name": "MIG Welder",
+    }
+    # Grouped by area, then sorted by the clearance's display name
+    assert [o["code"] for o in got[1]["options"]] == ["ZZZ"]
+    assert [o["code"] for o in got[2]["options"]] == ["RTO"]
+    # Cached: the table is read once per TTL, not per class on the log form
+    a.get_instructor_log_tool_areas()
+    assert fetch.call_count == 1
+    a._tool_options_cache.clear()
+    a.get_instructor_log_tool_areas()
+    assert fetch.call_count == 2
 
 
 def test_get_tool_code_options(mocker):

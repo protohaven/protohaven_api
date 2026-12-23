@@ -65,13 +65,7 @@
 		<Alert color="info">
 			This is a read-only view of your instructor hours and clearance logs submitted in the last 6
 			months. Only logs matching your instructor email, <strong>{email}</strong>, will be listed. To
-			submit a new log, use the <strong>Submit Log</strong> button on the scheduled class in the
-			Classes tab, or use the
-			<a
-				href="https://docs.google.com/forms/d/e/1FAIpQLScX3HbZJ1-Fm_XPufidvleu6iLWvMCASZ4rc8rPYcwu_G33gg/viewform"
-				target="_blank">Log Form (Blank)</a
-			>
-			link at the top of this page.
+			submit a new log, use the <strong>Submit Log</strong> tab on this page.
 		</Alert>
 
 		{#await promise}

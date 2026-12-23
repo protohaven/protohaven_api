@@ -12,7 +12,7 @@ from flask import Blueprint, Response, current_app, redirect, request
 
 from protohaven_api.automation import comms, instructor_docs
 from protohaven_api.automation.classes import events as eauto
-from protohaven_api.automation.classes import scheduler
+from protohaven_api.automation.classes import instructor_log, scheduler
 from protohaven_api.automation.classes import validation as val
 from protohaven_api.commands.classes import Commands as ClassesCommands
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
@@ -177,6 +177,33 @@ def _membership_status_for_attendee(attendee: Any) -> str:
     return _neon_info_for_attendee(attendee)["membership_status"]
 
 
+def _attendees_response(event_id: str) -> list[dict[str, Any]]:
+    """Fetch a class' Eventbrite attendees as JSON-friendly dicts, including
+    Neon membership status so instructors can vet student emails."""
+    try:
+        attendees = list(eauto.fetch_attendees(event_id))
+    except RuntimeError:
+        log.warning(f"Failed to fetch event #{event_id}")
+        attendees = []
+    result = []
+    for a in attendees:
+        neon_info = _neon_info_for_attendee(a)
+        result.append(
+            {
+                "registration_date": a.registration_date,
+                "registration_status": a.registration_status,
+                "user_id": a.user_id,
+                "email": a.email,
+                "fname": a.fname,
+                "name": a.name,
+                "valid": a.valid,
+                "membership_status": neon_info["membership_status"],
+                "roles": neon_info["roles"],
+            }
+        )
+    return result
+
+
 @page.route("/instructor/class/attendees")
 @require_login_role(
     Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
@@ -186,30 +213,7 @@ def instructor_class_attendees() -> Union[Response, list[dict[str, Any]]]:
     event_id = request.args.get("id")
     if event_id is None:
         return Response("Requires URL parameter 'id'", status=400)
-    try:
-        attendees = list(eauto.fetch_attendees(event_id))
-    except RuntimeError:
-        log.warning(f"Failed to fetch event #{event_id}")
-        attendees = []
-
-    # Convert Attendee objects to dictionaries
-    result = []
-    for a in attendees:
-        neon_info = _neon_info_for_attendee(a)
-        attendee_dict = {
-            "registration_date": a.registration_date,
-            "registration_status": a.registration_status,
-            "user_id": a.user_id,
-            "email": a.email,
-            "fname": a.fname,
-            "name": a.name,
-            "valid": a.valid,
-            "membership_status": neon_info["membership_status"],
-            "roles": neon_info["roles"],
-        }
-        result.append(attendee_dict)
-
-    return result
+    return _attendees_response(event_id)
 
 
 @page.route("/instructor/class")
@@ -225,15 +229,18 @@ def instructor_class_selector_redirect2() -> Any:
 
 
 def get_dashboard_schedule_sorted(
-    neon_id, email, now=None
+    neon_id, email, now=None, days_after=None
 ) -> list[airtable.ScheduledClass]:
     """Fetches the class schedule for an individual instructor.
     Excludes unconfirmed classes sooner than HIDE_UNCONFIRMED_DAYS_AHEAD
-    as well as confirmed classes older than HIDE_CONFIRMED_DAYS_AFTER"""
+    as well as confirmed classes older than HIDE_CONFIRMED_DAYS_AFTER (or
+    `days_after`, when given)"""
     sched = []
     if now is None:
         now = tznow()
-    age_out_thresh = now - datetime.timedelta(days=HIDE_CONFIRMED_DAYS_AFTER)
+    age_out_thresh = now - datetime.timedelta(
+        days=HIDE_CONFIRMED_DAYS_AFTER if days_after is None else days_after
+    )
     confirmation_thresh = now + datetime.timedelta(days=HIDE_UNCONFIRMED_DAYS_AHEAD)
     for s in airtable.get_class_automation_schedule():
         if (s.instructor_id != neon_id and s.instructor_email != email) or s.rejected:
@@ -1271,22 +1278,12 @@ def _sub_value(sub: dict, *keys: str) -> Any:
     return ""
 
 
-@page.route("/instructor/submissions", methods=["GET"])
-@require_login_role(
-    Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
-)
-def recent_instructor_submissions():
-    """Returns instructor submissions for the logged in instructor.
-    Note that not all submission through time are guaranteed to be returned
-    """
-    email, err = _resolve_submissions_email()
-    if err:
-        return err
-
+def _submissions_by_event(email: str, from_row: int = 1300) -> dict[str, list[Any]]:
+    """Return instructor log submissions for `email`, keyed by Neon event ID."""
     email = email.strip().lower()
     log.info(f"Lookup submissions with instructor email {email}")
     result: dict[str, list[Any]] = {}
-    for sub in sheets.get_instructor_submissions_raw():
+    for sub in sheets.get_instructor_submissions_raw(from_row=from_row):
         if "Email Address" not in sub:
             continue
         sub_email = sub["Email Address"].strip().lower()
@@ -1298,10 +1295,22 @@ def recent_instructor_submissions():
         ):
             continue
         event_id = sub["Neon Event ID (please ignore)"].strip()
-        if event_id not in result:
-            result[event_id] = []
-        result[event_id].append(sub.get("Timestamp"))
+        result.setdefault(event_id, []).append(sub.get("Timestamp"))
     return result
+
+
+@page.route("/instructor/submissions", methods=["GET"])
+@require_login_role(
+    Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
+)
+def recent_instructor_submissions():
+    """Returns instructor submissions for the logged in instructor.
+    Note that not all submission through time are guaranteed to be returned
+    """
+    email, err = _resolve_submissions_email()
+    if err:
+        return err
+    return _submissions_by_event(email)
 
 
 @page.route("/instructor/logged_hours", methods=["GET"])
@@ -1350,6 +1359,193 @@ def instructor_logged_hours():
 
     logs.sort(key=lambda row: row["timestamp"] or datetime.datetime.min, reverse=True)
     return {"logs": logs}
+
+
+# How far back the Log tab looks for classes that may still need logging.
+LOG_FORM_LOOKBACK_DAYS = 60
+
+
+def _instructor_log_name(email: str) -> str:
+    """Full name of the instructor filling out a log.
+
+    The log form no longer asks instructors for their name - we take it from the
+    session, falling back to Neon when an admin logs on another's behalf.
+    """
+    if email == (user_email() or "").strip().lower() and user_fullname():
+        return user_fullname()
+    return neon.cached_account_name(email)
+
+
+def _log_form_class_response(c, submissions: dict[str, list[Any]]) -> dict[str, Any]:
+    """Serialize a ScheduledClass for the instructor log tab.
+
+    The Neon event ID is deliberately omitted - it's an internal reference that
+    the log form fills in automatically.
+    """
+    return {
+        "schedule_id": c.schedule_id,
+        "name": c.name,
+        "sessions": [
+            {
+                "start": s.isoformat(),
+                "end": e.isoformat(),
+                "hours": round((e - s).total_seconds() / 3600, 2),
+            }
+            for s, e in c.sessions
+        ],
+        "tools": airtable.tool_options_for_clearances(c.clearances),
+        "volunteer": bool(c.volunteer),
+        "logged": [
+            t.isoformat() if hasattr(t, "isoformat") else str(t)
+            for t in (submissions.get(c.event_id) or [])
+            if t
+        ],
+        "prefill": c.prefill_form([]),
+    }
+
+
+@page.route("/instructor/log_form", methods=["GET"])
+@require_login_role(
+    Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
+)
+def instructor_log_form():
+    """Fetch everything the instructor dashboard's Log tab needs to render.
+
+    The tab replaces the Google instructor log form with a class-aware UI; see
+    `automation.classes.instructor_log` for how answers are forwarded.
+
+    `schedule_id` names the class the instructor opened the tab for (from a
+    class' Actions menu); it's included in the list even when it falls outside
+    the log window, so the form can preselect it.
+    """
+    email, neon_id, rep = resolve_id_and_email(request.args.get("email"))
+    if rep:
+        return rep
+
+    now = tznow()
+    try:
+        submissions = _submissions_by_event(email)
+    except Exception:  # pylint: disable=broad-exception-caught
+        # "Already logged" markers are a nicety; don't block the log tab when
+        # the submissions sheet is unavailable.
+        log.exception("Failed to fetch existing instructor log submissions")
+        submissions = {}
+    sched = [
+        c
+        for c in get_dashboard_schedule_sorted(
+            neon_id, email, now=now, days_after=LOG_FORM_LOOKBACK_DAYS
+        )
+        if c.event_id and c.start_time <= now
+    ]
+    wanted = request.args.get("schedule_id")
+    if wanted and all(c.schedule_id != wanted for c in sched):
+        c, _ = _resolve_log_class(wanted)
+        if c and c.event_id:
+            sched.append(c)
+    classes = [
+        _log_form_class_response(c, submissions)
+        for c in sorted(sched, key=lambda c: c.start_time, reverse=True)  # newest first
+    ]
+
+    return {
+        "instructor": {"name": _instructor_log_name(email), "email": email},
+        "classes": classes,
+        "fallback_url": get_config("forms/instructor_log/base_url"),
+        **instructor_log.form_options(),
+    }
+
+
+def _resolve_log_class(schedule_id: str) -> tuple[Any, Optional[Response]]:
+    """Fetch a scheduled class for logging, verifying it belongs to the caller"""
+    email, neon_id, rep = resolve_id_and_email(request.args.get("email"))
+    if rep:
+        return None, rep
+    try:
+        c = airtable.get_scheduled_class(schedule_id)
+    except RuntimeError:
+        c = None
+    if not c:
+        return None, Response(f"Class {schedule_id} not found", status=404)
+    if c.instructor_email.strip().lower() != email and (
+        not neon_id or str(c.instructor_id) != str(neon_id)
+    ):
+        return None, Response(
+            "This class belongs to a different instructor", status=403
+        )
+    return c, None
+
+
+@page.route("/instructor/log_form/attendees", methods=["GET"])
+@require_login_role(
+    Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
+)
+def instructor_log_attendees():
+    """Attendees of a class being logged, vetted against Neon accounts.
+
+    Keyed by the schedule ID so the internal Neon event ID never has to be
+    sent to the browser.
+    """
+    schedule_id = request.args.get("schedule_id")
+    if not schedule_id:
+        return Response("Requires URL parameter 'schedule_id'", status=400)
+    c, rep = _resolve_log_class(schedule_id)
+    if rep:
+        return rep
+    if not c.event_id:
+        return []
+    return _attendees_response(c.event_id)
+
+
+@page.route("/instructor/log_form/student", methods=["GET"])
+@require_login_role(
+    Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
+)
+def instructor_log_student_lookup():
+    """Vet a student email (or search by name) against Neon accounts.
+
+    `q` is what the instructor has typed so far: an email address is vetted
+    against Neon, anything else is searched against cached account names.
+    `email` is accepted as an alias for backwards compatibility.
+    """
+    query = request.args.get("q") or request.args.get("email")
+    if not query:
+        return Response("Requires URL parameter 'q'", status=400)
+    return instructor_log.lookup_student(query)
+
+
+@page.route("/instructor/log_form", methods=["POST"])
+@require_login_role(
+    Role.INSTRUCTOR, Role.EDUCATION_LEAD, Role.STAFF, redirect_to_login=False
+)
+def submit_instructor_log():
+    """Submit an instructor log, forwarding answers to the Google Form.
+
+    The instructor's name and email come from their session, and the Neon event
+    ID of the logged class is resolved server-side so instructors never need to
+    see or type either.
+    """
+    email, _, rep = resolve_id_and_email(request.args.get("email"))
+    if rep:
+        return rep
+
+    data = request.json or {}
+    event_id = None
+    schedule_id = str(data.get("schedule_id") or "")
+    if schedule_id:
+        c, rep = _resolve_log_class(schedule_id)
+        if rep:
+            return rep
+        event_id = c.event_id
+
+    try:
+        return instructor_log.submit_log(
+            data, _instructor_log_name(email), email, event_id
+        )
+    except instructor_log.InvalidSubmission as exc:
+        return Response(str(exc), status=400)
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        log.exception("Failed to submit instructor log")
+        return Response(f"Failed to submit instructor log: {exc}", status=500)
 
 
 @page.route("/instructor/clearance_quiz", methods=["POST"])
