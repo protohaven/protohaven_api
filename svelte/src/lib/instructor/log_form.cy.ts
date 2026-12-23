@@ -52,7 +52,7 @@ const logFormData = {
 				{ start: '2025-01-01T10:00:00-05:00', end: '2025-01-01T13:00:00-05:00', hours: 3 },
 				{ start: '2025-01-08T10:00:00-05:00', end: '2025-01-08T13:00:00-05:00', hours: 3 }
 			],
-			clearances: ['LS'],
+			clearances: ['LS: Laser', 'TIG Welder'],
 			volunteer: true,
 			logged: []
 		}
@@ -77,12 +77,19 @@ function mountLogForm(
 	cy.intercept('GET', '**/instructor/log_form?*', { body: data }).as('logForm');
 	cy.intercept('GET', '**/instructor/log_form/attendees*', { body: attendees }).as('attendees');
 	cy.intercept('GET', '**/instructor/log_form/student*', (req) => {
+		const q = new URL(req.url).searchParams.get('q') || '';
 		if (typeof studentLookup === 'function') {
-			const email = new URL(req.url).searchParams.get('email') || '';
-			req.reply(studentLookup(email));
+			req.reply(studentLookup(q));
 			return;
 		}
-		req.reply(studentLookup || { email: 'new@example.com', found: false });
+		req.reply(
+			studentLookup || {
+				query: q,
+				is_email: q.includes('@'),
+				email: q.includes('@') ? q : null,
+				found: false
+			}
+		);
 	}).as('lookup');
 	cy.mount(LogForm, { props: { email: 'ada@example.com' } });
 }
@@ -92,9 +99,10 @@ describe('instructor log form', () => {
 		mountLogForm();
 		cy.wait('@logForm');
 
-		cy.contains('Logging as').should('contain', 'Ada Lovelace');
 		// The internal Neon event ID must never be shown
 		cy.contains('EVT').should('not.exist');
+		// The instructor's name/email are already in the page header, not the form
+		cy.contains('Logging as').should('not.exist');
 
 		cy.get('select#log-class').select('rec1');
 		cy.wait('@attendees');
@@ -104,9 +112,12 @@ describe('instructor log form', () => {
 		cy.get('select#log-hours').should('have.value', '3');
 		// Last session of a multi-session class defaults to the wrap-up option
 		cy.get('input#st-Yes-this-was-the-wrap-up-session').should('be.checked');
-		// Clearances are preselected from the class, and attendees default to pass
+		cy.contains('legend', 'Which session is this?').should('be.visible');
+		// Clearances are preselected from the class (matched by code, "CODE: Name"
+		// or tool name), and attendees default to pass
 		cy.get('input#tool-LS').should('be.checked');
-		cy.get('input#tool-TWD').should('not.be.checked');
+		cy.get('input#tool-TWD').should('be.checked');
+		cy.get('input#tool-MWD').should('not.be.checked');
 		cy.contains('td', 'stu@example.com').should('be.visible');
 		cy.contains('.badge', 'active').should('be.visible');
 	});
@@ -127,13 +138,16 @@ describe('instructor log form', () => {
 			});
 		});
 		cy.contains('clearances selected').should('be.visible');
+		// Per-area selected counts are not shown, and tool codes are hidden
+		cy.contains('0/2').should('not.exist');
+		cy.get('[data-testid="tool-area-Welding"]').should('not.contain', 'TWD');
 	});
 
 	it('vets manually added student emails against Neon', () => {
 		mountLogForm();
 		cy.wait('@logForm');
 
-		cy.get('input#log-student-email').type('new@example.com').blur();
+		cy.get('input#log-student-search').type('new@example.com');
 		cy.wait('@lookup');
 		cy.contains('No Neon account found for new@example.com').should('be.visible');
 		cy.contains('button', 'Add').click();
@@ -152,7 +166,7 @@ describe('instructor log form', () => {
 		);
 		cy.wait('@logForm');
 
-		cy.get('input#log-student-email').type('jane.doe@exmple.com').blur();
+		cy.get('input#log-student-search').type('jane.doe@exmple.com');
 		cy.wait('@lookup');
 		cy.contains('Guests are fine, but clearances').should('be.visible');
 		cy.get('[data-testid="student-suggestions"]')
@@ -162,7 +176,7 @@ describe('instructor log form', () => {
 		// Picking a suggestion replaces the typed address and re-vets it
 		cy.contains('button', 'jane.doe@example.com').click();
 		cy.contains('Neon account: Jane Doe (active)').should('be.visible');
-		cy.get('input#log-student-email').should('have.value', 'jane.doe@example.com');
+		cy.get('input#log-student-search').should('have.value', 'jane.doe@example.com');
 		cy.contains('button', 'Add').click();
 		cy.contains('td', 'jane.doe@example.com').should('be.visible');
 		cy.contains('.badge', 'active').should('be.visible');
@@ -209,7 +223,11 @@ describe('instructor log form', () => {
 		cy.wait('@attendees');
 		cy.contains('label', 'Confirm all students passed').should('be.visible');
 
-		cy.contains('button', 'Did not pass').click();
+		// The fail button is red rather than yellow so it stands out on white
+		const fail = cy.contains('button', 'Did not pass');
+		fail.should('have.class', 'btn-outline-danger').and('not.have.class', 'btn-outline-warning');
+		fail.click();
+		fail.should('have.class', 'btn-danger').and('have.attr', 'aria-pressed', 'true');
 		cy.contains('label', 'Confirm all students passed').should('not.exist');
 		cy.contains('button', 'Submit Log').should('not.be.disabled');
 	});
@@ -236,13 +254,211 @@ describe('instructor log form', () => {
 				expect(body.hours).to.equal(3);
 				expect(body.pass_emails).to.deep.equal([]);
 				expect(body.fail_emails).to.deep.equal(['stu@example.com']);
-				expect(body.tools).to.deep.equal(['Laser - LS: Laser']);
+				expect(body.tools).to.deep.equal(['Welding - TWD: TIG Welder', 'Laser - LS: Laser']);
 				expect(body.volunteer).to.equal(true);
 				expect(body.feedback.confidence).to.equal('4');
 				expect(body.feedback.comments).to.equal('Great class');
 				expect(body.feedback.overall).to.equal(undefined);
 			});
 		cy.contains('new@example.com has no Neon account').should('be.visible');
+	});
+
+	it('vetting is debounced and matched by name while typing', () => {
+		let lookups = 0;
+		mountLogForm(logFormData, (q) => {
+			lookups += 1;
+			return {
+				query: q,
+				is_email: false,
+				email: null,
+				found: false,
+				suggestions: [{ email: 'jane.doe@example.com', name: 'Jane Doe', score: 88 }]
+			};
+		});
+		cy.wait('@logForm');
+
+		// Typing quickly only looks up once the instructor pauses
+		cy.get('input#log-student-search').type('Jane D', { delay: 20 });
+		cy.wait('@lookup');
+		cy.then(() => expect(lookups).to.equal(1));
+		cy.contains('Matching Neon accounts').should('be.visible');
+		cy.contains('Searching Neon accounts by name').should('be.visible');
+		// Add is disabled until an email is picked
+		cy.contains('button', 'Add').should('be.disabled');
+
+		cy.contains('button', 'Jane Doe').click();
+		cy.get('input#log-student-search').should('have.value', 'jane.doe@example.com');
+		cy.contains('button', 'Add').should('not.be.disabled');
+	});
+
+	it('marks students with no Neon account as guests', () => {
+		mountLogForm();
+		cy.intercept('GET', '**/instructor/log_form/attendees*', {
+			body: [{ name: 'Gu Est', email: 'guest@example.com', membership_status: 'guest' }]
+		}).as('guests');
+		cy.wait('@logForm');
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@guests');
+
+		// Roster attendees with no Neon membership show a guest badge, with
+		// hover text explaining what that means for their clearances
+		cy.contains('td', 'guest@example.com')
+			.find('.badge')
+			.should('contain', 'guest')
+			.and('have.attr', 'title')
+			.and('contain', 'No Neon account');
+		cy.contains('td', 'guest@example.com').should('not.contain', 'No Neon account');
+
+		// So do students typed in by hand
+		cy.get('input#log-student-search').type('new@example.com');
+		cy.wait('@lookup');
+		cy.contains('button', 'Add').click();
+		cy.contains('td', 'new@example.com')
+			.should('not.contain', 'No Neon account')
+			.find('.badge')
+			.should('contain', 'guest');
+
+		// Members get their own badge and explanation
+		cy.intercept('GET', '**/instructor/log_form/attendees*', {
+			body: [
+				{ name: 'Ada Member', email: 'ada@example.com', membership_status: 'active' },
+				{ name: 'Ian Active', email: 'ian@example.com', membership_status: 'inactive' }
+			]
+		}).as('members');
+		cy.get('select#log-class').select('');
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@members');
+		cy.contains('td', 'ada@example.com')
+			.find('.badge')
+			.should('contain', 'active')
+			.and('have.attr', 'title')
+			.and('contain', 'Clearances earned in this class will be applied');
+		cy.contains('td', 'ian@example.com')
+			.find('.badge')
+			.should('contain', 'inactive')
+			.and('have.attr', 'title')
+			.and('contain', 'not active');
+	});
+
+	it('only asks which session a multi-session class is on', () => {
+		const singleSession = structuredClone(logFormData);
+		singleSession.classes[0].sessions = [singleSession.classes[0].sessions[0]];
+		mountLogForm(singleSession);
+		cy.wait('@logForm');
+
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@attendees');
+		cy.contains('legend', 'Which session is this?').should('not.exist');
+	});
+
+	it('shows the selected feedback scale value next to the radios', () => {
+		mountLogForm();
+		cy.wait('@logForm');
+
+		cy.get('[data-testid="fb-label-confidence"]').should('have.text', '');
+		cy.get('input#fb-confidence-4').click();
+		// Middle values have no descriptive text of their own
+		cy.get('[data-testid="fb-label-confidence"]').should('have.text', '');
+		cy.get('input#fb-confidence-5').click();
+		cy.get('[data-testid="fb-label-confidence"]').should('have.text', 'Very Confident');
+		cy.get('input#fb-confidence-1').click();
+		cy.get('[data-testid="fb-label-confidence"]').should('have.text', 'Not Confident');
+		// The static min/max legend is gone
+		cy.get('legend').should('not.contain', 'Not Confident');
+	});
+
+	it('groups clearances in a scrollbox with plain tool names', () => {
+		mountLogForm();
+		cy.wait('@logForm');
+
+		cy.get('[data-testid="tool-groups"]').should(($el) => {
+			const style = window.getComputedStyle($el[0]);
+			expect(style.overflowY).to.equal('auto');
+			expect(parseInt(style.maxHeight, 10)).to.be.lessThan(window.innerHeight);
+		});
+		cy.get('[data-testid="tool-area-Welding"]')
+			// Each clearance is on its own row, without the tool code
+			.should('not.contain', 'TWD')
+			.find('.form-check')
+			.should('have.length', 2)
+			.and(($checks) => {
+				const [first, second] = $checks.toArray();
+				expect(first.getBoundingClientRect().top).to.be.lessThan(
+					second.getBoundingClientRect().top
+				);
+			});
+	});
+
+	it('searches clearance area names as well as tools and codes', () => {
+		mountLogForm();
+		cy.wait('@logForm');
+
+		// "Weld" matches the area name, so every clearance in it shows
+		cy.get('input[type="search"]').type('Weld');
+		cy.get('[data-testid="tool-area-Welding"]').find('.form-check').should('have.length', 2);
+		cy.get('[data-testid="tool-area-Laser"]').should('not.exist');
+
+		// Tool names and codes still match within an area
+		cy.get('input[type="search"]').clear().type('mig');
+		cy.get('[data-testid="tool-area-Welding"]')
+			.find('.form-check')
+			.should('have.length', 1)
+			.and('contain', 'MIG Welder');
+		cy.get('[data-testid="tool-area-Laser"]').should('not.exist');
+
+		cy.get('input[type="search"]').clear().type('ls');
+		cy.get('[data-testid="tool-area-Laser"]').find('.form-check').should('have.length', 1);
+		cy.get('[data-testid="tool-area-Welding"]').should('not.exist');
+
+		cy.get('input[type="search"]').clear().type('nonsense');
+		cy.contains('No tool clearances match your search.').should('be.visible');
+	});
+
+	it('highlights the clearances the selected class grants', () => {
+		mountLogForm();
+		cy.wait('@logForm');
+
+		// Nothing is highlighted until a class is chosen
+		cy.get('[data-testid="tool-TWD"]').should('not.have.class', 'class-tool');
+
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@attendees');
+
+		// The class grants "LS: Laser" and "TIG Welder"
+		cy.get('[data-testid="tool-TWD"]')
+			.should('have.class', 'class-tool')
+			.and('contain', 'class')
+			.find('input[type="checkbox"]')
+			.should('be.checked');
+		cy.get('[data-testid="tool-LS"]').should('have.class', 'class-tool');
+		cy.get('[data-testid="tool-MWD"]').should('not.have.class', 'class-tool');
+		cy.get('.class-tool-marker')
+			.should('have.length', 2)
+			.and('have.attr', 'title', 'This class is scheduled to grant this clearance');
+
+		// Un-checking a class-granted clearance leaves the highlight in place, so
+		// the instructor can still see what the class was supposed to teach
+		cy.get('[data-testid="tool-TWD"] input[type="checkbox"]').uncheck({ force: true });
+		cy.get('[data-testid="tool-TWD"]')
+			.should('have.class', 'class-tool')
+			.find('input[type="checkbox"]')
+			.should('not.be.checked');
+		cy.get('[data-testid="tool-LS"]').should('have.class', 'class-tool');
+	});
+
+	it('marks the required fields and explains the asterisk', () => {
+		mountLogForm();
+		cy.wait('@logForm');
+
+		for (const id of ['log-name', 'log-date', 'log-hours']) {
+			cy.get(`label[for="${id}"]`).find('.text-danger').should('have.text', '*');
+			cy.get(`#${id}`).should('have.attr', 'aria-required', 'true');
+		}
+		// Optional fields are not marked
+		cy.get('label[for="log-comments"]').find('.text-danger').should('not.exist');
+
+		cy.get('[data-testid="required-note"]').should('have.text', '* required field');
+		cy.contains('button', 'Submit Log').parent().should('contain', '* required field');
 	});
 
 	it('offers the old Google Form when the log form fails to load', () => {

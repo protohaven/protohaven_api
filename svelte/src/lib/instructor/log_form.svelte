@@ -19,6 +19,7 @@
 	import type {
 		LogFormAttendee,
 		LogFormClass,
+		LogFormFeedbackQuestion,
 		EmailSuggestion,
 		LogFormData,
 		LogFormStudent,
@@ -46,7 +47,9 @@
 
 	let students: LogFormStudent[] = [];
 	let all_passed_confirmed = false;
-	let manual_email = '';
+	/// What the instructor has typed in the "add a student" box; may be an email
+	/// address or a name to search Neon accounts by.
+	let manual_query = '';
 	let manual_lookup: StudentLookup | null = null;
 	let lookup_pending = false;
 
@@ -114,6 +117,8 @@
 		return best;
 	}
 
+	/// Single-session classes (and "other / private instruction") always log the
+	/// single session answer; multi-session classes ask which session this is.
 	function session_type_default(session_count: number, idx: number): string {
 		const defaults = data?.session_type_defaults || {};
 		const types = data?.session_types || [];
@@ -135,21 +140,40 @@
 		session_type = session_type_default(c.sessions.length, idx);
 	}
 
-	function select_tools_from_clearances(clearances: string[]) {
+	/// Tool option values matching a class' clearance list.
+	///
+	/// Clearances are written as codes ("SBL"), tool names ("Sandblaster") or
+	/// "CODE: Name" strings, so match tool options on any of the three.
+	function matched_tool_values(clearances: string[]): string[] {
 		if (!data) {
-			return;
+			return [];
 		}
-		const codes = clearances.map((x) => x.toUpperCase());
+		const keys = clearances.map((x) => x.toUpperCase());
+		const codes = keys.map((x) => x.split(':')[0].trim());
 		const values: string[] = [];
 		for (const area of data.tool_areas) {
 			for (const opt of area.options) {
-				if (codes.includes((opt.code || '').toUpperCase())) {
+				if (
+					codes.includes((opt.code || '').toUpperCase()) ||
+					keys.includes((opt.name || '').toUpperCase())
+				) {
 					values.push(opt.value);
 				}
 			}
 		}
-		selected_tools = values;
+		return values;
 	}
+
+	function select_tools_from_clearances(clearances: string[]) {
+		selected_tools = matched_tool_values(clearances);
+	}
+
+	/// Clearances this class is supposed to grant. They stay highlighted even
+	/// if the instructor un-checks one, so it is obvious what the class is
+	/// expected to teach.
+	$: class_tools = new Set(
+		selected_class ? matched_tool_values(selected_class.clearances || []) : []
+	);
 
 	function fetch_attendees(schedule_id: string) {
 		students = [];
@@ -174,8 +198,7 @@
 	}
 
 	function on_class_change() {
-		manual_lookup = null;
-		manual_email = '';
+		clear_student_search();
 		// Note: `selected_class` is computed reactively and may not have been
 		// updated yet when this runs, so look the class up by ID directly.
 		const cls = class_for(class_id);
@@ -206,25 +229,63 @@
 		}
 	}
 
-	function lookup_student() {
-		const addr = manual_email.trim();
-		if (!addr) {
-			manual_lookup = null;
-			return;
+	/// Neon lookups happen while typing, but only after a pause that long: the
+	/// account cache is large and every keystroke would be a round trip.
+	const LOOKUP_DEBOUNCE_MS = 400;
+	let lookup_timer: ReturnType<typeof setTimeout> | null = null;
+
+	function cancel_pending_lookup() {
+		if (lookup_timer) {
+			clearTimeout(lookup_timer);
+			lookup_timer = null;
 		}
-		lookup(addr);
 	}
 
-	function lookup(addr: string): Promise<StudentLookup> {
+	function clear_student_search() {
+		cancel_pending_lookup();
+		manual_query = '';
+		manual_lookup = null;
+		lookup_pending = false;
+	}
+
+	/// Look up the typed text once typing pauses; the result is ignored if the
+	/// box has changed again in the meantime.
+	function on_student_input() {
+		cancel_pending_lookup();
+		const q = manual_query.trim();
+		if (!q) {
+			manual_lookup = null;
+			lookup_pending = false;
+			return;
+		}
+		lookup_timer = setTimeout(() => lookup(q), LOOKUP_DEBOUNCE_MS);
+	}
+
+	/// Blurring looks the address up right away rather than waiting out the
+	/// debounce.
+	function on_student_blur() {
+		cancel_pending_lookup();
+		const q = manual_query.trim();
+		if (q && manual_lookup?.query !== q) {
+			lookup(q);
+		}
+	}
+
+	function lookup(q: string): Promise<StudentLookup> {
 		lookup_pending = true;
-		return get('/instructor/log_form/student?email=' + encodeURIComponent(addr))
+		return get('/instructor/log_form/student?q=' + encodeURIComponent(q))
 			.then((res: StudentLookup) => {
-				manual_lookup = res;
+				// Drop the response if the instructor has typed something else
+				if (manual_query.trim() === q) {
+					manual_lookup = res;
+				}
 				return res;
 			})
 			.catch((e) => {
-				manual_lookup = { email: addr, found: false, error: `${e}` };
-				return manual_lookup;
+				if (manual_query.trim() === q) {
+					manual_lookup = { query: q, is_email: q.includes('@'), found: false, error: `${e}` };
+				}
+				return manual_lookup as StudentLookup;
 			})
 			.finally(() => {
 				lookup_pending = false;
@@ -233,9 +294,10 @@
 
 	function apply_suggestion(suggestion: EmailSuggestion) {
 		// Swap in the suggested address and vet it like a fresh entry
-		manual_email = suggestion.email;
+		cancel_pending_lookup();
+		manual_query = suggestion.email;
 		manual_lookup = null;
-		lookup(manual_email);
+		lookup(manual_query);
 	}
 
 	function push_student(addr: string, res: StudentLookup | null) {
@@ -244,33 +306,37 @@
 			{
 				email: addr,
 				name: res?.found ? res.name || undefined : undefined,
-				membership_status: res?.found ? res.membership_status : undefined,
+				membership_status: res?.found ? res.membership_status || undefined : undefined,
 				mark: 'pass',
 				attendee: false
 			}
 		];
-		manual_email = '';
-		manual_lookup = null;
+		clear_student_search();
 		all_passed_confirmed = false;
 	}
 
 	function add_student() {
-		const addr = manual_email.trim();
-		if (!addr) {
+		cancel_pending_lookup();
+		const addr = manual_query.trim();
+		if (!addr.includes('@')) {
 			return;
 		}
 		if (students.some((s) => s.email.toLowerCase() === addr.toLowerCase())) {
-			manual_email = '';
-			manual_lookup = null;
+			clear_student_search();
 			return;
 		}
 		// Don't add until the email has been vetted against Neon
-		if (manual_lookup && manual_lookup.email === addr) {
+		if (manual_lookup?.is_email && manual_lookup.query === addr) {
 			push_student(addr, manual_lookup);
 			return;
 		}
 		lookup(addr).then((res) => push_student(addr, res));
 	}
+
+	$: can_add_manual = manual_query.trim().includes('@');
+	/// Whether the last lookup was for an email address; only the address itself
+	/// can be added as a student, names must be picked from the suggestions.
+	$: lookup_is_email = manual_lookup?.is_email ?? manual_query.trim().includes('@');
 
 	function set_mark(idx: number, mark: 'pass' | 'fail') {
 		students = students.map((s, i) => (i === idx ? { ...s, mark } : s));
@@ -285,12 +351,47 @@
 	$: filtered_areas = (data?.tool_areas || [])
 		.map((area: LogFormToolArea) => {
 			const q = tool_query.trim().toLowerCase();
-			const options = q
-				? area.options.filter((opt) => `${opt.code} ${opt.name}`.toLowerCase().includes(q))
-				: area.options;
+			if (!q) {
+				return area;
+			}
+			// Searching for an area name shows every clearance in that area
+			if (area.area.toLowerCase().includes(q)) {
+				return area;
+			}
+			const options = area.options.filter((opt) =>
+				`${opt.code} ${opt.name}`.toLowerCase().includes(q)
+			);
 			return { area: area.area, options };
 		})
 		.filter((area) => area.options.length > 0);
+
+	/// Hover text explaining what a student's Neon membership status means for
+	/// this log, e.g. whether earned clearances will apply to them.
+	function membership_help(status: string): string {
+		switch (status) {
+			case 'active':
+				return 'Active Protohaven member with a Neon account. Clearances earned in this class will be applied to their account.';
+			case 'inactive':
+				return 'Has a Neon account, but their membership is not active. Clearances earned in this class will be applied if they renew.';
+			default:
+				return "No Neon account found for this email, so clearances earned in this class won't be applied to them unless they create one.";
+		}
+	}
+
+	/// The descriptive text for a selected feedback rating, e.g. the
+	/// "Very Confident" end of the confidence scale.
+	function scale_label(q: LogFormFeedbackQuestion, value: string | undefined): string {
+		if (!value || !q.options.length) {
+			return '';
+		}
+		if (value === q.options[0]) {
+			return q.min_label;
+		}
+		if (value === q.options[q.options.length - 1]) {
+			return q.max_label;
+		}
+		return '';
+	}
 
 	function slug(value: string): string {
 		return value.trim().replace(/[^a-zA-Z0-9]+/g, '-');
@@ -313,10 +414,6 @@
 			: selected_tools.filter((v) => !values.includes(v));
 	}
 
-	function area_selected_count(area: { area: string; options: { value: string }[] }): number {
-		return area.options.filter((o) => selected_tools.includes(o.value)).length;
-	}
-
 	function fetch_data(): Promise<LogFormData> {
 		return get('/instructor/log_form?email=' + encodeURIComponent(email)).then(
 			(result: LogFormData) => {
@@ -324,7 +421,7 @@
 				if (!class_id) {
 					date = today_local();
 					hours = result.hours.includes('1') ? '1' : result.hours[0] || '';
-					session_type = result.session_type_defaults?.single || result.session_types[0] || '';
+					session_type = session_type_default(1, 0);
 				}
 				return result;
 			}
@@ -396,8 +493,7 @@
 	<CardHeader>
 		<CardTitle>Submit Class Log</CardTitle>
 		<CardSubtitle>
-			Record hours, student results, and the tool clearances earned by your class. Submissions go to
-			the same log as the Google Form.
+			Record hours, student results, and the tool clearances earned by your class.
 		</CardSubtitle>
 	</CardHeader>
 	<CardBody>
@@ -406,12 +502,11 @@
 		{:then}
 			{#if data}
 				<p class="text-muted">
-					Logging as <strong>{data.instructor.name || data.instructor.email}</strong>
 					<small>
 						— <a href={fallback_url} target="_blank" rel="noreferrer"
 							>open the old Google Form instead</a
-						></small
-					>
+						>
+					</small>
 				</p>
 
 				<div class="mb-3">
@@ -465,16 +560,33 @@
 
 				<div class="row g-3 mb-3">
 					<div class="col-md-6">
-						<label class="form-label" for="log-name">Class name</label>
-						<input id="log-name" class="form-control" bind:value={class_name} />
+						<label class="form-label" for="log-name">
+							Class name <span class="text-danger" aria-hidden="true">*</span>
+						</label>
+						<input
+							id="log-name"
+							class="form-control"
+							aria-required="true"
+							bind:value={class_name}
+						/>
 					</div>
 					<div class="col-md-3">
-						<label class="form-label" for="log-date">Date</label>
-						<input id="log-date" type="date" class="form-control" bind:value={date} />
+						<label class="form-label" for="log-date">
+							Date <span class="text-danger" aria-hidden="true">*</span>
+						</label>
+						<input
+							id="log-date"
+							type="date"
+							class="form-control"
+							aria-required="true"
+							bind:value={date}
+						/>
 					</div>
 					<div class="col-md-3">
-						<label class="form-label" for="log-hours">Hours</label>
-						<select id="log-hours" class="form-select" bind:value={hours}>
+						<label class="form-label" for="log-hours">
+							Hours <span class="text-danger" aria-hidden="true">*</span>
+						</label>
+						<select id="log-hours" class="form-select" aria-required="true" bind:value={hours}>
 							{#each data.hours as h}
 								<option value={h}>{h}</option>
 							{/each}
@@ -482,22 +594,24 @@
 					</div>
 				</div>
 
-				<fieldset class="mb-3">
-					<legend class="form-label fs-6">Sessions</legend>
-					{#each data.session_types as st}
-						<div class="form-check">
-							<input
-								class="form-check-input"
-								type="radio"
-								name="log-session-type"
-								id={'st-' + slug(st)}
-								bind:group={session_type}
-								value={st}
-							/>
-							<label class="form-check-label" for={'st-' + slug(st)}>{st}</label>
-						</div>
-					{/each}
-				</fieldset>
+				{#if selected_class && selected_class.sessions.length > 1}
+					<fieldset class="mb-3">
+						<legend class="form-label fs-6">Which session is this?</legend>
+						{#each data.session_types as st}
+							<div class="form-check">
+								<input
+									class="form-check-input"
+									type="radio"
+									name="log-session-type"
+									id={'st-' + slug(st)}
+									bind:group={session_type}
+									value={st}
+								/>
+								<label class="form-check-label" for={'st-' + slug(st)}>{st}</label>
+							</div>
+						{/each}
+					</fieldset>
+				{/if}
 
 				<div class="form-check mb-4">
 					<input
@@ -514,214 +628,146 @@
 				<h3 class="h5">Students</h3>
 				<p class="text-muted">
 					Everyone from the class roster is listed below and marked as <em>Passed</em> by default. Mark
-					anyone who did not pass. Emails are checked against Neon accounts so no one has to be typed
-					by hand. Guests without a Neon account are fine, but any clearances earned won't apply to them
-					unless they create one later.
+					anyone who did not pass. Guests without a Neon account are fine, but any clearances earned won't
+					apply to them unless they create one later.
 				</p>
-				{#if students.length === 0}
-					<p class="text-muted fst-italic">No students added yet.</p>
-				{:else}
-					<table class="table table-sm align-middle" data-testid="log-students">
-						<thead>
+				<table class="table table-sm align-middle" data-testid="log-students">
+					<thead>
+						<tr>
+							<th>Student</th>
+							<th style="width: 15rem;">Result</th>
+							<th></th>
+						</tr>
+					</thead>
+					<tbody>
+						{#each students as s, i}
 							<tr>
-								<th>Student</th>
-								<th style="width: 15rem;">Result</th>
-								<th></th>
+								<td>
+									{#if s.name}
+										{s.name}<br />
+									{/if}
+									<span class="text-muted">{s.email}</span>
+									{#if s.membership_status && s.membership_status !== 'guest'}
+										<Badge
+											color={s.membership_status === 'active' ? 'success' : 'warning'}
+											title={membership_help(s.membership_status)}
+										>
+											{s.membership_status}
+										</Badge>
+									{:else}
+										<Badge color="secondary" title={membership_help('guest')}>guest</Badge>
+									{/if}
+								</td>
+								<td>
+									<div class="btn-group btn-group-sm" role="group">
+										<button
+											type="button"
+											class="btn {s.mark === 'pass' ? 'btn-success' : 'btn-outline-success'}"
+											aria-pressed={s.mark === 'pass'}
+											on:click={() => set_mark(i, 'pass')}>Passed</button
+										>
+										<button
+											type="button"
+											class="btn {s.mark === 'fail' ? 'btn-danger' : 'btn-outline-danger'}"
+											aria-pressed={s.mark === 'fail'}
+											on:click={() => set_mark(i, 'fail')}>Did not pass</button
+										>
+									</div>
+								</td>
+								<td>
+									{#if !s.attendee}
+										<button
+											type="button"
+											class="btn btn-link btn-sm"
+											aria-label={'Remove ' + s.email}
+											on:click={() => remove_student(i)}>Remove</button
+										>
+									{/if}
+								</td>
 							</tr>
-						</thead>
-						<tbody>
-							{#each students as s, i}
-								<tr>
-									<td>
-										{#if s.name}
-											{s.name}<br />
+						{/each}
+						<tr data-testid="log-student-add">
+							<td>
+								<input
+									id="log-student-search"
+									type="text"
+									class="form-control form-control-sm"
+									placeholder="Add by email or name..."
+									aria-label="Add a student by email or name"
+									autocomplete="off"
+									bind:value={manual_query}
+									on:input={on_student_input}
+									on:blur={on_student_blur}
+								/>
+							</td>
+							<td colspan="2">
+								<Button
+									color="secondary"
+									size="sm"
+									disabled={!can_add_manual || lookup_pending}
+									on:click={add_student}>Add</Button
+								>
+							</td>
+						</tr>
+						{#if manual_lookup}
+							<tr>
+								<td colspan="3" class="border-top-0 pt-0">
+									<small class="d-block">
+										{#if manual_lookup.found}
+											<span class="text-success">
+												Neon account: {manual_lookup.name || manual_lookup.email}
+												{manual_lookup.membership_status
+													? ` (${manual_lookup.membership_status})`
+													: ''}
+											</span>
+										{:else if manual_lookup.error}
+											<span class="text-danger">Lookup failed: {manual_lookup.error}</span>
+										{:else if lookup_is_email}
+											<span class="text-warning-emphasis">
+												No Neon account found for {manual_lookup.query}. Guests are fine, but
+												clearances won't apply to them unless they create a Neon account later.
+												Double check the spelling.
+											</span>
+										{:else}
+											<span class="text-muted">
+												Searching Neon accounts by name. Pick a student below, or type their email
+												address.
+											</span>
 										{/if}
-										<span class="text-muted">{s.email}</span>
-										{#if s.membership_status}
-											<Badge
-												color={s.membership_status === 'active'
-													? 'success'
-													: s.membership_status === 'guest'
-														? 'secondary'
-														: 'warning'}
-											>
-												{s.membership_status}
-											</Badge>
-										{/if}
-									</td>
-									<td>
-										<div class="btn-group btn-group-sm" role="group">
-											<button
-												type="button"
-												class="btn {s.mark === 'pass' ? 'btn-success' : 'btn-outline-success'}"
-												aria-pressed={s.mark === 'pass'}
-												on:click={() => set_mark(i, 'pass')}>Passed</button
-											>
-											<button
-												type="button"
-												class="btn {s.mark === 'fail' ? 'btn-warning' : 'btn-outline-warning'}"
-												aria-pressed={s.mark === 'fail'}
-												on:click={() => set_mark(i, 'fail')}>Did not pass</button
-											>
+									</small>
+									{#if !manual_lookup.found && (manual_lookup.suggestions || []).length > 0}
+										<div class="mt-1" data-testid="student-suggestions">
+											<small class="text-muted">
+												{lookup_is_email ? 'Did you mean:' : 'Matching Neon accounts:'}
+											</small>
+											<ul class="list-unstyled d-flex flex-column gap-1 mb-0">
+												{#each manual_lookup.suggestions || [] as sug}
+													<li>
+														<button
+															type="button"
+															class="btn btn-link btn-sm p-0 text-start"
+															on:click={() => apply_suggestion(sug)}
+														>
+															{#if lookup_is_email}
+																{sug.email}{#if sug.name}<span class="text-muted">
+																		({sug.name})</span
+																	>{/if}
+															{:else}
+																{sug.name || sug.email}{#if sug.name}<span class="text-muted">
+																		({sug.email})</span
+																	>{/if}
+															{/if}
+														</button>
+													</li>
+												{/each}
+											</ul>
 										</div>
-									</td>
-									<td>
-										{#if !s.attendee}
-											<button
-												type="button"
-												class="btn btn-link btn-sm"
-												aria-label={'Remove ' + s.email}
-												on:click={() => remove_student(i)}>Remove</button
-											>
-										{/if}
-									</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-				{/if}
-
-				<div class="mb-3">
-					<label class="form-label" for="log-student-email">Add a student</label>
-					<div class="d-flex gap-2">
-						<input
-							id="log-student-email"
-							type="email"
-							class="form-control"
-							placeholder="student@example.com"
-							bind:value={manual_email}
-							on:blur={lookup_student}
-						/>
-						<Button
-							color="secondary"
-							disabled={!manual_email.trim() || lookup_pending}
-							on:click={add_student}>Add</Button
-						>
-					</div>
-					{#if manual_lookup}
-						<small class="d-block mt-1">
-							{#if manual_lookup.found}
-								<span class="text-success">
-									Neon account: {manual_lookup.name || manual_lookup.email}
-									{manual_lookup.membership_status ? ` (${manual_lookup.membership_status})` : ''}
-								</span>
-							{:else if manual_lookup.error}
-								<span class="text-danger">Lookup failed: {manual_lookup.error}</span>
-							{:else}
-								<span class="text-warning">
-									No Neon account found for {manual_lookup.email}. Guests are fine, but clearances
-									won't apply to them unless they create a Neon account later. Double check the
-									spelling.
-								</span>
-							{/if}
-						</small>
-						{#if !manual_lookup.found && (manual_lookup.suggestions || []).length > 0}
-							<div class="mt-1" data-testid="student-suggestions">
-								<small class="text-muted">Did you mean:</small>
-								<ul class="list-unstyled d-flex flex-column gap-1 mb-0">
-									{#each manual_lookup.suggestions || [] as s}
-										<li>
-											<button
-												type="button"
-												class="btn btn-link btn-sm p-0 text-start"
-												on:click={() => apply_suggestion(s)}
-											>
-												{s.email}{#if s.name}
-													<span class="text-muted"> ({s.name})</span>{/if}
-											</button>
-										</li>
-									{/each}
-								</ul>
-							</div>
+									{/if}
+								</td>
+							</tr>
 						{/if}
-					{/if}
-				</div>
-
-				<h3 class="h5 mt-4">Tool clearances earned</h3>
-				<p class="text-muted">
-					Select every clearance this class earned. Clearances are grouped by area; each area has
-					<em>Select all</em> / <em>Clear</em> buttons.
-				</p>
-				<input
-					class="form-control mb-2"
-					type="search"
-					aria-label="Search tool clearances"
-					placeholder="Search tools and codes..."
-					bind:value={tool_query}
-				/>
-				<p class="text-muted small">
-					{selected_tools.length} clearance{selected_tools.length === 1 ? '' : 's'} selected
-				</p>
-				{#each filtered_areas as area}
-					<div class="mb-3" data-testid={'tool-area-' + area.area}>
-						<div class="d-flex align-items-center gap-2 mb-1">
-							<h4 class="h6 mb-0">{area.area}</h4>
-							<small class="text-muted">
-								{area_selected_count(area)}/{area.options.length}
-							</small>
-							<button
-								type="button"
-								class="btn btn-link btn-sm p-0"
-								on:click={() => select_area(area, true)}>Select all</button
-							>
-							<button
-								type="button"
-								class="btn btn-link btn-sm p-0"
-								on:click={() => select_area(area, false)}>Clear</button
-							>
-						</div>
-						<div class="d-flex flex-wrap gap-3">
-							{#each area.options as opt}
-								<div class="form-check">
-									<input
-										class="form-check-input"
-										type="checkbox"
-										id={tool_dom_id(opt)}
-										checked={selected_tools.includes(opt.value)}
-										on:change={() => toggle_tool(opt.value)}
-									/>
-									<label class="form-check-label" for={tool_dom_id(opt)}>
-										{opt.code ? `${opt.code}: ${opt.name}` : opt.name}
-									</label>
-								</div>
-							{/each}
-						</div>
-					</div>
-				{:else}
-					<Alert color="info">No tool clearances match your search.</Alert>
-				{/each}
-
-				<h3 class="h5 mt-4">Instructor feedback</h3>
-				{#each data.feedback as q}
-					<fieldset class="mb-3">
-						<legend class="form-label fs-6">{q.prompt}</legend>
-						<div class="d-flex flex-wrap gap-3">
-							{#each q.options as opt}
-								<div class="form-check">
-									<input
-										class="form-check-input"
-										type="radio"
-										name={'fb-' + q.key}
-										id={'fb-' + slug(q.key + '-' + opt)}
-										bind:group={feedback[q.key]}
-										value={opt}
-									/>
-									<label class="form-check-label" for={'fb-' + slug(q.key + '-' + opt)}>{opt}</label
-									>
-								</div>
-							{/each}
-						</div>
-						<div class="d-flex justify-content-between text-muted small">
-							<span>{q.min_label}</span>
-							<span>{q.max_label}</span>
-						</div>
-					</fieldset>
-				{/each}
-				<div class="mb-3">
-					<label class="form-label" for="log-comments">Other comments for the Education Lead</label>
-					<textarea id="log-comments" class="form-control" rows="3" bind:value={comments}
-					></textarea>
-				</div>
+					</tbody>
+				</table>
 
 				{#if needs_all_passed_confirm}
 					<div class="form-check mb-3">
@@ -737,6 +783,98 @@
 					</div>
 				{/if}
 
+				<h3 class="h5 mt-4">Tool clearances earned</h3>
+				<p class="text-muted">
+					Select every clearance this class earned. Clearances are grouped by area; each area has
+					<em>Select all</em> / <em>Clear</em> buttons.
+				</p>
+				<input
+					class="form-control mb-2"
+					type="search"
+					aria-label="Search areas, tools, and clearance codes"
+					placeholder="Search areas, tools and codes..."
+					bind:value={tool_query}
+				/>
+				<p class="text-muted small">
+					{selected_tools.length} clearance{selected_tools.length === 1 ? '' : 's'} selected
+				</p>
+				<div class="tool-groups" data-testid="tool-groups">
+					{#each filtered_areas as area}
+						<div class="tool-group" data-testid={'tool-area-' + area.area}>
+							<div class="tool-group-header d-flex align-items-center gap-2">
+								<span class="fw-semibold">{area.area}</span>
+								<button
+									type="button"
+									class="btn btn-link btn-sm p-0"
+									on:click={() => select_area(area, true)}>Select all</button
+								>
+								<button
+									type="button"
+									class="btn btn-link btn-sm p-0"
+									on:click={() => select_area(area, false)}>Clear</button
+								>
+							</div>
+							<div class="tool-group-options">
+								{#each area.options as opt}
+									<div
+										class="form-check"
+										class:class-tool={class_tools.has(opt.value)}
+										data-testid={'tool-' + opt.code}
+									>
+										<input
+											class="form-check-input"
+											type="checkbox"
+											id={tool_dom_id(opt)}
+											checked={selected_tools.includes(opt.value)}
+											on:change={() => toggle_tool(opt.value)}
+										/>
+										<label class="form-check-label" for={tool_dom_id(opt)}>{opt.name}</label>
+										{#if class_tools.has(opt.value)}
+											<span
+												class="class-tool-marker"
+												title="This class is scheduled to grant this clearance">class</span
+											>
+										{/if}
+									</div>
+								{/each}
+							</div>
+						</div>
+					{:else}
+						<Alert color="info">No tool clearances match your search.</Alert>
+					{/each}
+				</div>
+
+				<h3 class="h5 mt-4">Instructor feedback</h3>
+				{#each data.feedback as q}
+					<fieldset class="mb-3">
+						<legend class="form-label fs-6">{q.prompt}</legend>
+						<div class="d-flex align-items-center flex-wrap gap-3">
+							{#each q.options as opt}
+								<div class="form-check">
+									<input
+										class="form-check-input"
+										type="radio"
+										name={'fb-' + q.key}
+										id={'fb-' + slug(q.key + '-' + opt)}
+										bind:group={feedback[q.key]}
+										value={opt}
+									/>
+									<label class="form-check-label" for={'fb-' + slug(q.key + '-' + opt)}>{opt}</label
+									>
+								</div>
+							{/each}
+							<span class="text-muted small" data-testid={'fb-label-' + q.key}>
+								{scale_label(q, feedback[q.key])}
+							</span>
+						</div>
+					</fieldset>
+				{/each}
+				<div class="mb-3">
+					<label class="form-label" for="log-comments">Other comments for the Education Lead</label>
+					<textarea id="log-comments" class="form-control" rows="3" bind:value={comments}
+					></textarea>
+				</div>
+
 				{#if submit_error}
 					<Alert color="danger">
 						{submit_error}
@@ -747,18 +885,21 @@
 					</Alert>
 				{/if}
 
-				<Button
-					color="primary"
-					on:click={submit}
-					disabled={submitting || (needs_all_passed_confirm && !all_passed_confirmed)}
-				>
-					{#if submitting}
-						<Spinner size="sm" aria-label="Submitting..." />
-						Submitting...
-					{:else}
-						Submit Log
-					{/if}
-				</Button>
+				<div class="d-flex align-items-center gap-2">
+					<Button
+						color="primary"
+						on:click={submit}
+						disabled={submitting || (needs_all_passed_confirm && !all_passed_confirmed)}
+					>
+						{#if submitting}
+							<Spinner size="sm" aria-label="Submitting..." />
+							Submitting...
+						{:else}
+							Submit Log
+						{/if}
+					</Button>
+					<span class="text-danger small" data-testid="required-note">* required field</span>
+				</div>
 			{/if}
 		{:catch error}
 			<FetchError {error} />
@@ -787,3 +928,66 @@
 	<ToastHeader icon={toast_msg?.color}>{toast_msg?.title}</ToastHeader>
 	<ToastBody>{toast_msg?.msg}</ToastBody>
 </Toast>
+
+<style>
+	/* Clearances are a long list; keep them in a scrollbox so the rest of the
+	   form (feedback, submit) stays reachable. */
+	.tool-groups {
+		max-height: 22rem;
+		overflow-y: auto;
+		border: 1px solid var(--bs-border-color, #dee2e6);
+		border-radius: 0.375rem;
+	}
+
+	/* Sticky group headers with a tinted background separate each area from the
+	   clearances below it while scrolling. */
+	.tool-group-header {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		padding: 0.35rem 0.75rem;
+		background: var(--bs-tertiary-bg, #f8f9fa);
+		border-top: 1px solid var(--bs-border-color, #dee2e6);
+		border-bottom: 1px solid var(--bs-border-color, #dee2e6);
+	}
+
+	.tool-group:first-child .tool-group-header {
+		border-top: none;
+	}
+
+	.tool-group-options {
+		padding: 0.25rem 0.75rem 0.5rem;
+	}
+
+	/* Clearances the selected class is scheduled to grant. This is tied to the
+	   class, not the checkbox, so it stays visible if one is un-checked. */
+	.form-check.class-tool {
+		margin-left: -0.75rem;
+		padding-left: 0.75rem;
+		border-left: 3px solid var(--bs-primary, #0d6efd);
+		background: var(--bs-primary-bg-subtle, #cfe2ff);
+	}
+
+	.form-check.class-tool .form-check-label {
+		font-weight: 600;
+	}
+
+	.class-tool-marker {
+		margin-left: 0.4rem;
+		padding: 0 0.35rem;
+		border-radius: 0.25rem;
+		background: var(--bs-primary, #0d6efd);
+		color: #fff;
+		font-size: 0.7rem;
+		line-height: 1.4;
+		text-transform: uppercase;
+		letter-spacing: 0.03em;
+	}
+
+	/* The marker sits inside the scrollbox, so align it with the label text */
+	.form-check.class-tool {
+		display: flex;
+		align-items: baseline;
+		gap: 0.25rem;
+	}
+</style>

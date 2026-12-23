@@ -190,10 +190,15 @@ describe('instructor dashboard', () => {
 		cy.contains('a', 'Submit Log').click();
 		cy.wait('@logForm');
 		cy.contains('Submit Class Log').should('be.visible');
-		cy.contains('Logging as').should('contain', 'Ada Lovelace');
+		// The instructor's own details come from the page header, not the form
+		cy.contains('Logging as').should('not.exist');
+		cy.contains('a', 'open the old Google Form instead')
+			.should('be.visible')
+			.and('have.attr', 'href')
+			.and('contain', 'docs.google.com/forms');
 	});
 
-	it('shows a standalone link to submit a private instruction log', () => {
+	it('no longer links to the Google Forms from the navbar', () => {
 		mountInstructorPage({
 			active_membership: 'OK',
 			capabilities_listed: 'OK',
@@ -201,12 +206,11 @@ describe('instructor dashboard', () => {
 			discord_user: 'OK'
 		});
 
-		cy.contains('a', 'Private Instruction Log')
-			.should('have.attr', 'href')
-			.and(
-				'include',
-				'entry.654625226=Private+Instruction&entry.362496408=Nope,+just+a+single+session+class'
-			);
-		cy.contains('a', 'Private Instruction Log').should('have.attr', 'target', '_blank');
+		// Both are covered by the Submit Log tab now
+		cy.contains('a', 'Log Form (Blank)').should('not.exist');
+		cy.contains('a', 'Private Instruction Log').should('not.exist');
+		cy.get('.navbar').should('not.contain', 'docs.google.com');
+		// The wiki link and login remain
+		cy.contains('a', 'Wiki/Help').should('be.visible');
 	});
 });

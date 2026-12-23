@@ -118,7 +118,22 @@ If they require a production environment to test, add them to `qa/`.
     "Confirm all students passed" is checked; marking anyone as not-passed
     removes the requirement
   - Submit Log tab: tool clearances are grouped by area and Select all / Clear
-    selects an entire area; search filters options
+    selects an entire area; search matches area names (e.g. "Elec" lists the
+    Electronics section), tool names and clearance codes
+  - Submit Log tab: the clearances the selected class is scheduled to grant are
+    highlighted and marked "class"; the highlight stays if one is un-checked
+  - Submit Log tab: students are added by email or name (Name is fuzzy-matched
+    against Neon accounts and offered as suggestions); emails with no Neon
+    account show a "guest" badge whose hover text explains that clearances
+    won't apply, and the "Did not pass" button is red for visibility
+  - Submit Log tab: Class name, Date and Hours are marked with a red asterisk
+    and a "* required field" note sits by the Submit Log button
+  - Submit Log tab: tool clearance options come from the Class Automation >
+    Clearance Codes table ("Form Name" column, grouped by the shop area of the
+    tools each clearance applies to), so adding or renaming a clearance there
+    updates the form after a cache refresh (about 10 minutes); shop areas that
+    are worded differently on the Google Form are mapped in
+    `forms/instructor_log/tool_area_labels`
   - Submit Log tab: submission appears in Logged Hours (and the Google Form
     response sheet) with instructor name/email, hours, students, clearances and
     feedback; the Neon event ID is never shown in the UI

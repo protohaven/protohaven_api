@@ -183,10 +183,15 @@ export interface EmailSuggestion {
 }
 
 export interface StudentLookup {
-	email: string;
+	/// What was typed into the "add a student" box
+	query: string;
+	/// Whether the query looked like an email address; anything else is a name
+	/// search against cached Neon accounts
+	is_email: boolean;
+	email?: string | null;
 	found: boolean;
-	name?: string;
-	membership_status?: string;
+	name?: string | null;
+	membership_status?: string | null;
 	roles?: string[];
 	error?: string;
 	suggestions?: EmailSuggestion[];
