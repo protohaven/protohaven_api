@@ -147,8 +147,8 @@ def test_db_request_fmt_override_routes_to_nocodb(mocker, c):
     )
 
 
-def test_nocodb_bases_request(mocker, c):
-    """The NocoDB base listing is fetched from the v3 meta endpoint"""
+def test_nocodb_workspaces_request(mocker, c):
+    """The NocoDB workspace listing is fetched from the v3 meta endpoint"""
     mocker.patch.object(
         con,
         "get_config",
@@ -163,9 +163,31 @@ def test_nocodb_bases_request(mocker, c):
         status_code=200, content=b'{"list": []}'
     )
 
-    assert c.nocodb_bases_request() == (200, {"list": []})
+    assert c.nocodb_workspaces_request() == (200, {"list": []})
     assert con.requests.request.call_args.args[1].endswith(  # pylint: disable=no-member
-        "/api/v3/meta/bases"
+        "/api/v3/meta/workspaces"
+    )
+
+
+def test_nocodb_bases_request(mocker, c):
+    """NocoDB bases are listed within a workspace via the v3 meta endpoint"""
+    mocker.patch.object(
+        con,
+        "get_config",
+        return_value={
+            "requests": {
+                "url": "http://nocodb",
+                "token": "test-token",  # pragma: allowlist secret
+            },
+        },
+    )
+    con.requests.request.return_value = mocker.Mock(
+        status_code=200, content=b'{"list": []}'
+    )
+
+    assert c.nocodb_bases_request("wrqnzv3u") == (200, {"list": []})
+    assert con.requests.request.call_args.args[1].endswith(  # pylint: disable=no-member
+        "/api/v3/meta/workspaces/wrqnzv3u/bases"
     )
 
 

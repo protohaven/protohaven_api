@@ -21,11 +21,22 @@ def _slug(name: str) -> str:
 
 
 def _fetch_bases() -> list[dict]:
-    """List all NocoDB bases visible to the configured API token"""
-    status, content = get_connector().nocodb_bases_request()
+    """List all NocoDB bases visible to the configured API token.
+
+    The v3 meta API scopes base listings to a workspace, so workspaces are
+    listed first and each workspace's bases are collected in turn.
+    """
+    status, content = get_connector().nocodb_workspaces_request()
     if status != 200:
-        raise RuntimeError("NocoDB base listing failed", status, content)
-    return content.get("list", [])
+        raise RuntimeError("NocoDB workspace listing failed", status, content)
+    bases = []
+    for workspace in content.get("list", []):
+        wid = workspace["id"]
+        status, content = get_connector().nocodb_bases_request(wid)
+        if status != 200:
+            raise RuntimeError("NocoDB base listing failed", wid, status, content)
+        bases += content.get("list", [])
+    return bases
 
 
 def _fetch_table_records(base_id: str, tbl: dict):
