@@ -39,6 +39,7 @@ BACKUP_EVENTS = {
     "backup_eventbrite_events": "emssb5u1vg9",
     "backup_sheets": "emss9yewlg0",
     "backup_cronicle": "emv84g76j9k",
+    "backup_nocodb": "emy1trsclsa",
 }
 
 
@@ -114,6 +115,10 @@ def test_backup_sheets(ctx: QAContext):
 
 def test_backup_cronicle(ctx: QAContext):
     _test_backup_job(ctx, "backup_cronicle")
+
+
+def test_backup_nocodb(ctx: QAContext):
+    _test_backup_job(ctx, "backup_nocodb")
 
 
 def test_sync_booked_members(ctx: QAContext):
