@@ -947,6 +947,23 @@ def test_wiki_backup_summary_alert_mentions_softwaredev():
     assert "files.ext" in body
 
 
+def test_shift_no_techs_door_states_each_on_own_line():
+    """Door states render as a newline-separated markdown list."""
+    _, body, _ = c.render(
+        "shift_no_techs",
+        shift="Monday AM",
+        onduty=[tech1],
+        door_states=[
+            {"name": "Front Door", "open_close_state": True, "is_online": True},
+            {"name": "Rear Door", "open_close_state": False, "is_online": False},
+        ],
+    )
+    assert (
+        "Current door states:\n- Front Door: OPEN\n- Rear Door: CLOSED (offline)"
+        in body
+    )
+
+
 @pytest.mark.parametrize("template_name, template_kwargs", TESTED_TEMPLATES)
 def test_template_rendering(template_name, template_kwargs):
     """Test jinja templates with dummy arguments, ensuring they match

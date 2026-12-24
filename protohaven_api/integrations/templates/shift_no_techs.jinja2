@@ -13,8 +13,10 @@ Please check immediately for techs on duty.
 {% if door_states is defined and door_states|length > 0 %}
 
 Current door states:
+{# NOTE: trim_blocks eats the newline after any `{% ... %}` tag, so these
+   lines must not end with a block tag or the list items run together. #}
 {% for door in door_states %}
-- {{door.name}}: {% if door.open_close_state %}OPEN{% else %}CLOSED{% endif %}{% if not door.is_online %} (offline){% endif %}
+- {{door.name}}: {{ "OPEN" if door.open_close_state else "CLOSED" }}{{ " (offline)" if not door.is_online else "" }}
 {% endfor %}
 {% endif %}
 {% if footer is defined %}
