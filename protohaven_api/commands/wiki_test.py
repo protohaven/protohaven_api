@@ -437,6 +437,7 @@ def test_gen_instructor_wiki_changes_digest(mocker, cli):
         "Overall approval levels: 1 of 3 page(s) fully approved (33%); "
         "2 awaiting approval" in summary_body
     )
+    assert "See https://wiki.protohaven.org/approvals for full details." in summary_body
     assert got[0]["subject"] == (
         "Wiki documentation changes for your classes (last 14 days)"
     )
@@ -489,6 +490,53 @@ def test_summarize_wiki_changes():
     assert got["pages"][0]["url"].endswith("/3d-printer")
     assert got["pages"][1]["label"] == "Clearance documentation"
     assert got["pages"][1]["revisions"] == 1
+    assert got["limited"] is False
+    assert got["num_omitted"] == 0
+
+
+def test_summarize_wiki_changes_limited_to_10_pages():
+    """The summary lists at most 10 pages and indicates when it was limited"""
+    changes = [
+        {
+            "name": f"Laser {i:02d}",
+            "url": f"https://wiki/{i}",
+            "kind": "clearance",
+            "revisions": [{"revision": 1, "author": "Ada"}],
+            "approvals": [],
+        }
+        for i in range(12)
+    ]
+
+    got = w.summarize_wiki_changes(changes)
+
+    assert got["num_pages"] == 12
+    assert got["num_revisions"] == 12
+    assert got["limited"] is True
+    assert got["num_omitted"] == 2
+    assert len(got["pages"]) == 10
+
+
+def test_gen_instructor_wiki_changes_digest_limited_summary(mocker, cli):
+    """The #docs-automation summary notes when page listings are truncated"""
+    changes = [
+        {
+            "page_id": i,
+            "name": f"Laser {i:02d}",
+            "url": f"https://wiki.protohaven.org/books/clearances/page/laser-{i}",
+            "kind": "clearance",
+            "tool_codes": ["LS1"],
+            "revisions": [{"revision": 1, "author": "Alice Anderson"}],
+            "approvals": [],
+        }
+        for i in range(12)
+    ]
+    _patch_common(mocker, changes=changes)
+
+    got = cli("gen_instructor_wiki_changes_digest", ["--back-days", "7"])
+
+    summary = got[-1]["body"]
+    assert "... and 2 more page(s) (showing first 10 of 12)" in summary
+    assert "See https://wiki.protohaven.org/approvals for full details." in summary
 
 
 def test_summarize_approval_levels_dedupes_pages():

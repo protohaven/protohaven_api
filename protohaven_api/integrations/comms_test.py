@@ -579,6 +579,8 @@ TESTED_TEMPLATES = [
             "wiki_changes": {
                 "back_days": 14,
                 "num_pages": 1,
+                "limited": False,
+                "num_omitted": 0,
                 "num_revisions": 1,
                 "num_approvals": 1,
                 "pages": [
@@ -598,6 +600,7 @@ TESTED_TEMPLATES = [
                 "not_enrolled": 0,
                 "percent_approved": 75,
             },
+            "approvals_url": "https://wiki.protohaven.org/approvals",
         },
     ),
     (
@@ -897,7 +900,7 @@ HASHES = {
     "instructor_schedule_classes": "0789d68e076c2770",  # pragma: allowlist secret
     "instructor_wiki_approvals_reminder": "78ab5eca38da4e85",  # pragma: allowlist secret
     "instructor_wiki_changes_digest": "7c0ed712b8c09adb",  # pragma: allowlist secret
-    "wiki_automation_summary": "6197ea84ac9bfaca",  # pragma: allowlist secret
+    "wiki_automation_summary": "a8919e850d68813a",  # pragma: allowlist secret
     "instructors_new_classes": "43f58a36632acefb",  # pragma: allowlist secret
     "member_recert_update": "ca7964a8b68ee4be",  # pragma: allowlist secret
     "membership_activated": "8a27b2ff8900b48b",  # pragma: allowlist secret
