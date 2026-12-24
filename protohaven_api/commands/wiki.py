@@ -18,6 +18,9 @@ log = logging.getLogger("cli.wiki")
 
 APPROVALS_URL = "https://wiki.protohaven.org/approvals"
 
+# Maximum number of pages listed in the #docs-automation summary message
+MAX_SUMMARY_PAGES = 10
+
 
 def _parse_filter(value: str | None) -> set[str] | None:
     """Parse a CSV filter of instructor emails or Neon IDs."""
@@ -145,6 +148,66 @@ def describe_doc_state(state: dict) -> tuple[str, bool]:
     )
 
 
+def summarize_wiki_changes(changes: list[dict]) -> dict:
+    """Build a high-level summary of wiki page changes over a time interval."""
+    kind_labels = dict(DOC_KINDS)
+    pages = []
+    for change in changes:
+        kind = change.get("kind")
+        pages.append(
+            {
+                "name": str(change.get("name") or ""),
+                "label": kind_labels.get(kind, str(kind or "Other")),
+                "url": change.get("url") or "",
+                "revisions": len(change.get("revisions") or []),
+                "approvals": len(change.get("approvals") or []),
+            }
+        )
+    pages.sort(key=lambda page: str(page["name"]).lower())
+    return {
+        "pages": pages[:MAX_SUMMARY_PAGES],
+        "num_pages": len(pages),
+        "limited": len(pages) > MAX_SUMMARY_PAGES,
+        "num_omitted": max(0, len(pages) - MAX_SUMMARY_PAGES),
+        "num_revisions": sum(page["revisions"] for page in pages),
+        "num_approvals": sum(page["approvals"] for page in pages),
+    }
+
+
+def summarize_approval_levels(docs_by_code: dict) -> dict:
+    """Summarize the overall approval state of all documented wiki pages."""
+    pages: dict = {}
+    for report in docs_by_code.values():
+        for kind, _ in DOC_KINDS:
+            for state in report.get(kind) or []:
+                key = state.get("url")
+                pages.setdefault(key if key is not None else id(state), state)
+
+    approved = pending = not_enrolled = 0
+    for state in pages.values():
+        approved_rev = state.get("approved_revision")
+        latest = state.get("latest_revision")
+        if approved_rev == "all" or (
+            approved_rev is not None
+            and latest is not None
+            and str(approved_rev) == str(latest)
+        ):
+            approved += 1
+        elif int(state.get("thresh") or 0) <= 0:
+            not_enrolled += 1
+        else:
+            pending += 1
+
+    total = len(pages)
+    return {
+        "total": total,
+        "approved": approved,
+        "pending": pending,
+        "not_enrolled": not_enrolled,
+        "percent_approved": int(round(100 * approved / total)) if total else 0,
+    }
+
+
 def _build_clearance_payload(
     clearances: set[str],
     clearance_meta: dict[str, dict],
@@ -254,14 +317,29 @@ def _discord_users_by_neon_id() -> dict[str, str]:
     }
 
 
-def _summary_message(summary: str, recipients: list[dict], num_messages: int) -> Msg:
+def _summary_message(  # pylint: disable=too-many-arguments
+    summary: str,
+    recipients: list[dict],
+    num_messages: int,
+    wiki_changes: dict | None = None,
+    approval_levels: dict | None = None,
+    approvals_url: str | None = None,
+) -> Msg:
     """Build the #docs-automation summary listing staged instructor messages."""
+    kwargs: dict = {}
+    if wiki_changes is not None:
+        kwargs["wiki_changes"] = wiki_changes
+    if approval_levels is not None:
+        kwargs["approval_levels"] = approval_levels
+    if approvals_url is not None:
+        kwargs["approvals_url"] = approvals_url
     return Msg.tmpl(
         "wiki_automation_summary",
         target="#docs-automation",
         summary=summary,
         recipients=recipients,
         n=num_messages,
+        **kwargs,
     )
 
 
@@ -437,11 +515,17 @@ class Commands:  # pylint: disable=too-few-public-methods
 
         log.info(f"Staged {len(msgs)} message(s) for {num_instructors} instructor(s)")
         if msgs:
+            docs_by_code = (wiki.get_tool_docs_summary() or {}).get("by_code") or {}
+            wiki_changes = summarize_wiki_changes(changes)
+            wiki_changes["back_days"] = back_days
             msgs.append(
                 _summary_message(
                     f"wiki changes digest for the last {back_days} days",
                     summary_recipients,
                     len(msgs),
+                    wiki_changes=wiki_changes,
+                    approval_levels=summarize_approval_levels(docs_by_code),
+                    approvals_url=APPROVALS_URL,
                 )
             )
         print_yaml(msgs)

@@ -2,6 +2,21 @@
 {% for r in recipients %}
 * {{ r.name }}: {{ r.targets|join(", ") }}
 {% endfor %}
+{% if wiki_changes is defined %}
+Wiki changes over the last {{ wiki_changes.back_days }} days: {{ wiki_changes.num_pages }} page(s) changed, {{ wiki_changes.num_revisions }} revision(s), {{ wiki_changes.num_approvals }} approval(s)
+{% for p in wiki_changes.pages %}
+* {{ p.label }}: {{ p.name }}{{ " - " ~ p.url if p.url else "" }} ({{ p.revisions }} revision(s), {{ p.approvals }} approval(s))
+{% endfor %}
+{% if wiki_changes.limited %}
+* ... and {{ wiki_changes.num_omitted }} more page(s) (showing first {{ wiki_changes.pages|length }} of {{ wiki_changes.num_pages }})
+{% endif %}
+{% if approvals_url is defined %}
+See {{ approvals_url }} for full details.
+{% endif %}
+{% endif %}
+{% if approval_levels is defined %}
+Overall approval levels: {{ approval_levels.approved }} of {{ approval_levels.total }} page(s) fully approved ({{ approval_levels.percent_approved }}%); {{ approval_levels.pending }} awaiting approval{% if approval_levels.not_enrolled %}, {{ approval_levels.not_enrolled }} not enrolled in approvals{% endif %}
+{% endif %}
 {% if footer is defined %}
 {{ footer }}
 {% endif %}
