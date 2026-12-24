@@ -135,7 +135,7 @@ connector:
 nocodb:
   requests:
     url: "${NOCODB_SCHEME}://${NOCODB_HOST}:${NOCODB_PORT}"
-    token: "LjsLEB_Iyi_BVk2fO26X5LJOI-hCnw7k4jIC4G7r" # pragma: allowlist secret
+    token: "${NOCODB_API_TOKEN}"
   data:
     tools_and_equipment:
       base_id: "pnooicpn486i8zt"
