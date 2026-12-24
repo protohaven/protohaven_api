@@ -1,6 +1,8 @@
 # pylint: skip-file
 """Tests for Headscale CLI commands."""
 
+import logging
+
 import pytest
 
 from protohaven_api.commands import headscale as C
@@ -326,3 +328,144 @@ def test_check_tailnet_resolves_tagged_node_via_created_by(mocker, cli):
     assert got[0]["target"] == "maker@example.com"
     assert got[0]["id"] == "tailnet_initial_n1"
     assert "maker@example.com" in got[1]["body"]
+
+
+def _v0_node(nid="12", name="node", owner=None, created_by=None):
+    """Build a node shaped like Headscale v0.30's /api/headscale/v0/nodes."""
+    return {
+        "id": nid,
+        "name": name,
+        "hostname": name,
+        "fqdn": f"{name}.tailnet.example.com",
+        "owner": owner or {"user": None, "tags": []},
+        "addresses": ["100.64.0.1"],
+        "createdBy": created_by,
+        "tags": [],
+    }
+
+
+def test_resolve_node_email_from_v0_owner_user():
+    """v0 nodes have no `user` field; the owner is owner.user."""
+    node = _v0_node(
+        owner={
+            "user": {
+                "id": "2",
+                "name": "",
+                "loginName": "Maker@Example.com",
+                "displayName": "Maker",
+                "email": "Maker@Example.com",
+            },
+            "tags": [],
+        }
+    )
+    assert C.resolve_node_email(node, []) == "maker@example.com"
+
+
+def test_resolve_node_email_from_v0_tagged_created_by():
+    """Tagged nodes are attributed via createdBy.loginName."""
+    node = _v0_node(
+        owner={"user": None, "tags": ["tag:ci"]},
+        created_by={"id": "2", "loginName": "maker@example.com"},
+    )
+    assert C.resolve_node_email(node, []) == "maker@example.com"
+
+
+def test_resolve_node_email_from_v0_created_by_id_lookup():
+    """createdBy without an email still resolves through the users list."""
+    node = _v0_node(created_by={"id": "2", "loginName": "maker"})
+    users = [
+        {
+            "id": "2",
+            "name": "maker",
+            "loginName": "maker@example.com",
+            "email": "maker@example.com",
+        }
+    ]
+    assert C.resolve_node_email(node, users) == "maker@example.com"
+
+
+def test_resolve_node_email_prefers_owner_over_created_by():
+    node = _v0_node(
+        owner={"user": {"id": "2", "loginName": "owner@example.com"}, "tags": []},
+        created_by={"id": "3", "loginName": "maker@example.com"},
+    )
+    assert C.resolve_node_email(node, []) == "owner@example.com"
+
+
+def test_resolve_node_email_from_user_id_field():
+    """A node carrying only a user ID resolves through the users list."""
+    node = {"id": "1", "user_id": "2"}
+    users = [{"id": "2", "name": "maker", "email": "maker@example.com"}]
+    assert C.resolve_node_email(node, users) == "maker@example.com"
+
+
+def test_resolve_node_email_detail_reports_why_unresolved():
+    """Failure reasons name the fields tried so prod logs are actionable."""
+    node = _v0_node(
+        owner={"user": None, "tags": ["tag:ci"]},
+        created_by={"id": "99"},
+    )
+    email, why = C.resolve_node_email_detail(
+        node, [{"id": "2", "name": "maker", "email": "maker@example.com"}]
+    )
+    assert email is None
+    assert "createdBy" in why
+    assert "no users[] entry matches" in why
+
+
+def test_resolve_node_email_detail_reports_missing_owner_fields():
+    email, why = C.resolve_node_email_detail({"id": "1", "name": "node"}, [])
+    assert email is None
+    assert "none of the expected owner fields" in why
+
+
+def test_node_label_uses_v0_fields():
+    assert C._node_label(_v0_node("12", "laptop")) == "laptop (100.64.0.1)"
+
+
+def test_check_tailnet_resolves_v0_tagged_node(mocker, cli):
+    """Prod regression: Headscale v0.30 tagged node resolving via createdBy."""
+    mocker.patch.object(C, "tznow", return_value=d(0))
+    mocker.patch.object(C.headscale, "get_users", return_value=[])
+    node = _v0_node(
+        "12",
+        "laptop",
+        owner={"user": None, "tags": ["tag:ci"]},
+        created_by={"id": "2", "loginName": "maker@example.com"},
+    )
+    mocker.patch.object(C.headscale, "get_nodes", return_value=[node])
+    mocker.patch.object(
+        C,
+        "membership_state",
+        return_value={"active": False, "expiration": d(-1), "accounts": []},
+    )
+    mocker.patch.object(C.airtable, "get_all_records_after", return_value=[])
+
+    got = cli("check_tailnet", [])
+
+    assert got[0]["target"] == "maker@example.com"
+    assert got[0]["id"] == "tailnet_initial_12"
+    assert "laptop (100.64.0.1)" in got[0]["body"]
+    assert "#net-automation" in [m["target"] for m in got]
+
+
+def test_check_tailnet_logs_diagnostics_for_unresolved_node(mocker, cli, caplog):
+    """Unresolved nodes log their owner fields and user count for diagnosis."""
+    mocker.patch.object(C, "tznow", return_value=d(0))
+    mocker.patch.object(C.headscale, "get_users", return_value=[{"id": "1"}])
+    node = _v0_node(
+        "12",
+        "laptop",
+        owner={"user": None, "tags": ["tag:ci"]},
+        created_by={"id": "99"},
+    )
+    mocker.patch.object(C.headscale, "get_nodes", return_value=[node])
+    mocker.patch.object(C.airtable, "get_all_records_after", return_value=[])
+
+    with caplog.at_level(logging.INFO, logger="cli.headscale"):
+        cli("check_tailnet", [])
+
+    assert "Could not resolve email for tailnet node laptop" in caplog.text
+    assert "createdBy" in caplog.text
+    assert "Fetched 1 tailnet user(s)" in caplog.text
+    assert "Resolved 0/1 tailnet node(s)" in caplog.text
