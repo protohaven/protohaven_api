@@ -418,6 +418,25 @@ def test_gen_instructor_wiki_changes_digest(mocker, cli):
     assert "Summary of 2 message(s)" in got[2]["body"]
     assert "wiki changes digest for the last 14 days" in got[2]["body"]
     assert "Alice Anderson: alice@example.com, @alice_discord" in got[2]["body"]
+    summary_body = got[2]["body"]
+    assert (
+        "Wiki changes over the last 14 days: 2 page(s) changed, 1 revision(s), "
+        "2 approval(s)" in summary_body
+    )
+    assert (
+        "Tool tutorial: 3D Printer Tutorial - "
+        "https://wiki.protohaven.org/books/tool-guides/page/3d-printer "
+        "(0 revision(s), 1 approval(s))" in summary_body
+    )
+    assert (
+        "Clearance documentation: Laser 1 - "
+        "https://wiki.protohaven.org/books/clearances/page/laser-1 "
+        "(1 revision(s), 1 approval(s))" in summary_body
+    )
+    assert (
+        "Overall approval levels: 1 of 3 page(s) fully approved (33%); "
+        "2 awaiting approval" in summary_body
+    )
     assert got[0]["subject"] == (
         "Wiki documentation changes for your classes (last 14 days)"
     )
@@ -453,6 +472,69 @@ def test_gen_instructor_wiki_changes_digest_filter(mocker, cli):
     assert len(got) == 3
     assert got[0]["target"] == "alice@example.com"
     assert got[2]["target"] == "#docs-automation"
+
+
+def test_summarize_wiki_changes():
+    """Wiki changes are summarized at a high level, sorted by page name"""
+    got = w.summarize_wiki_changes(CHANGES)
+
+    assert got["num_pages"] == 2
+    assert got["num_revisions"] == 1
+    assert got["num_approvals"] == 2
+    assert [p["name"] for p in got["pages"]] == [
+        "3D Printer Tutorial",
+        "Laser 1",
+    ]
+    assert got["pages"][0]["label"] == "Tool tutorial"
+    assert got["pages"][0]["url"].endswith("/3d-printer")
+    assert got["pages"][1]["label"] == "Clearance documentation"
+    assert got["pages"][1]["revisions"] == 1
+
+
+def test_summarize_approval_levels_dedupes_pages():
+    """Overall approval levels count each page once, across tool codes/kinds"""
+    shared = wiki_doc_state("https://wiki/shared", approved=1, latest=1)
+    report = {
+        "LS1": {
+            "clearance": [shared],
+            "tool_tutorial": [
+                wiki_doc_state(
+                    "https://wiki/pending",
+                    approved=None,
+                    latest=2,
+                    approvals={"2": [1]},
+                )
+            ],
+        },
+        "LS2": {
+            "clearance": [shared],
+            "tool_tutorial": [
+                wiki_doc_state("https://wiki/all", approved="all", latest=4),
+                wiki_doc_state("https://wiki/unenrolled", approved=None, thresh=0),
+            ],
+        },
+    }
+
+    got = w.summarize_approval_levels(report)
+
+    assert got == {
+        "total": 4,
+        "approved": 2,
+        "pending": 1,
+        "not_enrolled": 1,
+        "percent_approved": 50,
+    }
+
+
+def test_summarize_approval_levels_empty():
+    """An empty report yields zero counts without dividing by zero"""
+    assert w.summarize_approval_levels({}) == {
+        "total": 0,
+        "approved": 0,
+        "pending": 0,
+        "not_enrolled": 0,
+        "percent_approved": 0,
+    }
 
 
 def test_build_change_digest_groups_by_area_and_tool():
