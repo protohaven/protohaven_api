@@ -1,6 +1,7 @@
 """Commands for managing Protohaven's Headscale tailnet."""
 
 import datetime
+import json
 import logging
 from collections import defaultdict
 from typing import Any
@@ -16,6 +17,24 @@ log = logging.getLogger("cli.headscale")
 ACTIVE_MEMBERSHIP_STATUSES = {"active", "future"}
 # Notifications older than this are no longer relevant for dedupe decisions.
 DEDUPE_LOOKBACK_DAYS = 90
+# Keys that Headscale uses to hold a user's email address, in priority order.
+# `loginName` is what Headscale shows for a user (the email, else the name,
+# else the provider ID); `email` and `name` are the v0 user object fields.
+USER_EMAIL_KEYS = ("email", "loginName", "login_name", "name", "displayName")
+# Keys that identify a user for lookup in the users list.
+USER_ID_KEYS = ("id", "name", "loginName", "login_name")
+# Keys on a node that may reference its owner's user.
+NODE_OWNER_KEYS = (
+    "user",
+    "createdBy",
+    "created_by",
+    "userId",
+    "user_id",
+    "userID",
+    "createdByUserId",
+    "created_by_user_id",
+)
+NODE_EMAIL_KEYS = ("userEmail", "userName", "email", "loginName", "login_name")
 
 
 def _grace_days() -> int:
@@ -27,68 +46,162 @@ def _looks_like_email(value: Any) -> bool:
     return isinstance(value, str) and EMAIL_RE.match(value.strip().lower()) is not None
 
 
+def _short(value: Any, limit: int = 200) -> str:
+    """Render a value for a log line, truncating anything unwieldy."""
+    try:
+        rendered = json.dumps(value, default=str)
+    except (TypeError, ValueError):
+        rendered = str(value)
+    if len(rendered) > limit:
+        return rendered[: limit - 3] + "..."
+    return rendered
+
+
 def _email_from_user(user: dict[str, Any]) -> str | None:
     """Extract an email address from a Headscale user object, if present."""
-    for key in ("email", "name", "displayName", "loginName", "login_name"):
+    for key in USER_EMAIL_KEYS:
         value = user.get(key)
         if _looks_like_email(value):
             return str(value).strip().lower()
     return None
 
 
-def _email_from_ref(ref: Any, users: list[dict[str, Any]]) -> str | None:
-    """Resolve a Headscale user reference to an email address.
+def _ref_values(ref: dict[str, Any]) -> list[str]:
+    """Return the identifiers a user reference can be matched against."""
+    return [
+        str(ref[key])
+        for key in USER_ID_KEYS
+        if ref.get(key) not in (None, "") and not _looks_like_email(ref.get(key))
+    ]
 
-    ``ref`` may be an email address, a user ID/name, or a user object with an
-    email or an ID/name that appears in ``users``.
+
+def _email_or_identifiers(ref: Any) -> tuple[str | None, str, list[str]]:
+    """Return ``(email, how, identifiers)`` for a Headscale user reference.
+
+    ``email`` is set when the reference itself carries an email address.
+    Otherwise ``identifiers`` holds the IDs/names to look up in the users list,
+    and ``how`` explains why no email was found when there is nothing to look
+    up.
     """
     if isinstance(ref, dict):
         email = _email_from_user(ref)
         if email:
-            return email
-        values = [
-            str(ref[key])
-            for key in ("id", "name")
-            if ref.get(key) is not None and str(ref[key]) != ""
-        ]
-    elif ref is None:
-        return None
-    else:
-        if _looks_like_email(ref):
-            return str(ref).strip().lower()
-        values = [str(ref)] if str(ref) != "" else []
+            return email, "user object", []
+        values = _ref_values(ref)
+        return None, f"user object without an email or ID: {_short(ref)}", values
+    if ref is None or str(ref).strip() == "":
+        return None, "empty reference", []
+    if isinstance(ref, str) and _looks_like_email(ref):
+        return ref.strip().lower(), "email string", []
+    return None, "", [str(ref)]
 
+
+def _email_from_ref(ref: Any, users: list[dict[str, Any]]) -> tuple[str | None, str]:
+    """Resolve a Headscale user reference to an email address.
+
+    ``ref`` may be an email address, a user ID/name, or a user object with an
+    email or an ID/name that appears in ``users``.
+
+    Returns an ``(email, how)`` pair; ``how`` says which field (or users list
+    entry) the email came from, or why resolution failed, so callers can log
+    something actionable.
+    """
+    email, how, values = _email_or_identifiers(ref)
+    if email or not values:
+        return email, how
+
+    notes: list[str] = []
     for user in users:
-        if any(
-            str(user.get(key)) == value for key in ("id", "name") for value in values
-        ):
-            email = _email_from_user(user)
-            if email:
-                return email
-    return None
+        matched = [
+            key
+            for key in USER_ID_KEYS
+            if str(user.get(key)) in values and user.get(key) not in (None, "")
+        ]
+        if not matched:
+            continue
+        email = _email_from_user(user)
+        if email:
+            return email, f"users[] entry {user.get('id')} matched on {matched[0]}"
+        notes.append(
+            f"users[] entry {user.get('id')} (name={user.get('name')!r}, "
+            f"loginName={user.get('loginName')!r}) matched on {matched[0]} but "
+            "has no email"
+        )
+    if notes:
+        return None, "; ".join(notes)
+    return None, f"no users[] entry matches {values} ({len(users)} user(s) fetched)"
 
 
-def resolve_node_email(node: dict[str, Any], users: list[dict[str, Any]]) -> str | None:
+def _node_owner_refs(node: dict[str, Any]) -> list[tuple[str, Any]]:
+    """Return ``(field, value)`` pairs on a node that may identify its owner.
+
+    Headscale v0.30+ reports the owner as ``owner.user`` or ``owner.tags`` and
+    adds ``createdBy`` (the user whose key or login last registered the node),
+    which is the only way to attribute a tagged node to a person. Older
+    versions report a ``user`` object or name and nothing else.
+    """
+    refs: list[tuple[str, Any]] = []
+    owner = node.get("owner")
+    if isinstance(owner, dict) and owner.get("user") is not None:
+        refs.append(("owner.user", owner["user"]))
+    for key in NODE_OWNER_KEYS:
+        if node.get(key) not in (None, ""):
+            refs.append((key, node[key]))
+    for key in NODE_EMAIL_KEYS:
+        if node.get(key) not in (None, ""):
+            refs.append((key, node[key]))
+    return refs
+
+
+def resolve_node_email_detail(
+    node: dict[str, Any], users: list[dict[str, Any]]
+) -> tuple[str | None, str]:
     """Resolve a Headscale node to its owner's email address.
 
     Tailnet user names at Protohaven are email addresses, but newer Headscale
-    versions can also store the email on the user object referenced by a node.
+    versions expose the email on the user object a node references. Tagged
+    nodes have no owning user (``owner.tags``) or are attributed to the shared
+    ``tagged-devices`` user, which has no email; for those we fall back to
+    ``createdBy``, which Headscale keeps pointing at the user (or key maker)
+    that registered the node.
 
-    Tagged nodes are owned by the shared ``tagged-devices`` user, which has no
-    email; for those we fall back to the ``createdBy`` field, which Headscale
-    keeps pointing at the user (or key maker) that registered the node.
+    Returns an ``(email, how)`` pair; ``how`` explains where the email came
+    from or, when no email could be resolved, everything that was tried.
     """
-    for key in ("user", "createdBy", "created_by"):
-        email = _email_from_ref(node.get(key), users)
+    notes: list[str] = []
+    for field, ref in _node_owner_refs(node):
+        email, how = _email_from_ref(ref, users)
         if email:
-            return email
+            return email, f"{field}: {how}"
+        notes.append(f"{field} -> {how}")
 
-    # Be forgiving of API differences across Headscale versions.
-    for key in ("userName", "userEmail", "email"):
-        value = node.get(key)
-        if _looks_like_email(value):
-            return str(value).strip().lower()
-    return None
+    if notes:
+        return None, "; ".join(notes)
+    owner = node.get("owner")
+    if isinstance(owner, dict) and owner.get("tags"):
+        return None, (
+            f"node is owned by tags {_short(owner.get('tags'))} and reports no "
+            "createdBy user"
+        )
+    return None, (
+        "node has none of the expected owner fields "
+        f"({', '.join(NODE_OWNER_KEYS + NODE_EMAIL_KEYS)}); "
+        f"present keys: {_short(sorted(node.keys()))}"
+    )
+
+
+def resolve_node_email(node: dict[str, Any], users: list[dict[str, Any]]) -> str | None:
+    """Resolve a Headscale node to its owner's email address, if possible."""
+    email, _ = resolve_node_email_detail(node, users)
+    return email
+
+
+def _node_owner_summary(node: dict[str, Any]) -> str:
+    """Dump the owner-related fields of a node for diagnostic logs."""
+    keys = (
+        ("id", "name", "givenName", "owner", "tags") + NODE_OWNER_KEYS + NODE_EMAIL_KEYS
+    )
+    return _short({key: node[key] for key in keys if key in node}, limit=1000)
 
 
 def _account_is_active(account, now: datetime.datetime) -> bool:
@@ -220,8 +333,15 @@ def _due_warning_stage(
 
 
 def _node_label(node: dict[str, Any]) -> str:
-    name = node.get("givenName") or node.get("name") or node.get("id") or "unknown"
-    ips = node.get("ipAddresses") or []
+    name = (
+        node.get("givenName")
+        or node.get("name")
+        or node.get("hostname")
+        or node.get("fqdn")
+        or node.get("id")
+        or "unknown"
+    )
+    ips = node.get("ipAddresses") or node.get("addresses") or []
     if ips:
         return f"{name} ({', '.join(str(ip) for ip in ips)})"
     return f"{name} (id {node.get('id')})"
@@ -267,20 +387,43 @@ class Commands:  # pylint: disable=too-few-public-methods
         users = headscale.get_users()
         nodes = headscale.get_nodes()
         log.info(f"Fetched {len(users)} tailnet user(s) and {len(nodes)} node(s)")
+        log.debug(
+            "Tailnet users: %s",
+            _short(
+                [
+                    {
+                        "id": user.get("id"),
+                        "name": user.get("name"),
+                        "loginName": user.get("loginName"),
+                        "email": user.get("email"),
+                    }
+                    for user in users
+                ],
+                limit=4000,
+            ),
+        )
 
         # Resolve every node to an email, then group by email.
         by_email: dict[str, list[dict[str, Any]]] = defaultdict(list)
         unresolved = []
         for node in nodes:
-            email = resolve_node_email(node, users)
+            email, how = resolve_node_email_detail(node, users)
             if not email:
                 unresolved.append(node)
                 log.warning(
                     f"Could not resolve email for tailnet node "
-                    f"{_node_label(node)}; skipping"
+                    f"{_node_label(node)}; skipping. {how}. "
+                    f"Node owner fields: {_node_owner_summary(node)}. "
+                    f"Fetched {len(users)} tailnet user(s)"
                 )
                 continue
+            log.debug(f"Resolved tailnet node {_node_label(node)} to {email} via {how}")
             by_email[email].append(node)
+
+        log.info(
+            f"Resolved {len(nodes) - len(unresolved)}/{len(nodes)} tailnet "
+            f"node(s) to {len(by_email)} email(s); {len(unresolved)} unresolved"
+        )
 
         warned: list[dict[str, Any]] = []
         deletions_due: list[dict[str, Any]] = []

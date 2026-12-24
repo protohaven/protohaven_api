@@ -59,6 +59,13 @@ function mountScheduleWithData() {
 }
 
 describe('education lead schedule', () => {
+	it('shows session times in Eastern time', () => {
+		mountSchedule();
+
+		// Sessions always render in America/New_York, not the browser time zone.
+		cy.contains('1/5/2030, 6:00:00 PM - 9:00:00 PM').should('be.visible');
+	});
+
 	it('links the posted Eventbrite class in the success banner', () => {
 		mountSchedule();
 

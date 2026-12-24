@@ -19,6 +19,10 @@ def fixture_connector(mocker):
 
 def test_fetch_nocodb_backup(connector, tmp_path):
     """Bases and tables are discovered from the NocoDB schema and all dumped"""
+    connector.nocodb_workspaces_request.return_value = (
+        200,
+        {"list": [{"id": "ws1", "title": "Default Workspace"}]},
+    )
     connector.nocodb_bases_request.return_value = (
         200,
         {
@@ -76,6 +80,10 @@ def test_fetch_nocodb_backup(connector, tmp_path):
 
 def test_backup_base_disambiguates_duplicate_titles(connector, tmp_path):
     """Tables sharing a title in one base get distinct tar entries"""
+    connector.nocodb_workspaces_request.return_value = (
+        200,
+        {"list": [{"id": "ws1"}]},
+    )
     connector.nocodb_bases_request.return_value = (
         200,
         {"list": [{"id": "base1"}]},
@@ -104,6 +112,10 @@ def test_backup_base_disambiguates_duplicate_titles(connector, tmp_path):
 
 def test_fetch_nocodb_backup_disambiguates_duplicate_base_titles(connector, tmp_path):
     """Bases sharing a title get distinct directories in the tar"""
+    connector.nocodb_workspaces_request.return_value = (
+        200,
+        {"list": [{"id": "ws1"}]},
+    )
     connector.nocodb_bases_request.return_value = (
         200,
         {"list": [{"id": "b1", "title": "Same"}, {"id": "b2", "title": "Same"}]},
@@ -117,9 +129,46 @@ def test_fetch_nocodb_backup_disambiguates_duplicate_base_titles(connector, tmp_
         assert sorted(tar.getnames()) == ["same/_schema.json", "same_b2/_schema.json"]
 
 
+def test_fetch_nocodb_backup_raises_on_workspace_listing_error(connector, tmp_path):
+    """Failure to list workspaces aborts the backup instead of writing an empty tar"""
+    connector.nocodb_workspaces_request.return_value = (401, {"msg": "unauthorized"})
+
+    with pytest.raises(RuntimeError, match="workspace listing"):
+        n.fetch_nocodb_backup(str(tmp_path / "nocodb_backup.tar.gz"))
+
+
 def test_fetch_nocodb_backup_raises_on_base_listing_error(connector, tmp_path):
     """Failure to list bases aborts the backup instead of writing an empty tar"""
+    connector.nocodb_workspaces_request.return_value = (
+        200,
+        {"list": [{"id": "ws1"}]},
+    )
     connector.nocodb_bases_request.return_value = (401, {"msg": "unauthorized"})
 
     with pytest.raises(RuntimeError, match="base listing"):
         n.fetch_nocodb_backup(str(tmp_path / "nocodb_backup.tar.gz"))
+
+
+def test_fetch_nocodb_backup_collects_bases_across_workspaces(connector, tmp_path):
+    """Bases from every workspace are backed up"""
+    connector.nocodb_workspaces_request.return_value = (
+        200,
+        {"list": [{"id": "ws1"}, {"id": "ws2"}]},
+    )
+
+    def _bases(workspace_id):
+        return 200, {"list": [{"id": f"{workspace_id}_base", "title": workspace_id}]}
+
+    connector.nocodb_bases_request.side_effect = _bases
+    connector.nocodb_meta_request.return_value = (200, {"list": []})
+
+    dest = str(tmp_path / "nocodb_backup.tar.gz")
+    n.fetch_nocodb_backup(dest)
+
+    with tarfile.open(dest, "r:gz") as tar:
+        assert sorted(tar.getnames()) == [
+            "ws1/_schema.json",
+            "ws2/_schema.json",
+        ]
+    connector.nocodb_bases_request.assert_any_call("ws1")
+    connector.nocodb_bases_request.assert_any_call("ws2")

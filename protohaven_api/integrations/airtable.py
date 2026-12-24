@@ -261,12 +261,16 @@ class ScheduledClass:  # pylint: disable=too-many-instance-attributes
         form_keys = get_config("forms/instructor_log/keys")
         form_values = get_config("forms/instructor_log/values")
 
-        start_yyyy_mm_dd = self.start_time.strftime("%Y-%m-%d")
+        start = self.start_time
         result = f"{form_base}?usp=pp_url"
         result += (
             f"&{form_keys['instructor']}={urllib.parse.quote(self.instructor_name)}"
         )
-        result += f"&{form_keys['date']}={start_yyyy_mm_dd}"
+        # "Class Date" is a date question, which Google pre-fills (and accepts
+        # on submit) as separate year/month/day parameters
+        result += f"&{form_keys['date_year']}={start.year}"
+        result += f"&{form_keys['date_month']}={start.month}"
+        result += f"&{form_keys['date_day']}={start.day}"
         result += (
             f"&{form_keys['hours']}={self.form_fmt_hours(self.hours[session_idx])}"
         )
