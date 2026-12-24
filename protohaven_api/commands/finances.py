@@ -3,7 +3,6 @@
 import argparse
 import datetime
 import logging
-import re
 from collections import defaultdict
 from typing import Any, Dict, Generator
 
@@ -19,7 +18,11 @@ from protohaven_api.integrations import (  # pylint: disable=import-error
     sales,
 )
 from protohaven_api.integrations.comms import Msg
-from protohaven_api.integrations.models import Role
+from protohaven_api.integrations.models import (
+    Role,
+    amp_bracket_for_term,
+    amp_income_covers,
+)
 
 log = logging.getLogger("cli.finances")
 
@@ -165,19 +168,14 @@ class Commands:
         # if not details.get('income_proof'):
         #    results.append(f"Proof of income not provided for AMP membership")
         ms = acct.latest_membership(active_only=True)
-        term_type = re.search(r"(ELI|VLI|LI)", ms.term)
-        if term_type is not None:
-            ibr_match = {
-                "LI": "Low Income",
-                "VLI": "Very Low Income",
-                "ELI": "Extremely Low Income",
-            }.get(term_type[1])
-            if ibr_match not in acct.income_based_rate:
-                yield (
-                    f"Mismatch between Income based rate ({acct.income_based_rate}) "
-                    f"and membership type {term_type[1]}"
-                )
-                log.info(f"AMP mismatch: {acct.neon_id}")
+        if amp_bracket_for_term(ms.term) is not None and not amp_income_covers(
+            acct.income_based_rate, ms.term
+        ):
+            yield (
+                f"Mismatch between Income based rate ({acct.income_based_rate}) "
+                f"and membership type {ms.term}"
+            )
+            log.info(f"AMP mismatch: {acct.neon_id}")
 
     @command(
         arg(

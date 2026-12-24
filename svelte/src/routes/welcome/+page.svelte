@@ -76,6 +76,7 @@
 		wrong_time: boolean;
 		wrong_time_window: string;
 		status: string;
+		inactive_reason: string;
 	};
 
 	const state_titles = {
@@ -88,7 +89,10 @@
 	};
 
 	let state: string = 'splash';
-	$: page_title = `Sign-in Kiosk: ${(state_titles as Record<string, string>)[state] || 'Sign In'}`;
+	$: page_title =
+		state === 'membership_expired' && inactive_reason === 'amp_unverified'
+			? 'Sign-in Kiosk: Membership Pending Confirmation'
+			: `Sign-in Kiosk: ${(state_titles as Record<string, string>)[state] || 'Sign In'}`;
 	let name = 'member';
 	let email: string | null = null;
 	let person = 'member';
@@ -112,6 +116,8 @@
 	let wrong_time = false;
 	let wrong_time_acknowledged = false;
 	let wrong_time_window = '';
+	// Why an inactive membership isn't active; drives the message shown to the member
+	let inactive_reason = '';
 
 	let neon_ws: WebSocket | null = null;
 	let neon_ws_connected = false;
@@ -284,6 +290,7 @@
 		wrong_time = false;
 		wrong_time_acknowledged = false;
 		wrong_time_window = '';
+		inactive_reason = '';
 		referrer = '';
 		feedback = null;
 		state = 'splash';
@@ -342,6 +349,7 @@
 		member_agreement_signed = result.member_agreement_accepted;
 		wrong_time = person !== 'guest' && result.wrong_time && !wrong_time_acknowledged;
 		wrong_time_window = result.wrong_time_window || '';
+		inactive_reason = result.inactive_reason || '';
 		if (person !== 'guest' && result.status !== 'Active') {
 			// Expired membership takes priority in notification
 			state = 'membership_expired';
@@ -437,7 +445,7 @@
 				on_close={restart_flow}
 			/>
 		{:else if state == 'membership_expired'}
-			<MembershipExpired {name} on_close={restart_flow} />
+			<MembershipExpired {name} reason={inactive_reason} on_close={restart_flow} />
 		{:else if state == 'signin_ok'}
 			<SigninOk
 				{name}

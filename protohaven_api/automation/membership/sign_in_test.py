@@ -692,6 +692,7 @@ def test_as_member_notfound(mocker):
         "nfc_token_ids": [],
         "wrong_time": False,
         "wrong_time_window": "",
+        "inactive_reason": "",
     }
     m.assert_not_called()
 
@@ -1305,6 +1306,179 @@ def test_as_member_notify_board_and_staff(mocker, status):
         mocker.MagicMock(),
     )
     s.notify_async.assert_any_call(MatchStr("immediate followup with this member"))
+
+
+def _mock_inactive_member(mocker, **kwargs):
+    """Patch out the sign-in pipeline so only the member's status is exercised"""
+    mocker.patch.object(s, "_apply_async")
+    mocker.patch.object(s, "notify_async")
+    member = mocker.MagicMock(
+        neon_id="123",
+        company_id="other",
+        fname="First",
+        lname="Last",
+        email="member@example.com",
+        account_current_membership_status="Inactive",
+        account_automation_ran="",
+        roles=[],
+        clearances=[],
+        waiver_accepted=(None, None),
+        member_agreement_accepted=(None, None),
+        announcements_acknowledged=None,
+        notify_board_and_staff="",
+        nfc_token_ids=[],
+        event_discount_pct=mocker.MagicMock(return_value=0),
+    )
+    for key, value in kwargs.items():
+        setattr(member, key, value)
+    mocker.patch.object(
+        s, "get_member_and_activation_state", return_value=(member, False)
+    )
+    mocker.patch.object(s.airtable.cache, "announcements_after", return_value=[])
+    mocker.patch.object(s.airtable.cache, "violations_for", return_value=[])
+    mocker.patch.object(s.booked.cache, "get_next_24h_reservations", return_value=[])
+    mocker.patch.object(s, "handle_recommendations", return_value=[])
+    mocker.patch.object(s, "handle_waiver", return_value=True)
+    mocker.patch.object(s, "handle_member_agreement", return_value=True)
+    mocker.patch.object(s, "log_sign_in")
+    return member
+
+
+def test_as_member_expired_reason(mocker):
+    """Expired members are told they can renew themselves"""
+    _mock_inactive_member(mocker, membership_level="General Membership")
+    rep = s.as_member(
+        {"person": "member", "waiver_ack": True, "email": "member@example.com"},
+        mocker.MagicMock(),
+    )
+    assert rep["status"] == "Inactive"
+    assert rep["inactive_reason"] == s.INACTIVE_REASON_MEMBERSHIP_INACTIVE
+
+
+def test_as_member_amp_unverified_reason(mocker):
+    """Unverified AMP members are directed to the membership coordinator"""
+    _mock_inactive_member(
+        mocker,
+        account_current_membership_status="Future",
+        account_automation_ran="deferred",
+        membership_level="General Membership - AMP",
+        income_based_rate=None,
+    )
+    rep = s.as_member(
+        {"person": "member", "waiver_ack": True, "email": "member@example.com"},
+        mocker.MagicMock(),
+    )
+    assert rep["status"] == "Future"
+    assert rep["inactive_reason"] == s.INACTIVE_REASON_AMP_UNVERIFIED
+
+
+def test_as_member_active_has_no_inactive_reason(mocker):
+    """Active members get no inactive reason"""
+    _mock_inactive_member(
+        mocker,
+        account_current_membership_status="Active",
+        membership_level="General Membership",
+    )
+    rep = s.as_member(
+        {"person": "member", "waiver_ack": True, "email": "member@example.com"},
+        mocker.MagicMock(),
+    )
+    assert rep["status"] == "Active"
+    assert rep["inactive_reason"] == ""
+
+
+def _amp_member(mocker, term, income_based_rate, level="General Membership - AMP"):
+    """Build a mock AMP member account with the given membership term"""
+    return mocker.MagicMock(
+        neon_id=1,
+        membership_level=level,
+        income_based_rate=income_based_rate,
+        membership_term=term,
+        latest_membership=lambda successful_only: mocker.MagicMock(term=term),
+    )
+
+
+@pytest.mark.parametrize(
+    "term,rate,verified",
+    [
+        ("ELI", None, False),
+        ("ELI", "Extremely Low Income - 70%", True),
+        # Verified income must meet or exceed the bracket the term grants
+        ("ELI", "Very Low Income - 50%", False),
+        ("ELI", "Low Income - 20%", False),
+        ("VLI", "Very Low Income - 50%", True),
+        ("VLI", "Extremely Low Income - 70%", True),
+        ("VLI", "Low Income - 20%", False),
+        ("LI", "Low Income - 20%", True),
+        ("LI", "Very Low Income - 50%", True),
+        # A term without a bracket can only be checked for a filled-in rate
+        ("", "Low Income - 20%", True),
+    ],
+)
+def test_amp_income_verified(mocker, term, rate, verified):
+    """AMP income is only verified when it covers the membership's bracket"""
+    assert s.amp_income_verified(_amp_member(mocker, term, rate)) is verified
+
+
+def test_get_inactive_reason(mocker):
+    """Inactive AMP accounts without a verified income are called out separately"""
+    assert (
+        s.get_inactive_reason(_amp_member(mocker, "ELI", None))
+        == s.INACTIVE_REASON_AMP_UNVERIFIED
+    )
+    assert (
+        s.get_inactive_reason(_amp_member(mocker, "ELI", "Very Low Income - 50%"))
+        == s.INACTIVE_REASON_AMP_UNVERIFIED
+    )
+    assert (
+        s.get_inactive_reason(_amp_member(mocker, "ELI", "Extremely Low Income - 70%"))
+        == s.INACTIVE_REASON_MEMBERSHIP_INACTIVE
+    )
+    assert (
+        s.get_inactive_reason(
+            _amp_member(mocker, "ELI", None, level="General Membership")
+        )
+        == s.INACTIVE_REASON_MEMBERSHIP_INACTIVE
+    )
+
+
+def test_get_member_deferred_amp_rate_below_term(mocker):
+    """A rate that doesn't cover the membership's bracket needs staff followup"""
+    email = "a@b.com"
+    mock_notify_async = mocker.patch.object(s, "notify_async")
+    mocker.patch.object(
+        s.neon,
+        "cache",
+        {
+            email: {
+                "1": mocker.MagicMock(
+                    neon_id="1",
+                    account_automation_ran="deferred_do_something",
+                    account_current_membership_status="Future",
+                    membership_level="General Membership - AMP",
+                    membership_term="ELI",
+                    income_based_rate="Very Low Income - 50%",
+                    latest_membership=lambda successful_only: mocker.MagicMock(
+                        term="ELI"
+                    ),
+                ),
+            }
+        },
+    )
+
+    member, is_deferred = s.get_member_and_activation_state(email)
+
+    assert member is not None
+    assert not is_deferred
+    mock_notify_async.assert_called_with(MatchStr("@Staff: please meet"))
+    mock_notify_async.assert_called_with(MatchStr("Very Low Income - 50%"))
+
+
+def test_get_inactive_reason_membership_level_error(mocker):
+    """An unreadable membership level falls back to the generic reason"""
+    broken = mocker.MagicMock(neon_id=4)
+    type(broken).membership_level = mocker.PropertyMock(side_effect=RuntimeError)
+    assert s.get_inactive_reason(broken) == s.INACTIVE_REASON_MEMBERSHIP_INACTIVE
 
 
 def test_get_member_and_activation_state_prefers_neon_id(mocker):

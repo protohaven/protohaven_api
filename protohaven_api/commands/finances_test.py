@@ -242,6 +242,49 @@ def test_validate_membership_amp_ok(mocker):
     assert not got
 
 
+def test_validate_membership_amp_rate_below_term(mocker):
+    """AMP billed deeper than the verified income bracket fails validation"""
+    mem = mocker.Mock(
+        fee=1, term="ELI", level="AMP General", start_date=d(0), end_date=d(5)
+    )
+    got = list(
+        f.Commands()._validate_membership_singleton(
+            mocker.MagicMock(
+                income_based_rate="Very Low Income - 50%",
+                memberships=lambda active_only: [mem],
+                latest_membership=lambda active_only: mem,
+            ),
+            0,
+            0,
+            d(0),
+        )
+    )
+    assert got == [
+        "Mismatch between Income based rate (Very Low Income - 50%) "
+        "and membership type ELI"
+    ]
+
+
+def test_validate_membership_amp_deeper_rate_ok(mocker):
+    """A verified income deeper than the membership's bracket is fine"""
+    mem = mocker.Mock(
+        fee=1, term="LI", level="AMP General", start_date=d(0), end_date=d(5)
+    )
+    got = list(
+        f.Commands()._validate_membership_singleton(
+            mocker.MagicMock(
+                income_based_rate="Extremely Low Income - 70%",
+                memberships=lambda active_only: [mem],
+                latest_membership=lambda active_only: mem,
+            ),
+            0,
+            0,
+            d(0),
+        )
+    )
+    assert not got
+
+
 def test_validate_multi_membership_bad(mocker):
     """All memberships should have an end date"""
     mem = mocker.MagicMock(
