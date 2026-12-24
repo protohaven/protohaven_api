@@ -251,7 +251,9 @@ def test_build_form_data(cfg, mocker):
     assert got == {
         "email": "jane@example.com",
         "instructor": "Jane Doe",
-        "date": "2025-01-05",
+        "date_year": "2025",
+        "date_month": "1",
+        "date_day": "5",
         "hours": "3",
         "class_name": "Woodworking Basics",
         "session_type": "Nope, just a single session class",
@@ -289,6 +291,7 @@ def test_build_form_data_defaults(cfg, mocker):
     [
         ({"class_name": ""}, "Class name is required"),
         ({"date": "01/05/2025"}, "YYYY-MM-DD"),
+        ({"date": "2025-13-40"}, "not a real date"),
         ({"hours": "three"}, "must be a number"),
         ({"hours": 2.7}, "must be in half-hour steps"),
         ({"hours": 9}, "must be in half-hour steps"),
@@ -406,6 +409,17 @@ def test_submit_log_error(cfg, mocker):
         il.forms, "submit_google_form", return_value=mocker.MagicMock(status_code=500)
     )
     with pytest.raises(RuntimeError, match="HTTP 500"):
+        il.submit_log(_data(), "Jane Doe", "jane@example.com")
+
+
+def test_submit_log_error_reports_google_message(cfg, mocker):
+    """Google's own explanation of a rejected submission is surfaced"""
+    mocker.patch.object(il, "lookup_student", return_value={"found": True})
+    rep = mocker.MagicMock(
+        status_code=400, text="<html>\n  Your response couldn't be saved.\n</html>"
+    )
+    mocker.patch.object(il.forms, "submit_google_form", return_value=rep)
+    with pytest.raises(RuntimeError, match="HTTP 400.*Your response couldn't be saved"):
         il.submit_log(_data(), "Jane Doe", "jane@example.com")
 
 

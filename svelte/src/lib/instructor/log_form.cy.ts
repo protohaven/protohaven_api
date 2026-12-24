@@ -564,6 +564,34 @@ describe('instructor log form', () => {
 		cy.get('[data-testid="tool-LS"]').should('have.class', 'class-tool');
 	});
 
+	it('keeps class-granted clearances aligned with the rest of the list', () => {
+		mountLogForm();
+		cy.wait('@logForm');
+
+		cy.get('select#log-class').select('rec1');
+		cy.wait('@attendees');
+
+		// TWD is granted by the class (highlighted), MWD is not; their checkbox
+		// and label must sit at the same horizontal offsets.
+		cy.get('[data-testid="tool-TWD"]').should('have.class', 'class-tool');
+		cy.get('[data-testid="tool-MWD"]').should('not.have.class', 'class-tool');
+
+		const offsets = (row: Element) => {
+			const checkbox = row.querySelector('input[type="checkbox"]') as Element;
+			const label = row.querySelector('.form-check-label') as Element;
+			return {
+				checkbox: Math.round(checkbox.getBoundingClientRect().left),
+				label: Math.round(label.getBoundingClientRect().left)
+			};
+		};
+
+		cy.get('[data-testid="tool-TWD"]').then(($class_row) => {
+			cy.get('[data-testid="tool-MWD"]').then(($plain_row) => {
+				expect(offsets($class_row[0])).to.deep.equal(offsets($plain_row[0]));
+			});
+		});
+	});
+
 	it('separates the form into visually distinct sections', () => {
 		mountLogForm();
 		cy.wait('@logForm');

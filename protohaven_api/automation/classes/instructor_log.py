@@ -13,6 +13,7 @@ table instead, so Education Leads can add or rename clearances without a code
 change.
 """
 
+import datetime
 import logging
 import re
 from typing import Any
@@ -252,6 +253,10 @@ def _class_fields(data: dict[str, Any], values: dict[str, str]) -> dict:
     date = _req_str(data, "date", "Class date")[0:10]
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
         raise InvalidSubmission("Class date must be formatted YYYY-MM-DD")
+    try:
+        parsed_date = datetime.date.fromisoformat(date)
+    except ValueError as exc:
+        raise InvalidSubmission(f"Class date is not a real date: {date}") from exc
 
     session_type = (
         str(data.get("session_type") or "").strip() or values["single_session"]
@@ -260,7 +265,12 @@ def _class_fields(data: dict[str, Any], values: dict[str, str]) -> dict:
         raise InvalidSubmission(f"Unknown session type: {session_type}")
     return {
         "class_name": class_name,
-        "date": date,
+        # The form's "Class Date" is a date question: Google Forms expects its
+        # year, month and day as separate params, and rejects the submission
+        # outright if the (required) date is left blank.
+        "date_year": str(parsed_date.year),
+        "date_month": str(parsed_date.month),
+        "date_day": str(parsed_date.day),
         "hours": _hours_value(data),
         "session_type": session_type,
     }
@@ -362,7 +372,9 @@ def submit_log(
         "instructor_log", form_data, extra_params={"pageHistory": _PAGE_HISTORY}
     )
     if getattr(rep, "status_code", 200) >= 400:
+        detail = " ".join(str(getattr(rep, "text", "") or "").split())[:200]
         raise RuntimeError(
             f"Google Form rejected the submission (HTTP {rep.status_code})"
+            + (f": {detail}" if detail else "")
         )
     return {"success": True, "warnings": warnings}

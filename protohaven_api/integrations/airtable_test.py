@@ -618,7 +618,9 @@ def test_prefill_form(mocker):
             "forms/instructor_log/base_url": "https://forms.example/log",
             "forms/instructor_log/keys": {
                 "instructor": "instr",
-                "date": "date",
+                "date_year": "date_y",
+                "date_month": "date_m",
+                "date_day": "date_d",
                 "hours": "hours",
                 "class_name": "class",
                 "volunteer": "vol",
@@ -635,7 +637,9 @@ def test_prefill_form(mocker):
     )
     got = sc.prefill_form(["a@example.com"])
     assert "instr=Jane%20Doe" in got
-    assert "date=" + d(6).strftime("%Y-%m-%d") in got
+    assert f"date_y={d(6).year}" in got
+    assert f"date_m={d(6).month}" in got
+    assert f"date_d={d(6).day}" in got
     assert "hours=3" in got
     assert "vol=Y" in got
     assert "tc=Welding%20-%20SBL%3A%20Soldering" in got
@@ -711,7 +715,9 @@ def test_prefill_form_without_form_options(mocker):
             "forms/instructor_log/base_url": "https://forms.example/log",
             "forms/instructor_log/keys": {
                 "instructor": "instr",
-                "date": "date",
+                "date_year": "date_y",
+                "date_month": "date_m",
+                "date_day": "date_d",
                 "hours": "hours",
                 "class_name": "class",
                 "volunteer": "vol",

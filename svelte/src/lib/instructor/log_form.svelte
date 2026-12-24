@@ -575,11 +575,11 @@
 	function draft_has_content(d: LogFormDraft): boolean {
 		return Boolean(
 			d.class_id ||
-				d.class_name ||
-				d.students.length ||
-				d.selected_tools.length ||
-				d.comments ||
-				Object.values(d.feedback || {}).some((v) => v)
+			d.class_name ||
+			d.students.length ||
+			d.selected_tools.length ||
+			d.comments ||
+			Object.values(d.feedback || {}).some((v) => v)
 		);
 	}
 
@@ -1306,10 +1306,20 @@
 	}
 
 	/* Clearances the selected class is scheduled to grant. This is tied to the
-	   class, not the checkbox, so it stays visible if one is un-checked. */
+	   class, not the checkbox, so it stays visible if one is un-checked. The
+	   highlight is painted by a pseudo-element that bleeds into the list's
+	   padding, so the checkbox and label keep exactly the same alignment as
+	   every other clearance row. */
 	.form-check.class-tool {
-		margin-left: -0.75rem;
-		padding-left: 0.75rem;
+		position: relative;
+		isolation: isolate;
+	}
+
+	.form-check.class-tool::before {
+		content: '';
+		position: absolute;
+		inset: 0 -0.75rem;
+		z-index: -1;
 		border-left: 3px solid var(--bs-primary, #0d6efd);
 		background: var(--bs-primary-bg-subtle, #cfe2ff);
 	}
@@ -1328,12 +1338,5 @@
 		line-height: 1.4;
 		text-transform: uppercase;
 		letter-spacing: 0.03em;
-	}
-
-	/* The marker sits inside the scrollbox, so align it with the label text */
-	.form-check.class-tool {
-		display: flex;
-		align-items: baseline;
-		gap: 0.25rem;
 	}
 </style>
