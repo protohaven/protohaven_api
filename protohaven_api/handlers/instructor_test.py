@@ -443,13 +443,16 @@ def test_instructor_submissions(mocker, inst_client):
     mock_submissions = [
         {
             "Timestamp": now,
-            "Email Address": "foo@bar.com",
+            # Newer submissions store the instructor email here
+            "Instructor Email": "foo@bar.com",
+            "Email Address": "",
             "Neon Event ID (please ignore)": "EVENT123",
             "Class Name": "Woodworking 101",
             "Students Passed": "3",
         },
         {
             "Timestamp": now + datetime.timedelta(hours=1),
+            # Historical submissions only have the legacy column
             "Email Address": "foo@bar.com",
             "Neon Event ID (please ignore)": "EVENT456",
             "Class Name": "Metalworking 101",
@@ -457,20 +460,22 @@ def test_instructor_submissions(mocker, inst_client):
         },
         {
             "Timestamp": now + datetime.timedelta(hours=2),
-            "Email Address": "foo@bar.com",
+            "Instructor Email": "foo@bar.com",
             "Neon Event ID (please ignore)": "EVENT123",  # Same event, different submission
             "Class Name": "Woodworking 101 - Advanced",
             "Students Passed": "2",
         },
         {
             "Timestamp": now + datetime.timedelta(hours=3),
-            "Email Address": "other@bar.com",  # Different instructor
+            "Instructor Email": "other@bar.com",  # Different instructor
             "Neon Event ID (please ignore)": "EVENT789",
             "Class Name": "Ceramics 101",
             "Students Passed": "2",
         },
         {
             "Timestamp": now + datetime.timedelta(hours=4),
+            # Empty new column falls back to the legacy one
+            "Instructor Email": "",
             "Email Address": "foo@bar.com",
             # Missing Neon Event ID
             "Class Name": "3D Printing 101",
@@ -527,6 +532,22 @@ def test_instructor_submissions(mocker, inst_client):
     assert isinstance(data["EVENT789"][0], str)
 
 
+def test_sub_email_prefers_new_column_falls_back_to_legacy():
+    """Instructor email comes from the new column, or the legacy one if empty"""
+    assert (
+        instructor._sub_email(
+            {"Instructor Email": " New@Bar.com ", "Email Address": "old@bar.com"}
+        )
+        == "new@bar.com"
+    )
+    assert (
+        instructor._sub_email({"Instructor Email": "", "Email Address": "Old@Bar.com"})
+        == "old@bar.com"
+    )
+    assert instructor._sub_email({"Email Address": "old@bar.com"}) == "old@bar.com"
+    assert instructor._sub_email({}) == ""
+
+
 def test_instructor_logged_hours(mocker, inst_client):
     """Test the instructor logged hours handler"""
     mock_sheets = mocker.patch.object(instructor, "sheets")
@@ -544,6 +565,7 @@ def test_instructor_logged_hours(mocker, inst_client):
         },
         {
             "Timestamp": now,
+            # Historical row: email only in the legacy column
             "Email Address": "foo@bar.com",
             "Class Name (Please type out full name of class)": "Woodworking 101",
             "Class Date": "2025-01-02",
@@ -556,7 +578,9 @@ def test_instructor_logged_hours(mocker, inst_client):
         },
         {
             "Timestamp": now + datetime.timedelta(hours=1),
-            "Email Address": "foo@bar.com",
+            # Newer row: email in the "Instructor Email" column
+            "Instructor Email": "foo@bar.com",
+            "Email Address": "",
             "Class Name": "Metalworking 101",
             "Class Date": "2025-01-03",
             "Scheduled Class Hours": "4",
@@ -567,7 +591,8 @@ def test_instructor_logged_hours(mocker, inst_client):
         },
         {
             "Timestamp": now + datetime.timedelta(hours=2),
-            "Email Address": "other@bar.com",
+            # Another instructor, identified by the new column
+            "Instructor Email": "other@bar.com",
             "Class Name (Please type out full name of class)": "Ceramics 101",
             "Scheduled Class Hours": "2",
             instructor.TOOLS_HDR: "Kiln",

@@ -16,6 +16,7 @@ def test_get_sheet_range_headers():
     assert headers[0] == "Timestamp"
     assert headers[1] == "Email Address"
     assert "Neon Event ID (please ignore)" in headers
+    assert "Instructor Email" in headers
 
 
 def test_get_sheet_range_rows(mocker):

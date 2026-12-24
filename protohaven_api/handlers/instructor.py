@@ -1278,16 +1278,26 @@ def _sub_value(sub: dict, *keys: str) -> Any:
     return ""
 
 
+# The instructor log Google Form used to collect the instructor's email with
+# Google's built-in email question, which is stored in the response sheet under
+# "Email Address". It's now a regular question titled "Instructor Email", so
+# newer rows have that column instead; older rows only have the former.
+INSTRUCTOR_EMAIL_HDRS = ("Instructor Email", "Email Address")
+
+
+def _sub_email(sub: dict) -> str:
+    """Instructor email on a log submission row, falling back to the legacy
+    Email Address column when the new column is empty."""
+    return str(_sub_value(sub, *INSTRUCTOR_EMAIL_HDRS)).strip().lower()
+
+
 def _submissions_by_event(email: str, from_row: int = 1300) -> dict[str, list[Any]]:
     """Return instructor log submissions for `email`, keyed by Neon event ID."""
     email = email.strip().lower()
     log.info(f"Lookup submissions with instructor email {email}")
     result: dict[str, list[Any]] = {}
     for sub in sheets.get_instructor_submissions_raw(from_row=from_row):
-        if "Email Address" not in sub:
-            continue
-        sub_email = sub["Email Address"].strip().lower()
-        if sub_email != email:
+        if _sub_email(sub) != email:
             continue
         if (
             "Neon Event ID (please ignore)" not in sub
@@ -1330,10 +1340,7 @@ def instructor_logged_hours():
     cutoff = tznow() - relativedelta(months=6)
     logs: list[dict[str, Any]] = []
     for sub in sheets.get_instructor_submissions_raw(from_row=2):
-        if "Email Address" not in sub:
-            continue
-        sub_email = sub["Email Address"].strip().lower()
-        if sub_email != email:
+        if _sub_email(sub) != email:
             continue
         timestamp = sub.get("Timestamp")
         if timestamp is None or timestamp < cutoff:
