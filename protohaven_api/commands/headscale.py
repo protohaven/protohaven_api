@@ -29,7 +29,7 @@ def _looks_like_email(value: Any) -> bool:
 
 def _email_from_user(user: dict[str, Any]) -> str | None:
     """Extract an email address from a Headscale user object, if present."""
-    for key in ("email", "name", "displayName"):
+    for key in ("email", "name", "displayName", "loginName", "login_name"):
         value = user.get(key)
         if _looks_like_email(value):
             return str(value).strip().lower()

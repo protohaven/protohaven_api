@@ -94,6 +94,25 @@ def test_resolve_node_email_falls_back_to_created_by_email():
     assert C.resolve_node_email(node, []) == "maker@example.com"
 
 
+def test_resolve_node_email_from_created_by_login_name():
+    node = {
+        "id": "123",
+        "user": {"id": "0", "name": "tagged-devices"},
+        "createdBy": {"id": "1", "loginName": "foo@bar.com"},
+    }
+    assert C.resolve_node_email(node, []) == "foo@bar.com"
+    users = [
+        {"id": "0", "name": "tagged-devices"},
+        {"id": "1", "name": "foo@bar.com", "email": "foo@bar.com"},
+    ]
+    assert C.resolve_node_email(node, users) == "foo@bar.com"
+
+
+def test_resolve_node_email_from_user_login_name():
+    node = {"user": {"id": "1", "loginName": "User@Example.com"}}
+    assert C.resolve_node_email(node, []) == "user@example.com"
+
+
 def test_resolve_node_email_prefers_user_over_created_by():
     node = {"user": "User@Example.com", "createdBy": "maker@example.com"}
     assert C.resolve_node_email(node, []) == "user@example.com"
