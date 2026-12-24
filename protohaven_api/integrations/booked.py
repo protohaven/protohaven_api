@@ -18,6 +18,7 @@ log = logging.getLogger("booked")
 # https://github.com/protohaven/systems-integration/blob/main/airtable-automations/UpdateBookedStatus.js
 STATUS_UNAVAILABLE = 2
 STATUS_AVAILABLE = 1
+STATUS_HIDDEN = 3
 
 
 ResourceID = int
@@ -231,10 +232,42 @@ def stage_custom_attributes(resource, **kwargs):
     return resource, changed
 
 
+STATUS_LABELS = {
+    str(STATUS_AVAILABLE): "AVAILABLE",
+    str(STATUS_UNAVAILABLE): "NOT_AVAILABLE",
+    str(STATUS_HIDDEN): "HIDDEN",
+}
+
+
+def _norm_status(v):
+    """Normalize a Booked status value to its canonical string form. The API
+    returns numeric fields as strings (e.g. `"1"`) but we stage them as ints,
+    so both representations must map to the same status."""
+    try:
+        return str(int(v))
+    except (TypeError, ValueError):
+        return str(v)
+
+
 def _fmt_update(k, v):
+    """Human-readable representation of a staged field change, for summaries.
+
+    Booked returns numeric fields as strings (e.g. `statusId: "1"`) while we
+    stage them as ints, so values must be normalized before being compared
+    against `STATUS_*` constants or the transition is reported incorrectly
+    (e.g. `NOT_AVAILABLE->NOT_AVAILABLE` instead of `AVAILABLE->NOT_AVAILABLE`).
+    """
     if k != "statusId":
         return v
-    return "AVAILABLE" if v == STATUS_AVAILABLE else "NOT_AVAILABLE"
+    return STATUS_LABELS.get(_norm_status(v), f"UNKNOWN({v})")
+
+
+def _same_value(k, existing, staged):
+    """Whether a value fetched from Booked already matches the value we'd
+    stage. Type-insensitive, as Booked returns numeric fields as strings."""
+    if k == "statusId":
+        return _norm_status(existing) == _norm_status(staged)
+    return str(existing) == str(staged)
 
 
 def stage_tool_update(r, custom_attributes, reservable=True, **kwargs):
@@ -251,7 +284,7 @@ def stage_tool_update(r, custom_attributes, reservable=True, **kwargs):
             f"Changed custom attributes: {changed_attrs} -> {custom_attributes}"
         )
     for k, v in kwargs.items():
-        if str(r.get(k)) != str(v):
+        if not _same_value(k, r.get(k), v):
             changes.append(f"{k} ({_fmt_update(k,r.get(k))}->{_fmt_update(k,v)})")
             log.warning(changes[-1])
             r[k] = v
