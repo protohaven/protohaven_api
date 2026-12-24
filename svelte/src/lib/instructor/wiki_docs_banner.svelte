@@ -69,6 +69,10 @@
 					some documentation for clearances you teach needs attention.
 				{/if}
 			</span>
+			<p class="wiki-docs-cta">
+				Consider discussing this on the #instructors channel of Discord, reviewing unapproved pages,
+				and marking approvals when they're sufficient for members to use.
+			</p>
 			{#if issues.length}
 				<details class="wiki-docs-details">
 					<summary>Show {issues.length} wiki {issues.length === 1 ? 'doc' : 'docs'}</summary>
@@ -108,17 +112,30 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.5rem 1rem;
-		border: 1px solid var(--bs-primary-border-subtle, #b6d4fe);
+		/* A neutral card: the site's links are light cyan ($primary), which
+		   disappears against the matching primary-subtle tint. */
+		border: 1px solid var(--bs-border-color, #dee2e6);
+		border-left: 4px solid var(--bs-primary, #68c8e1);
 		border-radius: 0.375rem;
-		background-color: var(--bs-primary-bg-subtle, #cfe2ff);
+		background-color: var(--bs-body-bg, #fff);
 		color: var(--bs-body-color, #212529);
 		font-size: 0.9em;
 		padding: 0.5rem 0.75rem;
 		margin: 0.75rem 0 0.25rem 0;
 	}
 
+	/* Dark counterpart of $primary so text stays legible on the white card. */
+	.wiki-docs-callout a:not(.wiki-docs-link) {
+		color: var(--bs-primary-text-emphasis, #25505a);
+		text-decoration: underline;
+	}
+
 	.wiki-docs-message {
 		flex: 1 1 20rem;
+	}
+
+	.wiki-docs-cta {
+		margin: 0.25rem 0 0 0;
 	}
 
 	.wiki-docs-details {
@@ -135,6 +152,14 @@
 	}
 
 	.wiki-docs-link {
+		--bs-btn-color: var(--bs-primary-text-emphasis, #25505a);
+		--bs-btn-border-color: var(--bs-primary-text-emphasis, #25505a);
+		--bs-btn-hover-color: #fff;
+		--bs-btn-hover-bg: var(--bs-primary-text-emphasis, #25505a);
+		--bs-btn-hover-border-color: var(--bs-primary-text-emphasis, #25505a);
+		--bs-btn-active-color: #fff;
+		--bs-btn-active-bg: var(--bs-primary-text-emphasis, #25505a);
+		--bs-btn-active-border-color: var(--bs-primary-text-emphasis, #25505a);
 		white-space: nowrap;
 	}
 </style>
