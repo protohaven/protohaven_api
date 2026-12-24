@@ -29,10 +29,42 @@ def _looks_like_email(value: Any) -> bool:
 
 def _email_from_user(user: dict[str, Any]) -> str | None:
     """Extract an email address from a Headscale user object, if present."""
-    for key in ("email", "name", "displayName"):
+    for key in ("email", "name", "displayName", "loginName", "login_name"):
         value = user.get(key)
         if _looks_like_email(value):
             return str(value).strip().lower()
+    return None
+
+
+def _email_from_ref(ref: Any, users: list[dict[str, Any]]) -> str | None:
+    """Resolve a Headscale user reference to an email address.
+
+    ``ref`` may be an email address, a user ID/name, or a user object with an
+    email or an ID/name that appears in ``users``.
+    """
+    if isinstance(ref, dict):
+        email = _email_from_user(ref)
+        if email:
+            return email
+        values = [
+            str(ref[key])
+            for key in ("id", "name")
+            if ref.get(key) is not None and str(ref[key]) != ""
+        ]
+    elif ref is None:
+        return None
+    else:
+        if _looks_like_email(ref):
+            return str(ref).strip().lower()
+        values = [str(ref)] if str(ref) != "" else []
+
+    for user in users:
+        if any(
+            str(user.get(key)) == value for key in ("id", "name") for value in values
+        ):
+            email = _email_from_user(user)
+            if email:
+                return email
     return None
 
 
@@ -41,23 +73,15 @@ def resolve_node_email(node: dict[str, Any], users: list[dict[str, Any]]) -> str
 
     Tailnet user names at Protohaven are email addresses, but newer Headscale
     versions can also store the email on the user object referenced by a node.
+
+    Tagged nodes are owned by the shared ``tagged-devices`` user, which has no
+    email; for those we fall back to the ``createdBy`` field, which Headscale
+    keeps pointing at the user (or key maker) that registered the node.
     """
-    user_ref = node.get("user")
-    if isinstance(user_ref, dict):
-        email = _email_from_user(user_ref)
+    for key in ("user", "createdBy", "created_by"):
+        email = _email_from_ref(node.get(key), users)
         if email:
             return email
-        ref = str(user_ref.get("id") or user_ref.get("name") or "")
-    else:
-        ref = str(user_ref or "")
-        if _looks_like_email(ref):
-            return ref.strip().lower()
-
-    for user in users:
-        if str(user.get("id")) == ref or str(user.get("name")) == ref:
-            email = _email_from_user(user)
-            if email:
-                return email
 
     # Be forgiving of API differences across Headscale versions.
     for key in ("userName", "userEmail", "email"):
