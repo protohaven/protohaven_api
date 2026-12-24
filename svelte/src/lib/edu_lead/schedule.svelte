@@ -10,6 +10,7 @@
 		Table
 	} from '@sveltestrap/sveltestrap';
 	import { get, post } from '$lib/api.ts';
+	import { format_sessions } from './sessions_display';
 	import ClassScheduler from './class_scheduler.svelte';
 	import type { InstructorListData } from '$lib/instructor/types';
 	import type { SchedulerInitial } from '$lib/scheduler/types';
@@ -206,12 +207,6 @@
 			})
 			.finally(() => (running_post_classes = false));
 	}
-
-	function fmt_session(sessions: [string, string][]) {
-		return sessions
-			.map(([s, e]) => `${new Date(s).toLocaleString()} - ${new Date(e).toLocaleTimeString()}`)
-			.join('; ');
-	}
 </script>
 
 {#if visible}
@@ -284,7 +279,7 @@
 											>{c.instructor_email}</small
 										></td
 									>
-									<td>{fmt_session(c.sessions)}</td>
+									<td>{format_sessions(c.sessions)}</td>
 									<td>{c.confirmed ? 'Yes' : 'No'}</td>
 									<td>{c.supply_state}</td>
 									<td>
