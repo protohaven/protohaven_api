@@ -376,7 +376,8 @@ class Commands:
         ),
     )
     def backup_nocodb(self, args, pct):
-        """Fetch and back up NocoDB data to google drive"""
+        """Fetch and back up all NocoDB bases and tables (discovered from the
+        NocoDB schema) to google drive"""
         pct.set_stages(1)
         now = tznow()
 
