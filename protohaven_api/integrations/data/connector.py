@@ -232,10 +232,16 @@ class Connector:  # pylint: disable=too-many-public-methods
                 time.sleep(int(random.random() * self.max_retry_delay_sec))
         return None, None
 
-    def nocodb_meta_request(self, base):
-        """Fetch schema metadata (tables and fields) for a NocoDB base."""
+    def _nocodb_get(self, path: str, params: dict | None = None):
+        """Make an authenticated GET request against the NocoDB API.
+
+        Args:
+            path: API path, e.g. '/api/v3/meta/bases'
+            params: optional query parameters
+        Returns:
+            Tuple of (status code, parsed JSON content)
+        """
         cfg = get_config("nocodb")
-        path = f"/api/v3/meta/bases/{cfg['data'][base]['base_id']}/tables"
         url = urljoin(cfg["requests"]["url"], path)
         headers = {
             "xc-token": cfg["requests"]["token"],
@@ -244,18 +250,27 @@ class Connector:  # pylint: disable=too-many-public-methods
         for i in range(self.max_attempts):
             try:
                 rep = requests.request(
-                    "GET", url, headers=headers, timeout=self.timeout
+                    "GET", url, headers=headers, params=params, timeout=self.timeout
                 )
                 return rep.status_code, json.loads(rep.content) if rep.content else None
             except requests.exceptions.ReadTimeout as rt:
                 if i == self.max_attempts - 1:
                     raise rt
-                log.warning(
-                    f"ReadTimeout on NocoDB metadata request for base {base}, "
-                    f"retry #{i+1}"
-                )
+                log.warning(f"ReadTimeout on NocoDB request {path}, retry #{i+1}")
                 time.sleep(int(random.random() * self.max_retry_delay_sec))
         return None, None
+
+    def nocodb_bases_request(self):
+        """List every NocoDB base the configured API token can see"""
+        return self._nocodb_get("/api/v3/meta/bases")
+
+    def nocodb_meta_request(self, base_id: str):
+        """Fetch schema metadata (tables and fields) for a NocoDB base ID"""
+        return self._nocodb_get(f"/api/v3/meta/bases/{base_id}/tables")
+
+    def nocodb_records_request(self, base_id: str, table_id: str, params=None):
+        """Fetch a page of records from a NocoDB table, by base and table ID"""
+        return self._nocodb_get(f"/api/v3/data/{base_id}/{table_id}/records", params)
 
     def google_form_submit(self, url, params):
         """Submit a google form with data"""

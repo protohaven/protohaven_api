@@ -59,15 +59,19 @@ def get_airtable_schema(base):
     return content
 
 
-def get_nocodb_schema(base):
-    """Grabs schema metadata for all tables in a NocoDB base"""
-    status, content = get_connector().nocodb_meta_request(base)
+def get_nocodb_schema(base_id: str):
+    """Grabs schema metadata for all tables in a NocoDB base
+
+    `base_id` is the NocoDB base ID (e.g. 'pnooicpn486i8zt'), not a name from
+    config.yaml - the metadata endpoint accepts base IDs directly.
+    """
+    status, content = get_connector().nocodb_meta_request(base_id)
     if status != 200:
-        raise RuntimeError(f"NocoDB metadata fetch {base}", status, content)
+        raise RuntimeError(f"NocoDB metadata fetch {base_id}", status, content)
     return content
 
 
-def _add_tar_json(tar: tarfile.TarFile, name: str, data: Any) -> None:
+def add_tar_json(tar: tarfile.TarFile, name: str, data: Any) -> None:
     """Add a pretty-printed JSON file to an open tarball"""
     content = json.dumps(data, indent=2).encode("utf-8")
     info = tarfile.TarInfo(name=name)
@@ -89,11 +93,11 @@ def write_backup_tar(dest, data_config, get_schema, get_records, skip_tables=())
     """
     with tarfile.open(dest, "w:gz") as tar:
         for base, tables in data_config.items():
-            _add_tar_json(tar, f"{base}/_schema.json", get_schema(base))
+            add_tar_json(tar, f"{base}/_schema.json", get_schema(base))
             for table_name in tables:
                 if table_name in skip_tables:
                     continue
-                _add_tar_json(
+                add_tar_json(
                     tar,
                     f"{base}/{table_name}.json",
                     list(get_records(base, table_name)),
@@ -121,6 +125,45 @@ def _apply_fields_param(
         params["fields[]"] = fields
 
 
+def get_nocodb_records(fetch, label: str, params: dict | None = None):
+    """Collect all records from a paginated NocoDB list-records endpoint.
+
+    Args:
+        fetch: callable(params) returning (status, content) for the endpoint
+        label: identifier used in error messages
+        params: initial query parameters
+    Returns:
+        List of records
+    """
+    records: list[dict[str, Any]] = []
+    params = dict(params or {})
+    # NocoDB's default page size is very small, so request a larger page up
+    # front to avoid a request per handful of records.
+    params.setdefault("pageSize", NOCODB_PAGE_SIZE)
+    prev_page = None
+    while True:
+        status, content = fetch(dict(params))
+        if status == 404:
+            raise TableNotFoundError(f"NocoDB fetch {label}", status, content)
+        if status != 200:
+            raise RuntimeError(f"NocoDB fetch {label}", status, content)
+        records += content["records"]
+        if "next" not in content:
+            return records
+        log.info(content["next"])
+
+        parsed = parse_qs(urlparse(content["next"]).query)
+        page = parsed["page"][0]
+        if page == prev_page:
+            raise RuntimeError(
+                f"NocoDB pagination did not advance for {label} (page {page})"
+            )
+        prev_page = page
+        params["page"] = page
+        if "pageSize" in parsed:
+            params["pageSize"] = parsed["pageSize"][0]
+
+
 def get_all_records(
     base: str, tbl: str, params: dict = None, fmt: str = None
 ) -> Iterable[dict[str, Any]]:
@@ -129,16 +172,19 @@ def get_all_records(
     Airtable pagination uses the `offset` query parameter and has no
     documented total-record cap, so this loops until the API stops returning
     an offset. NocoDB uses `next` URLs for the same purpose.
-
-    NocoDB's default page size is very small, so request a larger page up
-    front to avoid a request per handful of records.
     """
-    records: list[dict[str, Any]] = []
-    s = ""
     params = dict(params or {})
     fmt = fmt or get_connector().db_format(base, tbl)
     if fmt == "nocodb":
-        params.setdefault("pageSize", NOCODB_PAGE_SIZE)
+        return get_nocodb_records(
+            lambda p: get_connector().db_request(
+                "GET", base, tbl, params=p, fmt="nocodb"
+            ),
+            f"{base} {tbl}",
+            params,
+        )
+
+    records: list[dict[str, Any]] = []
     prev_page = None
     while True:
         status, content = get_connector().db_request(
@@ -146,47 +192,27 @@ def get_all_records(
         )
         if status == 404:
             raise TableNotFoundError(
-                f"Airtable fetch {base} {tbl} {s}",
+                f"Airtable fetch {base} {tbl}",
                 status,
                 content,
             )
         if status != 200:
             raise RuntimeError(
-                f"Airtable fetch {base} {tbl} {s}",
+                f"Airtable fetch {base} {tbl}",
                 status,
                 content,
             )
-        data = content
-        if fmt == "nocodb":
-            records += data["records"]
-            if "next" not in data:
-                break
-            log.info(data["next"])
-
-            parsed = parse_qs(urlparse(data["next"]).query)
-            page = parsed["page"][0]
-            if page == prev_page:
-                raise RuntimeError(
-                    f"NocoDB pagination did not advance for {base} {tbl} "
-                    f"(page {page})"
-                )
-            prev_page = page
-            params["page"] = page
-            if "pageSize" in parsed:
-                params["pageSize"] = parsed["pageSize"][0]
-        else:
-            records += data["records"]
-            offset = data.get("offset")
-            if offset is None:
-                break
-            if offset == prev_page:
-                raise RuntimeError(
-                    f"Airtable pagination did not advance for {base} {tbl} "
-                    f"(offset {offset})"
-                )
-            prev_page = offset
-            params["offset"] = offset
-    return records
+        records += content["records"]
+        offset = content.get("offset")
+        if offset is None:
+            return records
+        if offset == prev_page:
+            raise RuntimeError(
+                f"Airtable pagination did not advance for {base} {tbl} "
+                f"(offset {offset})"
+            )
+        prev_page = offset
+        params["offset"] = offset
 
 
 def get_all_records_between(  # pylint: disable=too-many-arguments

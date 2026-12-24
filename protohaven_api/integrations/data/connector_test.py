@@ -147,8 +147,8 @@ def test_db_request_fmt_override_routes_to_nocodb(mocker, c):
     )
 
 
-def test_nocodb_meta_request(mocker, c):
-    """NocoDB schema metadata is fetched from the v3 meta endpoint"""
+def test_nocodb_bases_request(mocker, c):
+    """The NocoDB base listing is fetched from the v3 meta endpoint"""
     mocker.patch.object(
         con,
         "get_config",
@@ -157,10 +157,27 @@ def test_nocodb_meta_request(mocker, c):
                 "url": "http://nocodb",
                 "token": "test-token",  # pragma: allowlist secret
             },
-            "data": {
-                "tools_and_equipment": {
-                    "base_id": "pnooicpn486i8zt",
-                }
+        },
+    )
+    con.requests.request.return_value = mocker.Mock(
+        status_code=200, content=b'{"list": []}'
+    )
+
+    assert c.nocodb_bases_request() == (200, {"list": []})
+    assert con.requests.request.call_args.args[1].endswith(  # pylint: disable=no-member
+        "/api/v3/meta/bases"
+    )
+
+
+def test_nocodb_meta_request(mocker, c):
+    """NocoDB schema metadata is fetched by base ID, not config name"""
+    mocker.patch.object(
+        con,
+        "get_config",
+        return_value={
+            "requests": {
+                "url": "http://nocodb",
+                "token": "test-token",  # pragma: allowlist secret
             },
         },
     )
@@ -168,10 +185,34 @@ def test_nocodb_meta_request(mocker, c):
         status_code=200, content=b'{"list": []}'
     )
 
-    assert c.nocodb_meta_request("tools_and_equipment") == (200, {"list": []})
+    assert c.nocodb_meta_request("pnooicpn486i8zt") == (200, {"list": []})
     assert con.requests.request.call_args.args[1].endswith(  # pylint: disable=no-member
         "/api/v3/meta/bases/pnooicpn486i8zt/tables"
     )
+
+
+def test_nocodb_records_request(mocker, c):
+    """NocoDB records can be fetched by raw base and table ID"""
+    mocker.patch.object(
+        con,
+        "get_config",
+        return_value={
+            "requests": {
+                "url": "http://nocodb",
+                "token": "test-token",  # pragma: allowlist secret
+            },
+        },
+    )
+    con.requests.request.return_value = mocker.Mock(
+        status_code=200, content=b'{"records": []}'
+    )
+
+    assert c.nocodb_records_request("pnooicpn486i8zt", "m70mnnu12pnc5fx") == (
+        200,
+        {"records": []},
+    )
+    call = con.requests.request.call_args  # pylint: disable=no-member
+    assert call.args[1].endswith("/api/v3/data/pnooicpn486i8zt/m70mnnu12pnc5fx/records")
 
 
 def test_neon_request_ok(mocker, c):
