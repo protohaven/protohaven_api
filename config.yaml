@@ -340,7 +340,11 @@ forms:
       # question, which submits under `emailAddress` rather than `entry.*`.
       email: "emailAddress"
       instructor: "entry.1719418402"
-      date: "entry.1405633595"
+      # "Class Date" is a date question, and Google Forms takes a date as three
+      # separate year/month/day parameters rather than one YYYY-MM-DD value.
+      date_year: "entry.1405633595_year"
+      date_month: "entry.1405633595_month"
+      date_day: "entry.1405633595_day"
       hours: "entry.1276102155"
       class_name: "entry.654625226"
       volunteer: "entry.1406934632"
