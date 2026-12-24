@@ -65,6 +65,7 @@ def result_base():
         "nfc_token_ids": [],
         "wrong_time": False,
         "wrong_time_window": "",
+        "inactive_reason": "",
     }
 
 
@@ -292,6 +293,30 @@ def _neon_id_sign_in_candidate(neon_id):
         log.warning(f"Neon ID {neon_id} did not resolve to an individual account")
         return None
     return m
+
+
+# Values for result["inactive_reason"], consumed by the /welcome kiosk to give
+# a non-active member self-service instructions instead of a generic error.
+INACTIVE_REASON_AMP_UNVERIFIED = "amp_unverified"
+INACTIVE_REASON_MEMBERSHIP_INACTIVE = "membership_inactive"
+
+
+def get_inactive_reason(m):
+    """Classify why a member account was not allowed to sign in.
+
+    Returns INACTIVE_REASON_AMP_UNVERIFIED when the account holds an AMP
+    (Income Based Rate) membership whose income has not been confirmed by
+    staff yet, and INACTIVE_REASON_MEMBERSHIP_INACTIVE otherwise (e.g. an
+    expired or lapsed membership, which the member can renew themselves).
+    """
+    try:
+        if "AMP" in (m.membership_level or "") and not m.income_based_rate:
+            return INACTIVE_REASON_AMP_UNVERIFIED
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception(
+            f"Failed to classify inactive reason for member #{getattr(m, 'neon_id', '')}"
+        )
+    return INACTIVE_REASON_MEMBERSHIP_INACTIVE
 
 
 def _membership_deferral_outcome(m, identifier):
@@ -679,6 +704,9 @@ def as_member(  # pylint: disable=too-many-statements,too-many-locals,too-many-b
         result["status"] = "Active"  # Assume the activation went through
     else:
         result["status"] = m.account_current_membership_status or "Unknown"
+
+    if result["status"] != "Active":
+        result["inactive_reason"] = get_inactive_reason(m)
 
     result["neon_id"] = m.neon_id
     result["firstname"] = m.fname
