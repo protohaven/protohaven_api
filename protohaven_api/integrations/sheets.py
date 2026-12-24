@@ -56,11 +56,13 @@ def _get_sheet_rows(sheet_id, range_name) -> list[list[str]]:
 def get_instructor_submissions_raw(from_row=1300):
     """Get log submissions from instructors
 
-    Note: columns up to Neon ID are included
+    Reads all columns: the Google Form appends newly added questions (such as
+    the instructor email question that replaced Google's built-in email
+    collection) to the right of the existing ones.
     """
     sheet_id = get_config("google/sheets/ids/instructor_hours")
-    headers = get_sheet_range(sheet_id, "Form Responses 1!A1:N")[0]
-    for row in _get_sheet_rows(sheet_id, f"Form Responses 1!A{from_row}:N"):
+    headers = get_sheet_range(sheet_id, "Form Responses 1!A1:ZZ")[0]
+    for row in _get_sheet_rows(sheet_id, f"Form Responses 1!A{from_row}:ZZ"):
         data = dict(zip(headers, row))
         if not data.get("Timestamp"):
             continue

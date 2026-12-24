@@ -46,12 +46,16 @@ _INSTRUCTOR_HOURS_HEADERS = [
     "Which clearance(s) was covered?",
     "Which tools were cleared (if any?)",
     "Neon Event ID (please ignore)",
+    # Newer rows store the instructor email here (a regular form question) while
+    # historical rows only have the "Email Address" column above.
+    "Instructor Email",
 ]
 
 # Rows served in dev, keyed by logical sheet name (`google/sheets/ids` in
 # config.yaml) then sheet/tab name. Add sample rows to `instructor_hours` if
-# you need submitters in the Logged Hours / log form tabs; the "Email Address"
-# of a row must match the account you logged in as (`/admin/login_as?neon_id=`).
+# you need submitters in the Logged Hours / log form tabs; the "Instructor
+# Email" (or legacy "Email Address") of a row must match the account you logged
+# in as (`/admin/login_as?neon_id=`).
 _SHEET_FIXTURES = {
     "instructor_hours": {"Form Responses 1": [_INSTRUCTOR_HOURS_HEADERS]},
 }
