@@ -69,6 +69,41 @@ def test_resolve_node_email_missing():
     assert C.resolve_node_email({"user": "not-an-email"}, []) is None
 
 
+def test_resolve_node_email_falls_back_to_created_by_id():
+    node = {"user": {"id": "u0", "name": "tagged-devices"}, "createdBy": "u1"}
+    users = [
+        {"id": "u0", "name": "tagged-devices"},
+        {"id": "u1", "name": "user", "email": "Maker@Example.com"},
+    ]
+    assert C.resolve_node_email(node, users) == "maker@example.com"
+
+
+def test_resolve_node_email_falls_back_to_created_by_object():
+    node = {
+        "user": "tagged-devices",
+        "createdBy": {"id": "u1", "name": "user"},
+    }
+    users = [{"id": "u1", "name": "user", "email": "maker@example.com"}]
+    assert C.resolve_node_email(node, users) == "maker@example.com"
+
+
+def test_resolve_node_email_falls_back_to_created_by_email():
+    node = {"user": "tagged-devices", "createdBy": {"email": "Maker@Example.com"}}
+    assert C.resolve_node_email(node, []) == "maker@example.com"
+    node = {"user": "tagged-devices", "createdBy": "Maker@Example.com"}
+    assert C.resolve_node_email(node, []) == "maker@example.com"
+
+
+def test_resolve_node_email_prefers_user_over_created_by():
+    node = {"user": "User@Example.com", "createdBy": "maker@example.com"}
+    assert C.resolve_node_email(node, []) == "user@example.com"
+
+
+def test_resolve_node_email_ignores_none_created_by():
+    node = {"user": "tagged-devices", "createdBy": None}
+    assert C.resolve_node_email(node, []) is None
+
+
 def test_membership_state_active(mocker):
     mocker.patch.object(
         C.neon,
@@ -243,3 +278,32 @@ def test_check_tailnet_skips_unresolved_nodes(mocker, cli):
     assert len(got) == 1
     assert got[0]["target"] == "#net-automation"
     assert "node (100.64.0.1)" in got[0]["body"]
+
+
+def test_check_tailnet_resolves_tagged_node_via_created_by(mocker, cli):
+    mocker.patch.object(C, "tznow", return_value=d(0))
+    mocker.patch.object(
+        C.headscale,
+        "get_users",
+        return_value=[
+            {"id": "u0", "name": "tagged-devices"},
+            {"id": "u1", "name": "user", "email": "maker@example.com"},
+        ],
+    )
+    node = _node("n1")
+    node["user"] = {"id": "u0", "name": "tagged-devices"}
+    node["createdBy"] = "u1"
+    mocker.patch.object(C.headscale, "get_nodes", return_value=[node])
+    mocker.patch.object(
+        C,
+        "membership_state",
+        return_value={"active": False, "expiration": d(-1), "accounts": []},
+    )
+    mocker.patch.object(C.airtable, "get_all_records_after", return_value=[])
+
+    got = cli("check_tailnet", [])
+
+    assert len(got) == 2
+    assert got[0]["target"] == "maker@example.com"
+    assert got[0]["id"] == "tailnet_initial_n1"
+    assert "maker@example.com" in got[1]["body"]
