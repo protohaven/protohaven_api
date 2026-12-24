@@ -131,6 +131,13 @@ def _specs():
             send_comms=True,
         ),
         JobSpec(
+            "check_tailnet",
+            "readonly",
+            jobs.readonly.test_check_tailnet,
+            "emy1w689ktd",
+            send_comms=False,
+        ),
+        JobSpec(
             "instructor_approval_reminder",
             "readonly",
             jobs.readonly.test_instructor_approval_reminder,
@@ -226,6 +233,13 @@ def _specs():
             "additive",
             jobs.additive.test_backup_cronicle,
             "emv84g76j9k",
+            send_comms=True,
+        ),
+        JobSpec(
+            "backup_nocodb",
+            "additive",
+            jobs.additive.test_backup_nocodb,
+            "emy1trsclsa",
             send_comms=True,
         ),
         JobSpec(

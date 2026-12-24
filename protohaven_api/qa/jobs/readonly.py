@@ -608,6 +608,25 @@ def test_recertification(ctx: QAContext):
     assert_log_contains(result.text, ["temporarily suspended", "suspend clearances"])
 
 
+def test_check_tailnet(ctx: QAContext):
+    """Smoke-test the tailnet cleanup job without sending comms or deleting.
+
+    Nodes are only deleted as a side effect of a successfully sent email, so
+    running with comms disabled exercises the Headscale/Neon read path and YAML
+    staging without risking deletion of real tailnet nodes.
+    """
+    result = ctx.run(
+        "check_tailnet",
+        "emy1w689ktd",
+        send_comms=False,
+    )
+    assert result.code == 0
+    assert_no_comms_sent(result)
+    assert_log_contains(
+        result.text, ["Fetched ", "tailnet user(s)", "Generated ", "notification(s)"]
+    )
+
+
 def test_instructor_approval_reminder(ctx: QAContext):
     """Smoke-test the wiki approvals reminder job with comms sending disabled.
 

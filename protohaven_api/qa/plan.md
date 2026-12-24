@@ -461,7 +461,7 @@ Use the **Eventbrite class creation path**, not Neon.
 
 `backup_wiki` (`em4u369ldgl`), `backup_neon_accounts` (`emssampvlg3`),
 `backup_eventbrite_events` (`emssb5u1vg9`), `backup_sheets` (`emss9yewlg0`),
-`backup_cronicle` (`emv84g76j9k`)
+`backup_cronicle` (`emv84g76j9k`), `backup_nocodb` (`emy1trsclsa`)
 
 - **Setup:** use a dedicated QA Drive folder ID.
 - **Run:** `--apply --parent_id=<QA_FOLDER_ID>`, overrides, send_comms on.
@@ -501,7 +501,38 @@ Use the **Eventbrite class creation path**, not Neon.
 - **Coverage note:** actual Neon clearance apply behavior remains unit-tested;
   Cronicle QA verifies read-path wiring and safe no-apply execution.
 
-### 5.5 Destructive jobs
+### 5.5 Basic smoke checks
+
+These jobs are exercised as dry smoke tests: they run the production job with
+QA comm overrides and comms sending disabled, assert a clean exit and the
+job's progress log markers, and create no mock data.
+
+#### `instructor_approval_reminder` (`emxtrp0zxmm`) —
+`gen_instructor_approval_reminder`
+
+- **Setup:** none.
+- **Run:** no args, overrides, send_comms off.
+- **Assert:** exit 0; no comms sent; log contains `Loaded ` and `Staged `.
+- **Cleanup:** none.
+
+#### `instructor_wiki_changes_digest` (`emxtrptxbmn`) —
+`gen_instructor_wiki_changes_digest`
+
+- **Setup:** none.
+- **Run:** no args, overrides, send_comms off.
+- **Assert:** exit 0; no comms sent; log contains `Loaded ` and `Staged `.
+- **Cleanup:** none.
+
+#### `check_tailnet` (`emy1w689ktd`) — `check_tailnet`
+
+- **Setup:** none.
+- **Run:** no args, overrides, send_comms off.
+- **Assert:** exit 0; no comms sent; log contains `Fetched `,
+  `tailnet user(s)`, `Generated ` and `notification(s)`.
+- **Cleanup:** none. Node deletion only happens as a side effect of a sent
+  email, so no nodes are removed when comms are disabled.
+
+### 5.6 Destructive jobs
 
 These require `--include-destructive`.
 
