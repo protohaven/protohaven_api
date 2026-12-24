@@ -336,9 +336,11 @@ forms:
     # formResponse sibling.
     base_url: "https://docs.google.com/forms/d/e/1FAIpQLScX3HbZJ1-Fm_XPufidvleu6iLWvMCASZ4rc8rPYcwu_G33gg/viewform"
     keys:
-      # The form collects the instructor email with Google's built-in email
-      # question, which submits under `emailAddress` rather than `entry.*`.
-      email: "emailAddress"
+      # The form collects the instructor's email address as a plain short-answer
+      # question. (It used to use Google's built-in email collection, submitting
+      # under `emailAddress`, but that made Google put reCAPTCHA on the form,
+      # which rejected automated submissions.)
+      email: "entry.952468470"
       instructor: "entry.1719418402"
       # "Class Date" is a date question, and Google Forms takes a date as three
       # separate year/month/day parameters rather than one YYYY-MM-DD value.
