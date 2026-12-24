@@ -29,6 +29,8 @@
 	} from './types';
 	import FetchError from '../fetch_error.svelte';
 	import TechCard from './tech_card.svelte';
+	import { area_options } from './roster_fields';
+	import type { AreaOption } from './roster_fields';
 
 	// Utility functions
 	function debounce<T extends (...args: never[]) => unknown>(
@@ -80,6 +82,7 @@
 	let techs_sorted: DisplayTech[] = [];
 	let user_data: DisplayTech | null = null;
 	let sort_type: SortType = 'name';
+	let areas: AreaOption[] = [];
 
 	// Reactive sort
 	$: {
@@ -128,15 +131,30 @@
 					const displayTech: DisplayTech = {
 						...t,
 						shop_tech_shift: Array.isArray(t.shop_tech_shift)
-							? t.shop_tech_shift.join(' ')
-							: t.shop_tech_shift
+							? t.shop_tech_shift.filter(Boolean).join(' ')
+							: t.shop_tech_shift || '',
+						area_lead: Array.isArray(t.area_lead) ? t.area_lead.join(', ') : t.area_lead || ''
 					};
 					if (current_email && t.email.trim().toLowerCase() === current_email) {
 						user_data = displayTech;
 					}
 					return displayTech;
 				});
-				return data;
+				if (!data.tech_lead) {
+					return data;
+				}
+				// Areas (and any existing leads) are needed to populate the area
+				// lead dropdown when editing a tech.
+				return get('/techs/area_leads')
+					.then((d) => {
+						areas = area_options(d?.area_leads);
+						return data;
+					})
+					.catch((err) => {
+						console.error('Failed to load area leads:', err);
+						areas = [];
+						return data;
+					});
 			})
 			.catch((error) => {
 				toast_msg = handleApiError(error, 'load techs');
@@ -306,6 +324,7 @@
 						tech={user_data}
 						isCurrentUser={true}
 						isTechLead={p.tech_lead}
+						{areas}
 						onUpdate={update_tech}
 						onDisenroll={disenroll_tech}
 						modalOpen={modal_open === user_data?.email}
@@ -470,6 +489,7 @@
 							tech={t}
 							isCurrentUser={false}
 							isTechLead={p.tech_lead}
+							{areas}
 							onUpdate={update_tech}
 							onDisenroll={disenroll_tech}
 							modalOpen={modal_open === t.email}

@@ -1,5 +1,7 @@
 """Unit tests for Booked API integration"""
 
+import pytest
+
 from protohaven_api.config import safe_parse_datetime
 from protohaven_api.integrations import booked
 
@@ -143,3 +145,57 @@ def test_stage_tool_update(mocker):
         "statusId (NOT_AVAILABLE->AVAILABLE)",
         "typeId (0->1)",
     }
+
+
+@pytest.mark.parametrize(
+    "existing,reservable,expected",
+    (
+        # The Booked API returns numeric fields as strings, so the reported
+        # transition must not depend on the type of the value we read back.
+        ("2", True, "statusId (NOT_AVAILABLE->AVAILABLE)"),
+        ("1", False, "statusId (AVAILABLE->NOT_AVAILABLE)"),
+        ("3", True, "statusId (HIDDEN->AVAILABLE)"),
+        (booked.STATUS_UNAVAILABLE, True, "statusId (NOT_AVAILABLE->AVAILABLE)"),
+        (booked.STATUS_AVAILABLE, False, "statusId (AVAILABLE->NOT_AVAILABLE)"),
+        ("nonsense", True, "statusId (UNKNOWN(nonsense)->AVAILABLE)"),
+    ),
+)
+def test_stage_tool_update_status_transitions(mocker, existing, reservable, expected):
+    """Tool state transitions are formatted correctly for both str and int
+    representations of `statusId`"""
+    mocker.patch.object(
+        booked,
+        "get_config",
+        side_effect=lambda k: {
+            "booked/resource_custom_attribute": {"attr": "123"},
+            "booked/tool_type_id": 1,
+        }[k],
+    )
+    r = {
+        "statusId": existing,
+        "typeId": "1",
+        "customAttributes": [{"id": "123", "value": "same_value"}],
+    }
+    _, changes = booked.stage_tool_update(r, {"attr": "same_value"}, reservable)
+    assert changes == [expected]
+
+
+@pytest.mark.parametrize("existing", ("1", booked.STATUS_AVAILABLE))
+def test_stage_tool_update_no_status_change(mocker, existing):
+    """No status change is staged when the string form of the fetched status
+    already matches the status we want to set"""
+    mocker.patch.object(
+        booked,
+        "get_config",
+        side_effect=lambda k: {
+            "booked/resource_custom_attribute": {"attr": "123"},
+            "booked/tool_type_id": 1,
+        }[k],
+    )
+    r = {
+        "statusId": existing,
+        "typeId": "1",
+        "customAttributes": [{"id": "123", "value": "same_value"}],
+    }
+    _, changes = booked.stage_tool_update(r, {"attr": "same_value"}, reservable=True)
+    assert not changes

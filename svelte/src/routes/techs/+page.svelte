@@ -135,7 +135,7 @@
 <Members {user} visible={activeTab == 'members'} />
 <ToolState visible={activeTab == 'tools'} />
 <Storage visible={activeTab == 'storage'} />
-<AreaLeads visible={activeTab == 'areas'} />
+<AreaLeads {user} visible={activeTab == 'areas'} />
 <TechsList {user} visible={activeTab === 'techs'} />
 <Attendance visible={activeTab === 'attendance'} />
 <Events {user} visible={activeTab === 'events'} />

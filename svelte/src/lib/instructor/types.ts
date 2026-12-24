@@ -121,3 +121,88 @@ export interface WikiDocState {
 	total_issues?: number;
 	approvals_url?: string;
 }
+
+export interface LogFormSession {
+	start: string;
+	end: string;
+	hours: number;
+}
+
+export interface LogFormClass {
+	schedule_id: string;
+	name: string;
+	sessions: LogFormSession[];
+	/// Google Form checkbox labels this class is scheduled to grant
+	tools: string[];
+	volunteer: boolean;
+	logged: string[];
+	prefill?: string;
+}
+
+export interface LogFormToolOption {
+	value: string;
+	code: string;
+	name: string;
+}
+
+export interface LogFormToolArea {
+	area: string;
+	options: LogFormToolOption[];
+}
+
+export interface LogFormFeedbackQuestion {
+	key: string;
+	prompt: string;
+	options: string[];
+	/// Wording for every rating on the scale, e.g. {"1": "Not Confident",
+	/// "3": "Neither confident nor unconfident", "5": "Very Confident"}
+	labels?: Record<string, string>;
+}
+
+export interface LogFormData {
+	instructor: { name: string; email: string };
+	classes: LogFormClass[];
+	fallback_url: string;
+	hours: string[];
+	session_types: string[];
+	session_type_defaults: { single?: string; continue?: string; wrapup?: string };
+	tool_areas: LogFormToolArea[];
+	feedback: LogFormFeedbackQuestion[];
+}
+
+export interface LogFormAttendee {
+	name?: string;
+	email: string;
+	registration_status?: string;
+	membership_status?: string;
+	roles?: string[];
+}
+
+export interface EmailSuggestion {
+	email: string;
+	name?: string;
+	score: number;
+}
+
+export interface StudentLookup {
+	/// What was typed into the "add a student" box
+	query: string;
+	/// Whether the query looked like an email address; anything else is a name
+	/// search against cached Neon accounts
+	is_email: boolean;
+	email?: string | null;
+	found: boolean;
+	name?: string | null;
+	membership_status?: string | null;
+	roles?: string[];
+	error?: string;
+	suggestions?: EmailSuggestion[];
+}
+
+export interface LogFormStudent {
+	email: string;
+	name?: string;
+	membership_status?: string;
+	mark: 'pass' | 'fail';
+	attendee: boolean;
+}

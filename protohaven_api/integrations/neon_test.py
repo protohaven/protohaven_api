@@ -6,6 +6,7 @@ import json
 import tarfile
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -184,6 +185,52 @@ def test_find_best_match_without_cache(mocker):
     # No manual fetch if no first+last name
     assert list(c.find_best_match("Albert", top_n=2)) == []
     assert list(c.find_best_match("Albert Bobson", top_n=2)) == ["A"]
+
+
+def test_find_account_matches(mocker):
+    """Typo'd emails and names are matched against cached accounts"""
+    c = n.AccountCache()
+    mocker.patch.object(
+        n,
+        "search_members_by_email",
+        side_effect=AssertionError("Should never be called"),
+    )
+    for email, fname, lname, neon_id in [
+        ("jane.doe@example.com", "Jane", "Doe", 1),
+        ("bob@protohaven.org", "Bob", "Smith", 2),
+        ("x@y.com", "X", "Y", 3),
+    ]:
+        m = mocker.MagicMock(
+            email=email,
+            fname=fname,
+            lname=lname,
+            neon_id=neon_id,
+            booked_id=None,
+            discord_user=None,
+        )
+        m.name = f"{fname} {lname}"
+        c.update(m)
+
+    got = c.find_account_matches("jane.doe@exmple.com")
+    assert [(m["email"], m["score"]) for m in got] == [("jane.doe@example.com", 97)]
+
+    # Partial emails are matched
+    assert [m["email"] for m in c.find_account_matches("BOB@protohaven.com")] == [
+        "bob@protohaven.org"
+    ]
+    # Names are matched too, so students can be found without their email
+    assert [m["email"] for m in c.find_account_matches("Jane Doe")] == [
+        "jane.doe@example.com"
+    ]
+    assert c.find_account_matches("jane doe")[0]["name"] == "Jane Doe"
+    # Partial names match the whole account, e.g. while still typing
+    assert [m["email"] for m in c.find_account_matches("Jane")] == [
+        "jane.doe@example.com"
+    ]
+    assert [m["email"] for m in c.find_account_matches("Bob")] == ["bob@protohaven.org"]
+    # Nothing similar enough, or an empty search
+    assert c.find_account_matches("nobody@nowhere.net") == []
+    assert c.find_account_matches("") == []
 
 
 def test_find_best_match(mocker):
@@ -470,11 +517,13 @@ def test_cached_membership_and_roles_active(mocker):
         n,
         "cached_get",
         return_value={
-            "1": mocker.MagicMock(
+            "1": SimpleNamespace(
+                name="Eve Johnson",
                 account_current_membership_status="Active",
                 roles=[{"name": "Instructor"}, {"name": "Shop Tech"}],
             ),
-            "2": mocker.MagicMock(
+            "2": SimpleNamespace(
+                name="Eve J",
                 account_current_membership_status="Inactive",
                 roles=[{"name": "Shop Tech"}],
             ),
@@ -485,6 +534,8 @@ def test_cached_membership_and_roles_active(mocker):
         "membership_status": "active",
         "roles": ["Instructor", "Shop Tech"],
     }
+    # Household accounts share an email; the shortest name is the holder's
+    assert n.cached_account_name("a@b.com") == "Eve J"
 
 
 def test_cached_membership_and_roles_guest(mocker):
@@ -499,6 +550,7 @@ def test_cached_membership_and_roles_guest(mocker):
         "membership_status": "guest",
         "roles": [],
     }
+    assert n.cached_account_name("a@b.com") == ""
 
 
 def test_cached_membership_and_roles_no_membership_data_is_guest(mocker):
@@ -507,8 +559,12 @@ def test_cached_membership_and_roles_no_membership_data_is_guest(mocker):
         n,
         "cached_get",
         return_value={
-            "1": mocker.MagicMock(account_current_membership_status=None, roles=[]),
-            "2": mocker.MagicMock(account_current_membership_status="", roles=[]),
+            "1": SimpleNamespace(
+                name="", account_current_membership_status=None, roles=[]
+            ),
+            "2": SimpleNamespace(
+                name=None, account_current_membership_status="", roles=[]
+            ),
         },
     )
 

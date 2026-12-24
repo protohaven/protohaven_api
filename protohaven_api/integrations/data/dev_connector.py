@@ -56,6 +56,10 @@ class DevConnector(Connector):
         """Create a new session using the requests lib, or dev alternative"""
         return dev_neon.Session()
 
+    def sheets_request(self, sheet_id: str, range_name: str) -> list[list[str]]:
+        """Read sheet data from dev fixtures instead of Google Sheets"""
+        return dev_google.get_sheet_range(sheet_id, range_name)
+
     def google_form_submit(self, url, params):
         """Submit a google form with data"""
         log.info(

@@ -103,8 +103,80 @@ If they require a production environment to test, add them to `qa/`.
   - Class timing is correct (i.e. 6pm on scheduler -> 6pm when scheduled)
   - Can set supplies needed / supplies OK; sends notice to #supply-automation
   - Can switch between volunteer and paid state for class
-  - Log submission button works; log form is correctly populated (especially
-    clearances)
+  - "Actions > Submit Log" on a class switches to the Submit Log tab with that
+    class selected and its details prefilled (no new window or Google Form) -
+    including classes too old for the log tab's usual window, and future ones;
+    the Submit Log nav link still starts from a blank log
+  - Submit Log tab: selecting a class prefills name/date/hours/session type,
+    preselects the class clearances, and lists the class roster with Neon
+    membership badges
+  - Submit Log tab: marking a student "Did not pass" sends them in the
+    did-not-pass field; adding a student email vets it against Neon
+  - Submit Log tab: the Students, Tool clearances earned and Instructor feedback
+    sections are separated by rules and headed by their own titles
+  - Submit Log tab: feedback scales word every rating, not just the ends (e.g.
+    "Neither confident nor unconfident" for a 3 on the confidence scale)
+  - Submit Log tab: validation messages point at the #software-bugs-and-feature-requests
+    Discord channel (and the old Google Form) for problems, and a typed-but-not-added
+    student email says to click "Add"
+  - Submit Log tab: a mistyped student email shows "Did you mean" suggestions
+    from the Neon account cache, and clicking one re-vets the corrected address
+  - Submit Log tab: every student listed without a Neon account (roster or
+    hand-added) is spell-checked against the Neon account cache; a typo-level
+    match is offered as a one-click fix in that student's row, and applying it
+    replaces the address and shows the account's real membership status
+  - Submit Log tab: guests without a Neon account are accepted with a notice
+    that clearances won't apply until they create an account
+  - Submit Log tab: when every listed student passed, Submit Log refuses the
+    submission with "Please confirm that all students passed before
+    submitting." until "Confirm all students passed" is checked, and that
+    checkbox is highlighted in yellow when it does; marking anyone as
+    not-passed removes the requirement. The checkbox is marked with a red
+    asterisk while it applies
+  - Submit Log tab: a submitted log's toast lists any students with no Neon
+    account and stays up twice as long (10s) as the plain "log submitted"
+    toast, and the bug-report hint under a validation error is smaller and
+    faded so the error itself stands out
+  - Submit Log tab: pressing Enter in the student box adds the typed email,
+    the same as clicking "Add"
+  - Submit Log tab: the same student can't be listed twice - adding an email
+    that's already in the list (in any capitalization) is refused with
+    "already in the list", a roster that repeats an email is collapsed, a
+    typo fix that would duplicate an existing student isn't offered, and
+    submitting a duplicated list is refused
+  - Submit Log tab: tool clearances are grouped by area and Select all / Clear
+    selects an entire area; search matches area names (e.g. "Elec" lists the
+    Electronics section), tool names and clearance codes
+  - Submit Log tab: the clearances the selected class is scheduled to grant are
+    highlighted and marked "class"; the highlight stays if one is un-checked
+  - Submit Log tab: students are added by email or name (Name is fuzzy-matched
+    against Neon accounts and offered as suggestions); emails with no Neon
+    account show a "guest" badge whose hover text explains that clearances
+    won't apply, and the "Did not pass" button is red for visibility
+  - Submit Log tab: Class, Class name, Date and Hours are marked with a red
+    asterisk and a "* required field" note sits by the Submit Log button; the
+    class list starts on "Select the class you taught..." and submitting
+    without picking one (or without any student) is refused with a message
+  - Submit Log tab: classes that aren't listed can be logged with
+    "Other / Private Instruction (not listed)", which submits no schedule ID
+  - Submit Log tab: tool clearance options come from the Class Automation >
+    Clearance Codes table; each row's "Form Name" is the Google Form checkbox
+    label and spells out its area first (e.g. "3D Printing - 3D: 3D Printers"),
+    so adding, renaming or regrouping a clearance there updates the form after
+    a cache refresh (about 10 minutes); no separate mapping is maintained in
+    config
+  - Submit Log tab: submission appears in Logged Hours (and the Google Form
+    response sheet) with instructor name/email, hours, students, clearances and
+    feedback; students with a Neon account are listed by name
+    ("Eve Johnson (eve@example.com)") in the passed / did-not-pass fields, and
+    the Neon event ID is never shown in the UI
+  - Submit Log tab: a part-filled log survives a page reload (browser cache,
+    kept per instructor email, dropped after a week) - class, students and
+    results, clearances, feedback and comments all come back; submitting the
+    log clears it and leaves the form blank for the next one; opening the tab
+    from a class' Actions menu still prefills that class rather than the draft
+  - Submit Log tab: the "old Google Form" link is available both normally and
+    when the log form fails to load
 - https://api.protohaven.org/edu_lead
   - Admin Console button shown on instructor dashboard for education leads and
     other admin roles.

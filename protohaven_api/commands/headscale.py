@@ -2,7 +2,6 @@
 
 import datetime
 import logging
-import re
 from collections import defaultdict
 from typing import Any
 
@@ -10,11 +9,11 @@ from protohaven_api.commands.decorator import arg, command, print_yaml
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
 from protohaven_api.integrations import airtable, headscale, neon
 from protohaven_api.integrations.comms import Msg
+from protohaven_api.integrations.models import EMAIL_RE
 
 log = logging.getLogger("cli.headscale")
 
 ACTIVE_MEMBERSHIP_STATUSES = {"active", "future"}
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 # Notifications older than this are no longer relevant for dedupe decisions.
 DEDUPE_LOOKBACK_DAYS = 90
 

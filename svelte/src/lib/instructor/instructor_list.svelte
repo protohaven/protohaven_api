@@ -18,6 +18,7 @@
 		ListGroupItem
 	} from '@sveltestrap/sveltestrap';
 	import { post } from '$lib/api.ts';
+	import { debounce } from '$lib/util';
 	import type {
 		SearchResult,
 		ToastMessage,
@@ -26,22 +27,6 @@
 	} from './types';
 
 	// Utility functions
-	function debounce<A extends unknown[]>(
-		func: (...args: A) => void,
-		wait: number
-	): (...args: A) => void {
-		let timeout: ReturnType<typeof setTimeout> | null = null;
-
-		return (...args: A) => {
-			if (timeout) {
-				clearTimeout(timeout);
-			}
-			timeout = setTimeout(() => {
-				func(...args);
-			}, wait);
-		};
-	}
-
 	function handleApiError(error: unknown, context: string): ToastMessage {
 		console.error(`${context}:`, error);
 		return {

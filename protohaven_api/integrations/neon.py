@@ -724,6 +724,58 @@ class AccountCache(WarmDict):
         ):
             yield m[2]
 
+    def _match_candidates(self):
+        """Index cached accounts by the text they can be searched on.
+
+        Returns `(candidates, names)`: `candidates` holds an
+        `(email, processed_text, is_email)` triple per searchable field, so an
+        account with both a name and an email appears twice; `names` maps email
+        to name.
+        """
+        with self.mu:
+            emails = list(self.fuzzy.keys())
+        names: dict[str, str | None] = {}
+        candidates: list[tuple[str, str, bool]] = []
+        for email in emails:
+            name = account_display_name(super().get(email) or {}) or None
+            names[email] = name
+            for text, is_email in ((email, True), (name, False)):
+                processed = rapidfuzz.utils.default_process(text or "")
+                if processed:
+                    candidates.append((email, processed, is_email))
+        return candidates, names
+
+    def find_account_matches(
+        self, search_string: str, top_n: int = 5, score_cutoff: int = 80
+    ) -> list[dict[str, Any]]:
+        """Fuzzy-match a search string against cached account names and emails.
+
+        Used to vet (and correct) the student emails/names entered in the
+        instructor log form. Returns dicts of `{"email", "name", "score"}`,
+        best match first.
+        """
+        needle = rapidfuzz.utils.default_process(search_string or "")
+        if not needle:
+            return []
+        candidates, names = self._match_candidates()
+        best: dict[str, float] = {}
+        for email, text, is_email in candidates:
+            # Emails are compared as whole strings so that a typo is corrected
+            # but unrelated addresses aren't suggested; names are scored with
+            # WRatio so part of a name ("Eve") finds the whole account
+            # ("Eve Johnson") while the instructor is still typing.
+            score = (
+                rapidfuzz.fuzz.ratio(needle, text)
+                if is_email
+                else rapidfuzz.fuzz.WRatio(needle, text)
+            )
+            if score >= score_cutoff and score > best.get(email, -1):
+                best[email] = score
+        return [
+            {"email": email, "name": names.get(email), "score": round(score)}
+            for email, score in sorted(best.items(), key=lambda kv: -kv[1])[:top_n]
+        ]
+
     def find_best_match(self, search_string, top_n=10, score_cutoff=65):
         """Deduplicates find_best_match_internal"""
         result = set()
@@ -774,6 +826,29 @@ def cached_find_best_match(
         },
     )
     return [Member(**m) for m in data]
+
+
+def cached_find_account_matches(
+    search_string: str, top_n: int = 5, score_cutoff: int = 80
+) -> list[dict[str, Any]]:
+    """Suggest cached Neon accounts matching a name or (mistyped) email.
+
+    Falls back to local neon.cache if cache_server is not enabled in config.
+    """
+    if not get_config("cache_server/enabled", False, as_bool=True):
+        return cache.find_account_matches(
+            search_string, top_n=top_n, score_cutoff=score_cutoff
+        )
+
+    data = get_connector().cache_server_request(
+        "/find_account_matches",
+        {
+            "search": search_string,
+            "top_n": top_n,
+            "score_cutoff": score_cutoff,
+        },
+    )
+    return list(data or [])
 
 
 def cached_neon_id_from_booked_id(booked_id: int) -> str:
@@ -867,39 +942,81 @@ def cached_get(email: str, fetch_if_missing: bool = True) -> dict[str, Member]:
     return {neon_id: Member(**m) for neon_id, m in data.items()}
 
 
+def account_display_name(accounts: dict[str, Member]) -> str:
+    """The name to show for the Neon accounts behind one email address.
+
+    Accounts sharing an email can carry different names (a household member and
+    the account holder), so the shortest name wins: it's the person the address
+    belongs to.
+    """
+    names = sorted(
+        (m.name for m in (accounts or {}).values() if getattr(m, "name", None)),
+        key=len,
+    )
+    return names[0] if names else ""
+
+
+def account_summary(accounts: dict[str, Member]) -> dict[str, Any]:
+    """Summarize the Neon accounts behind a single email address.
+
+    Returns the display name, normalized membership status (guest, active or
+    inactive) and sorted, deduplicated role names.
+    """
+    accounts = accounts or {}
+    statuses = [
+        (m.account_current_membership_status or "").lower()
+        for m in accounts.values()
+        if (m.account_current_membership_status or "").strip()
+    ]
+    status = "guest"
+    if any(s in ("active", "future") for s in statuses):
+        status = "active"
+    elif statuses:
+        status = "inactive"
+    return {
+        "name": account_display_name(accounts) or None,
+        "membership_status": status,
+        "roles": sorted(
+            {
+                r["name"]
+                for m in accounts.values()
+                if isinstance(m.roles, list)
+                for r in m.roles
+                if isinstance(r, dict) and r.get("name")
+            }
+        ),
+    }
+
+
+def cached_accounts(email: str) -> dict[str, Member]:
+    """Best-effort fetch of the cached Neon accounts behind an email address.
+
+    Account lookups are best-effort: an unreachable Neon or cache server must
+    not break the caller (attendee lists, student vetting), so failures are
+    logged and reported as "no accounts".
+    """
+    if not email:
+        return {}
+    try:
+        return cached_get(email) or {}
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.warning("Failed to fetch Neon accounts for %s", email)
+        return {}
+
+
+def cached_account_name(email: str) -> str:
+    """Best-effort display name of the Neon account behind an email address"""
+    return account_display_name(cached_accounts(email))
+
+
 def cached_membership_and_roles(email: str) -> dict[str, Any]:
     """Best-effort Neon membership status and role names for an email.
 
     Returns normalized status (guest, active, or inactive) and sorted,
     deduplicated role names across all accounts matching the email.
     """
-    status = "guest"
-    roles: list[str] = []
-    if email:
-        try:
-            accounts = cached_get(email) or {}
-        except Exception:  # pylint: disable=broad-exception-caught
-            # Membership lookups are best-effort; don't hide the attendee list
-            # if Neon or the cache server is unavailable.
-            log.warning("Failed to fetch Neon membership for %s", email)
-            accounts = {}
-        if accounts:
-            statuses = [
-                (m.account_current_membership_status or "").lower()
-                for m in accounts.values()
-                if (m.account_current_membership_status or "").strip()
-            ]
-            if any(s in ("active", "future") for s in statuses):
-                status = "active"
-            elif statuses:
-                status = "inactive"
-            roles = sorted(
-                {
-                    r["name"]
-                    for m in accounts.values()
-                    if isinstance(m.roles, list)
-                    for r in m.roles
-                    if isinstance(r, dict) and r.get("name")
-                }
-            )
-    return {"membership_status": status, "roles": roles}
+    summary = account_summary(cached_accounts(email))
+    return {
+        "membership_status": summary["membership_status"],
+        "roles": summary["roles"],
+    }

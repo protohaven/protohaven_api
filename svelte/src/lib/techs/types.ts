@@ -7,15 +7,16 @@ export interface Tech {
 	shop_tech_shift: string[];
 	shop_tech_first_day: string;
 	shop_tech_last_day: string;
-	area_lead: string;
+	area_lead: string[];
 	interest: string;
 	expertise: string;
 	volunteer_bio?: string;
 	volunteer_picture?: string;
 }
 
-export interface DisplayTech extends Omit<Tech, 'shop_tech_shift'> {
+export interface DisplayTech extends Omit<Tech, 'shop_tech_shift' | 'area_lead'> {
 	shop_tech_shift: string;
+	area_lead: string;
 }
 
 export interface SearchResult {

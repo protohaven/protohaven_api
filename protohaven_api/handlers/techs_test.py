@@ -108,6 +108,51 @@ def test_tech_update_as_tech(tech_client, mocker):
     tl.neon.set_tech_custom_fields.assert_called_with("1234", interest="stuff")
 
 
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"shop_tech_shift": ["Funday", "AM"]},
+        {"shop_tech_shift": ["Sunday"]},
+        {"shop_tech_shift": ["Sunday", "XM"]},
+        {"shop_tech_shift": ["Sun", "AM"]},
+        {"shop_tech_shift": "Tue PM extra"},
+        {"shop_tech_first_day": "01/02/2024"},
+        {"shop_tech_last_day": "2024-02-30"},
+        {"shop_tech_first_day": 1234},
+        {"shop_tech_first_day": "2024-06-01", "shop_tech_last_day": "2024-01-01"},
+    ],
+)
+def test_tech_update_rejects_invalid_fields(lead_client, mocker, fields):
+    """The roster UI uses dropdowns and date pickers, but the API is directly
+    callable; reject malformed values instead of storing them"""
+    mocker.patch.object(
+        tl.neon, "set_tech_custom_fields", return_value=(mocker.MagicMock(), None)
+    )
+    rep = lead_client.post("/techs/update", json={"neon_id": "123", **fields})
+    assert rep.status_code == 400
+    tl.neon.set_tech_custom_fields.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"shop_tech_shift": ["Sunday", "AM"]},
+        {"shop_tech_shift": ["Saturday", "PM"]},
+        {"shop_tech_shift": []},
+        {"shop_tech_shift": ""},
+        {"shop_tech_first_day": "2024-06-01", "shop_tech_last_day": "2024-06-01"},
+        {"shop_tech_first_day": "", "shop_tech_last_day": "2025-01-01"},
+    ],
+)
+def test_tech_update_accepts_valid_fields(lead_client, mocker, fields):
+    mocker.patch.object(
+        tl.neon, "set_tech_custom_fields", return_value=(mocker.MagicMock(), None)
+    )
+    rep = lead_client.post("/techs/update", json={"neon_id": "123", **fields})
+    assert rep.status_code == 200
+    tl.neon.set_tech_custom_fields.assert_called_once()
+
+
 def test_techs_enroll(lead_client, mocker):
     mocker.patch.object(
         tl.neon, "patch_member_role", return_value=(mocker.MagicMock(), None)
@@ -733,13 +778,18 @@ def test_techs_area_leads(mocker, tech_client):
     """Tests the techs_area_leads function"""
     mock_areas = ["Area1", "Area2"]
     t1 = mocker.MagicMock(
-        area_lead=["Area1", "ExtraArea"], email="a@b.com", shop_tech_shift="a"
+        area_lead=["Area1", "ExtraArea"],
+        email="a@b.com",
+        shop_tech_shift="a",
+        neon_id=1,
     )
     t1.name = "Tech1"
-    t2 = mocker.MagicMock(area_lead=["Area2"], email="c@d.com", shop_tech_shift="b")
+    t2 = mocker.MagicMock(
+        area_lead=["Area2"], email="c@d.com", shop_tech_shift="b", neon_id=2
+    )
     t2.name = "Tech2"
     t3 = mocker.MagicMock(
-        area_lead=["NonExistentArea"], email="e@f.com", shop_tech_shift="c"
+        area_lead=["NonExistentArea"], email="e@f.com", shop_tech_shift="c", neon_id=3
     )
     t3.name = "Tech3"
     mocker.patch.object(
@@ -754,12 +804,20 @@ def test_techs_area_leads(mocker, tech_client):
 
     expected_response = {
         "area_leads": {
-            "Area1": [{"name": "Tech1", "email": "a@b.com", "shift": "a"}],
-            "Area2": [{"name": "Tech2", "email": "c@d.com", "shift": "b"}],
+            "Area1": [
+                {"neon_id": 1, "name": "Tech1", "email": "a@b.com", "shift": "a"}
+            ],
+            "Area2": [
+                {"neon_id": 2, "name": "Tech2", "email": "c@d.com", "shift": "b"}
+            ],
         },
         "other_leads": {
-            "ExtraArea": [{"name": "Tech1", "email": "a@b.com", "shift": "a"}],
-            "NonExistentArea": [{"name": "Tech3", "email": "e@f.com", "shift": "c"}],
+            "ExtraArea": [
+                {"neon_id": 1, "name": "Tech1", "email": "a@b.com", "shift": "a"}
+            ],
+            "NonExistentArea": [
+                {"neon_id": 3, "name": "Tech3", "email": "e@f.com", "shift": "c"}
+            ],
         },
     }
 
@@ -782,10 +840,85 @@ def test_techs_area_leads_noauth(mocker, client):
     assert response.status_code == 200
     assert response.json == {
         "area_leads": {
-            "Area1": [{"name": "Tech", "email": None, "shift": [None, None]}]
+            "Area1": [
+                {"neon_id": None, "name": "Tech", "email": None, "shift": [None, None]}
+            ]
         },
         "other_leads": {},
     }
+
+
+def test_techs_area_leads_remove_only_removes_given_area(mocker, lead_client):
+    """Removing one area keeps any other areas the account leads"""
+    mem = Member.from_neon_search(
+        {"First Name": "Tech", "Area Lead": "Woodshop, Laser Shop"}
+    )
+    mocker.patch.object(tl.neon, "search_member_by_neon_id", return_value=mem)
+    mock_set = mocker.patch.object(
+        tl.neon, "set_tech_custom_fields", return_value=(mocker.MagicMock(), None)
+    )
+
+    rep = lead_client.post(
+        "/techs/area_leads/remove", json={"neon_id": 123, "area": "Woodshop"}
+    )
+
+    assert rep.status_code == 200
+    tl.neon.search_member_by_neon_id.assert_called_once_with(
+        123, [tl.neon.CustomField.AREA_LEAD]
+    )
+    mock_set.assert_called_once_with(123, area_lead="Laser Shop")
+
+
+def test_techs_area_leads_remove_last_area_clears_field(mocker, lead_client):
+    """Removing the only area clears the Area Lead custom field"""
+    mem = Member.from_neon_search({"First Name": "Tech", "Area Lead": "Woodshop"})
+    mocker.patch.object(tl.neon, "search_member_by_neon_id", return_value=mem)
+    mock_set = mocker.patch.object(
+        tl.neon, "set_tech_custom_fields", return_value=(mocker.MagicMock(), None)
+    )
+
+    rep = lead_client.post(
+        "/techs/area_leads/remove", json={"neon_id": 123, "area": "woodshop"}
+    )
+
+    assert rep.status_code == 200
+    mock_set.assert_called_once_with(123, area_lead="")
+
+
+def test_techs_area_leads_remove_rejects_bad_requests(mocker, lead_client):
+    mocker.patch.object(tl.neon, "search_member_by_neon_id", return_value=None)
+    mock_set = mocker.patch.object(tl.neon, "set_tech_custom_fields")
+
+    # Missing params
+    rep = lead_client.post("/techs/area_leads/remove", json={"neon_id": 123})
+    assert rep.status_code == 400
+
+    # Unknown account
+    rep = lead_client.post(
+        "/techs/area_leads/remove", json={"neon_id": 123, "area": "Woodshop"}
+    )
+    assert rep.status_code == 404
+    assert "not found" in rep.data.decode()
+
+    # Area that the account doesn't lead
+    mem = Member.from_neon_search({"First Name": "Tech", "Area Lead": "Woodshop"})
+    mocker.patch.object(tl.neon, "search_member_by_neon_id", return_value=mem)
+    rep = lead_client.post(
+        "/techs/area_leads/remove", json={"neon_id": 123, "area": "Metal Shop"}
+    )
+    assert rep.status_code == 400
+    assert "not an area lead" in rep.data.decode()
+    mock_set.assert_not_called()
+
+
+def test_techs_area_leads_remove_requires_lead_role(mocker, tech_client):
+    """Shop techs can't edit area lead assignments"""
+    mock_set = mocker.patch.object(tl.neon, "set_tech_custom_fields")
+    rep = tech_client.post(
+        "/techs/area_leads/remove", json={"neon_id": 123, "area": "Woodshop"}
+    )
+    assert rep.status_code == 401
+    mock_set.assert_not_called()
 
 
 def test_new_tech_event(mocker, lead_client):

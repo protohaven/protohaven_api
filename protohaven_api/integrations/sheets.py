@@ -13,6 +13,7 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseDownload
 
 from protohaven_api.config import get_config, safe_parse_datetime
+from protohaven_api.integrations.data.connector import get as get_connector
 from protohaven_api.integrations.models import ClearanceCodeShort, Email
 
 log = logging.getLogger("integrations.sheets")
@@ -34,18 +35,22 @@ def _get_service_client(name: str, version: str):
 
 
 def get_sheet_range(sheet_id, range_name):
-    """Shows basic usage of the Sheets API.
-    Prints values from a sample spreadsheet.
-    """
-    service = _get_service_client("sheets", "v4")
-    # Call the Sheets API
-    sheet = service.spreadsheets()  # pylint: disable=no-member
-    result = sheet.values().get(spreadsheetId=sheet_id, range=range_name).execute()
-    values = result.get("values", [])
-
+    """Read a range of values from a Google Sheet, via the connector (so dev
+    environments can serve fixture data instead of real spreadsheets)."""
+    values = get_connector().sheets_request(sheet_id, range_name)
     if not values:
         raise RuntimeError("No data found")
     return values
+
+
+def _get_sheet_rows(sheet_id, range_name) -> list[list[str]]:
+    """Read rows from a sheet, treating an empty range as no rows"""
+    try:
+        return get_sheet_range(sheet_id, range_name)
+    except RuntimeError as e:
+        if "No data found" not in str(e):
+            raise
+        return []
 
 
 def get_instructor_submissions_raw(from_row=1300):
@@ -55,7 +60,7 @@ def get_instructor_submissions_raw(from_row=1300):
     """
     sheet_id = get_config("google/sheets/ids/instructor_hours")
     headers = get_sheet_range(sheet_id, "Form Responses 1!A1:N")[0]
-    for row in get_sheet_range(sheet_id, f"Form Responses 1!A{from_row}:N"):
+    for row in _get_sheet_rows(sheet_id, f"Form Responses 1!A{from_row}:N"):
         data = dict(zip(headers, row))
         if not data.get("Timestamp"):
             continue

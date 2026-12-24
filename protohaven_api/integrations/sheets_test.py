@@ -152,20 +152,26 @@ class FakeSheetService:
 def install_fake_sheets_service(
     sheets, mocker, data: Mapping[str, Mapping[str, List[List[str]]]]
 ):
-    """Helper that installs the fake and mocks the credentials calls.
+    """Helper that installs a fake Sheets client on the connector.
 
     Args:
-        s: The sheets module
+        sheets: The sheets module
         mocker: The mocker class provided to the test case.
         data: Map of maps corresponding to spreadsheets/sheets/data matrix.
     """
-    mocker.patch.object(
-        sheets.service_account.Credentials,
-        "from_service_account_file",
-        return_value=mocker.Mock(),
-    )
+    fake = FakeSheetService(data)
 
-    mocker.patch.object(sheets, "build", return_value=FakeSheetService(data))
+    def sheets_request(sheet_id: str, range_name: str) -> List[List[str]]:
+        return (
+            fake.spreadsheets()
+            .values()
+            .get(spreadsheetId=sheet_id, range=range_name)
+            .execute()
+            .get("values", [])
+        )
+
+    mocker.patch.object(sheets, "get_connector")
+    sheets.get_connector.return_value.sheets_request.side_effect = sheets_request
 
 
 def test_get_sheets_range(mocker):

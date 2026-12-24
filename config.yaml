@@ -331,8 +331,14 @@ forms:
       purpose: "entry.131288088"
       am_member: "entry.1823004694"
   instructor_log:
+    # `base_url` is the human-facing viewform page (used for prefill links and as
+    # the fallback if the dashboard log form breaks); submissions are sent to its
+    # formResponse sibling.
     base_url: "https://docs.google.com/forms/d/e/1FAIpQLScX3HbZJ1-Fm_XPufidvleu6iLWvMCASZ4rc8rPYcwu_G33gg/viewform"
     keys:
+      # The form collects the instructor email with Google's built-in email
+      # question, which submits under `emailAddress` rather than `entry.*`.
+      email: "emailAddress"
       instructor: "entry.1719418402"
       date: "entry.1405633595"
       hours: "entry.1276102155"
@@ -340,15 +346,19 @@ forms:
       volunteer: "entry.1406934632"
       session_type: "entry.362496408"
       pass_emails: "entry.204701066"
-      clearance_codes: "entry.965251553"
-      tool_usage: "entry.1116111507"
+      fail_emails: "entry.251021488"
       event_id: "entry.1646535924"
       tool_codes: "entry.1725748243"
+      confidence: "entry.231880334"
+      materials: "entry.1870822206"
+      overall: "entry.965151656"
+      feedback_comments: "entry.114438602"
     values:
-      volunteer_yes: "Yes,+please+donate+my+time."
-      single_session: "Nope,+just+a+single+session+class"
-      tool_usage_yes: "Yes"
-      tool_usage_no: "No"
+      volunteer_yes: "Yes, please donate my time."
+      single_session: "Nope, just a single session class"
+      multi_session_continue: "No, we're not done yet"
+      multi_session_wrapup: "Yes, this was the wrap-up session"
+
 wyze:
   key_id: ${WYZE_KEY_ID}
   api_key: ${WYZE_API_KEY}
