@@ -236,7 +236,7 @@ class Connector:  # pylint: disable=too-many-public-methods
         """Make an authenticated GET request against the NocoDB API.
 
         Args:
-            path: API path, e.g. '/api/v3/meta/bases'
+            path: API path, e.g. '/api/v3/meta/workspaces'
             params: optional query parameters
         Returns:
             Tuple of (status code, parsed JSON content)
@@ -260,9 +260,13 @@ class Connector:  # pylint: disable=too-many-public-methods
                 time.sleep(int(random.random() * self.max_retry_delay_sec))
         return None, None
 
-    def nocodb_bases_request(self):
-        """List every NocoDB base the configured API token can see"""
-        return self._nocodb_get("/api/v3/meta/bases")
+    def nocodb_workspaces_request(self):
+        """List every NocoDB workspace the configured API token can see"""
+        return self._nocodb_get("/api/v3/meta/workspaces")
+
+    def nocodb_bases_request(self, workspace_id: str):
+        """List every NocoDB base in a workspace"""
+        return self._nocodb_get(f"/api/v3/meta/workspaces/{workspace_id}/bases")
 
     def nocodb_meta_request(self, base_id: str):
         """Fetch schema metadata (tables and fields) for a NocoDB base ID"""
