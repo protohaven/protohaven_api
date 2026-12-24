@@ -1387,28 +1387,91 @@ def test_as_member_active_has_no_inactive_reason(mocker):
     assert rep["inactive_reason"] == ""
 
 
+def _amp_member(mocker, term, income_based_rate, level="General Membership - AMP"):
+    """Build a mock AMP member account with the given membership term"""
+    return mocker.MagicMock(
+        neon_id=1,
+        membership_level=level,
+        income_based_rate=income_based_rate,
+        membership_term=term,
+        latest_membership=lambda successful_only: mocker.MagicMock(term=term),
+    )
+
+
+@pytest.mark.parametrize(
+    "term,rate,verified",
+    [
+        ("ELI", None, False),
+        ("ELI", "Extremely Low Income - 70%", True),
+        # Verified income must meet or exceed the bracket the term grants
+        ("ELI", "Very Low Income - 50%", False),
+        ("ELI", "Low Income - 20%", False),
+        ("VLI", "Very Low Income - 50%", True),
+        ("VLI", "Extremely Low Income - 70%", True),
+        ("VLI", "Low Income - 20%", False),
+        ("LI", "Low Income - 20%", True),
+        ("LI", "Very Low Income - 50%", True),
+        # A term without a bracket can only be checked for a filled-in rate
+        ("", "Low Income - 20%", True),
+    ],
+)
+def test_amp_income_verified(mocker, term, rate, verified):
+    """AMP income is only verified when it covers the membership's bracket"""
+    assert s.amp_income_verified(_amp_member(mocker, term, rate)) is verified
+
+
 def test_get_inactive_reason(mocker):
     """Inactive AMP accounts without a verified income are called out separately"""
-    amp_unverified = mocker.MagicMock(
-        neon_id=1,
-        membership_level="General Membership - AMP",
-        income_based_rate=None,
+    assert (
+        s.get_inactive_reason(_amp_member(mocker, "ELI", None))
+        == s.INACTIVE_REASON_AMP_UNVERIFIED
     )
-    assert s.get_inactive_reason(amp_unverified) == s.INACTIVE_REASON_AMP_UNVERIFIED
+    assert (
+        s.get_inactive_reason(_amp_member(mocker, "ELI", "Very Low Income - 50%"))
+        == s.INACTIVE_REASON_AMP_UNVERIFIED
+    )
+    assert (
+        s.get_inactive_reason(_amp_member(mocker, "ELI", "Extremely Low Income - 70%"))
+        == s.INACTIVE_REASON_MEMBERSHIP_INACTIVE
+    )
+    assert (
+        s.get_inactive_reason(
+            _amp_member(mocker, "ELI", None, level="General Membership")
+        )
+        == s.INACTIVE_REASON_MEMBERSHIP_INACTIVE
+    )
 
-    amp_verified = mocker.MagicMock(
-        neon_id=2,
-        membership_level="General Membership - AMP",
-        income_based_rate="Low Income - 20%",
-    )
-    assert s.get_inactive_reason(amp_verified) == s.INACTIVE_REASON_MEMBERSHIP_INACTIVE
 
-    expired = mocker.MagicMock(
-        neon_id=3,
-        membership_level="General Membership",
-        income_based_rate=None,
+def test_get_member_deferred_amp_rate_below_term(mocker):
+    """A rate that doesn't cover the membership's bracket needs staff followup"""
+    email = "a@b.com"
+    mock_notify_async = mocker.patch.object(s, "notify_async")
+    mocker.patch.object(
+        s.neon,
+        "cache",
+        {
+            email: {
+                "1": mocker.MagicMock(
+                    neon_id="1",
+                    account_automation_ran="deferred_do_something",
+                    account_current_membership_status="Future",
+                    membership_level="General Membership - AMP",
+                    membership_term="ELI",
+                    income_based_rate="Very Low Income - 50%",
+                    latest_membership=lambda successful_only: mocker.MagicMock(
+                        term="ELI"
+                    ),
+                ),
+            }
+        },
     )
-    assert s.get_inactive_reason(expired) == s.INACTIVE_REASON_MEMBERSHIP_INACTIVE
+
+    member, is_deferred = s.get_member_and_activation_state(email)
+
+    assert member is not None
+    assert not is_deferred
+    mock_notify_async.assert_called_with(MatchStr("@Staff: please meet"))
+    mock_notify_async.assert_called_with(MatchStr("Very Low Income - 50%"))
 
 
 def test_get_inactive_reason_membership_level_error(mocker):

@@ -1038,3 +1038,56 @@ def test_tool_clearance_keys():
     """Tool codes map to the clearance keys held by cleared members"""
     assert models.tool_clearance_keys("SBL1") == {"sbl"}
     assert models.tool_clearance_keys("") == set()
+
+
+@pytest.mark.parametrize(
+    "term,expected",
+    [
+        ("ELI", "ELI"),
+        ("AMP - VLI", "VLI"),
+        ("LI", "LI"),
+        ("General Membership", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_amp_bracket_for_term(term, expected):
+    """Membership terms name the income bracket they're billed at"""
+    assert models.amp_bracket_for_term(term) == expected
+
+
+@pytest.mark.parametrize(
+    "rate,expected",
+    [
+        ("Extremely Low Income - 70%", "ELI"),
+        ("Very Low Income - 50%", "VLI"),
+        ("Low Income - 20%", "LI"),
+        # "Extremely Low Income" contains "Low Income", so longest names win
+        ("Extremely Low Income", "ELI"),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_amp_bracket_for_income_rate(rate, expected):
+    """The Income Based Rate field is matched to its AMP bracket"""
+    assert models.amp_bracket_for_income_rate(rate) == expected
+
+
+@pytest.mark.parametrize(
+    "rate,term,expected",
+    [
+        ("Extremely Low Income - 70%", "ELI", True),
+        ("Very Low Income - 50%", "ELI", False),
+        ("Low Income - 20%", "ELI", False),
+        # A lower verified income than needed still covers the bracket
+        ("Extremely Low Income - 70%", "VLI", True),
+        ("Low Income - 20%", "VLI", False),
+        ("Low Income - 20%", "LI", True),
+        ("Very Low Income - 50%", "LI", True),
+        ("Low Income - 20%", "General Membership", False),
+        ("Unrecognized - 0%", "LI", False),
+    ],
+)
+def test_amp_income_covers(rate, term, expected):
+    """Verified income must meet or exceed the bracket a membership grants"""
+    assert models.amp_income_covers(rate, term) is expected

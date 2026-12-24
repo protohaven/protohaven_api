@@ -19,6 +19,59 @@ log = logging.getLogger("integrations.models")
 
 WAIVER_REGEX = r"version (.+?) on (.*)"
 
+# AMP (Income Based Rate) brackets, ordered from the highest verified income
+# (`LI`) to the lowest (`ELI`). A membership's term encodes the bracket the
+# member is billed at (e.g. "ELI"), while the Neon `Income Based Rate` custom
+# field records the bracket staff verified against the member's proof of income.
+AMP_BRACKETS = ("LI", "VLI", "ELI")
+_AMP_BRACKET_NAMES = {
+    "LI": "Low Income",
+    "VLI": "Very Low Income",
+    "ELI": "Extremely Low Income",
+}
+
+
+def amp_bracket_for_term(term: str) -> str | None:
+    """Return the AMP bracket code (LI, VLI or ELI) named in a membership term.
+
+    Returns None when the term doesn't name a bracket (e.g. it's for a
+    non-AMP membership, or membership data isn't loaded).
+    """
+    if not isinstance(term, str):
+        return None
+    match = re.search(r"\b(ELI|VLI|LI)\b", term)
+    return match[1] if match else None
+
+
+def amp_bracket_for_income_rate(income_based_rate: str) -> str | None:
+    """Return the AMP bracket code for a Neon `Income Based Rate` field value.
+
+    Longer bracket names are checked first, because "Extremely Low Income"
+    and "Very Low Income" both contain "Low Income".
+    """
+    if not isinstance(income_based_rate, str):
+        return None
+    for code in reversed(AMP_BRACKETS):
+        if _AMP_BRACKET_NAMES[code] in income_based_rate:
+            return code
+    return None
+
+
+def amp_income_covers(income_based_rate: str, term: str) -> bool:
+    """Return True when a verified income bracket covers the one a term grants.
+
+    A member who verified a lower income than their membership requires (e.g.
+    `ELI` income on an `LI` membership) is fine, since they're getting less
+    help than they qualify for. A member billed at a deeper discount than
+    they've proven (e.g. `VLI` income on an `ELI` membership) needs staff to
+    re-verify their income. Returns False when either bracket is unknown.
+    """
+    granted = amp_bracket_for_term(term)
+    verified = amp_bracket_for_income_rate(income_based_rate)
+    if granted is None or verified is None:
+        return False
+    return AMP_BRACKETS.index(verified) >= AMP_BRACKETS.index(granted)
+
 
 class NoAttendeeDataError(RuntimeError):
     """Raised when no attendee data is provided for an event to compute derived properties"""

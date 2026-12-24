@@ -13,6 +13,10 @@ from protohaven_api.automation.membership.membership import PLACEHOLDER_START_DA
 from protohaven_api.config import get_config, safe_parse_datetime, tznow
 from protohaven_api.integrations import airtable, booked, forms, neon, neon_base
 from protohaven_api.integrations.data.models import SignInEvent
+from protohaven_api.integrations.models import (
+    amp_bracket_for_term,
+    amp_income_covers,
+)
 
 log = logging.getLogger("automation.membership.sign_in")
 
@@ -301,6 +305,55 @@ INACTIVE_REASON_AMP_UNVERIFIED = "amp_unverified"
 INACTIVE_REASON_MEMBERSHIP_INACTIVE = "membership_inactive"
 
 
+def _amp_membership_term(m):
+    """Return the membership term that governs an AMP member's sign-in.
+
+    Prefers the most recent successful membership, because a deferred
+    membership that hasn't been activated yet is the one whose term (and thus
+    income bracket) the member is signing in under.
+    """
+    try:
+        ms = m.latest_membership(successful_only=True)
+        if ms is not None and amp_bracket_for_term(ms.term) is not None:
+            return ms.term
+        return m.membership_term
+    except Exception:  # pylint: disable=broad-exception-caught
+        log.exception(
+            f"Failed to read membership term for member #{getattr(m, 'neon_id', '')}"
+        )
+        return ""
+
+
+def amp_income_verified(m):
+    """Return True when staff have confirmed an AMP member's income.
+
+    The Neon `Income Based Rate` field must be set, and must represent an
+    income bracket at least as low as the bracket the membership's term bills
+    at (e.g. `VLI` income does not cover an `ELI` membership). When the
+    membership term doesn't name a bracket we can only check that the field
+    is filled in.
+    """
+    rate = m.income_based_rate
+    if not rate:
+        return False
+    term = _amp_membership_term(m)
+    if amp_bracket_for_term(term) is None:
+        # The term doesn't name an income bracket, so all we can check is
+        # that the `Income Based Rate` field has been filled in.
+        return True
+    return amp_income_covers(rate, term)
+
+
+def _amp_income_problem(m):
+    """Describe why an AMP member's income isn't verified, for staff notifications"""
+    if not m.income_based_rate:
+        return "missing `Income Based Rate` and/or `Proof of Income` field"
+    return (
+        f"`Income Based Rate` ({m.income_based_rate}) that does not meet or exceed "
+        f"their `{_amp_membership_term(m)}` membership term"
+    )
+
+
 def get_inactive_reason(m):
     """Classify why a member account was not allowed to sign in.
 
@@ -310,7 +363,7 @@ def get_inactive_reason(m):
     expired or lapsed membership, which the member can renew themselves).
     """
     try:
-        if "AMP" in (m.membership_level or "") and not m.income_based_rate:
+        if "AMP" in (m.membership_level or "") and not amp_income_verified(m):
             return INACTIVE_REASON_AMP_UNVERIFIED
     except Exception:  # pylint: disable=broad-exception-caught
         log.exception(
@@ -330,11 +383,10 @@ def _membership_deferral_outcome(m, identifier):
     if not is_membership_deferred(m):
         return False, False
 
-    unverified_amp = "AMP" in (m.membership_level or "") and not m.income_based_rate
+    unverified_amp = "AMP" in (m.membership_level or "") and not amp_income_verified(m)
     if unverified_amp:
         notify_async(
-            f"Sign-in attempt by {identifier} with missing `Income Based Rate` "
-            "and/or `Proof of Income` field in Neon "
+            f"Sign-in attempt by {identifier} with {_amp_income_problem(m)} in Neon "
             f"CRM.\nThe AMP member is not considered active until their income has been "
             f"verified.\n@Staff: please meet with the member and verify their income, so "
             f"they can use the shop."
