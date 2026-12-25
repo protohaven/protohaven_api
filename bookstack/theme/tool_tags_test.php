@@ -47,6 +47,42 @@ function testToolTagsStateFromTags() {
   assert_equal(toolTagsStateFromTags(null)["tool_codes"], [], "non-iterable tags ignored");
 }
 
+function testToolTagsNormalizeBooks() {
+  assert_equal(
+    toolTagsNormalizeBooks([" Maintenance-Tech-Ready ", "it-maintenance", "IT-MAINTENANCE", "", 7]),
+    ["maintenance-tech-ready", "it-maintenance"],
+    "book slugs are trimmed, lower-cased and de-duplicated"
+  );
+  assert_equal(toolTagsNormalizeBooks("nope"), [], "non-array book lists ignored");
+}
+
+function testToolTagsBookSlug() {
+  $book = (object) ["slug" => "maintenance-tech-ready"];
+  $page = (object) ["slug" => "bandsaw", "book" => $book, "book_slug" => "tools"];
+  assert_equal(
+    toolTagsBookSlug($page, $book),
+    "maintenance-tech-ready",
+    "explicit book model wins over page book_slug"
+  );
+  assert_equal(
+    toolTagsBookSlug($page),
+    "maintenance-tech-ready",
+    "page book relation is used when no book is passed"
+  );
+  // A page's own slug must never be mistaken for its book's slug.
+  assert_equal(
+    toolTagsBookSlug((object) ["slug" => "bandsaw", "book" => null, "book_slug" => "tools"]),
+    "tools",
+    "falls back to the page book_slug"
+  );
+  assert_equal(
+    toolTagsBookSlug((object) ["book_slug" => ""]),
+    "",
+    "empty page book yields no slug"
+  );
+  assert_equal(toolTagsBookSlug(null), "", "null page yields no slug");
+}
+
 function testToolTagsNormalizeTools() {
   $tools = [
     ["code" => "bnd", "name" => "Bandsaw", "area" => "Woodshop"],
@@ -67,16 +103,22 @@ function testToolTagsNormalizeTools() {
 function testToolTagsCombineOptions() {
   $got = toolTagsCombineOptions(
     [["code" => "ls1", "name" => "Laser Saw", "area" => "Shop"]],
-    ["levels" => ["tech_ready", "tech_ready", "custom"], "sections" => ["Woodshop", "metal shop", ""]],
+    [
+      "levels" => ["tech_ready", "tech_ready", "custom"],
+      "sections" => ["Woodshop", "metal shop", ""],
+      "books" => ["Maintenance-Tech-Ready", "it-maintenance"],
+    ],
     []
   );
   assert_equal($got["tools"][0]["code"], "LS1", "tools normalized in combined payload");
   assert_equal($got["levels"], ["tech_ready", "custom"], "levels deduped");
   assert_equal($got["sections"], ["metal shop", "Woodshop"], "sections sorted case-insensitively");
+  assert_equal($got["books"], ["maintenance-tech-ready", "it-maintenance"], "maintenance books normalized");
   assert_equal($got["error"], null, "no error when requests succeed");
 
   $fallback = toolTagsCombineOptions([], [], ["the tool list"]);
   assert_equal($fallback["levels"], toolTagsDefaultLevels(), "default levels used when API options missing");
+  assert_equal($fallback["books"], [], "no maintenance books when options are missing");
   assert_contains($fallback["error"], "the tool list", "error names failed request");
   assert_contains($fallback["error"], "PH_API_URL", "error hints at configuration");
 }
@@ -110,6 +152,10 @@ function testToolTagsViewRegistered() {
   assert_contains($blade, 'tags[', "hidden tags[...] inputs submitted with the page form");
   assert_contains($blade, '$cspNonce', "inline script carries the CSP nonce");
   assert_contains($blade, "'tool_code'", "tool_code tag written by the tool association tab");
+  assert_contains($blade, 'data-ph-book-slug=', "page book slug exposed for maintenance tab scoping");
+  assert_contains($blade, "toolTagsBookSlug(", "book slug helper used in the blade view");
+  assert_contains($blade, "setMaintenanceAvailable(", "maintenance tab visibility reacts to the book list");
+  assert_contains($blade, "ensureOptions(false);", "options loaded on init so the tab can be scoped");
 }
 
 function testToolTagsFetchOptions() {
@@ -120,7 +166,11 @@ function testToolTagsFetchOptions() {
       return [200, [["code" => "ls1", "name" => "Laser Saw", "area" => "Shop"]]];
     }
     if (strpos($url, "/wiki/maintenance_options") !== false) {
-      return [200, ["levels" => ["tech_ready"], "sections" => ["Woodshop"]]];
+      return [200, [
+        "levels" => ["tech_ready"],
+        "sections" => ["Woodshop"],
+        "books" => ["maintenance-tech-ready"],
+      ]];
     }
     return [404, "not found"];
   };
@@ -134,6 +184,7 @@ function testToolTagsFetchOptions() {
   assert_equal($opts["tools"][0]["code"], "LS1", "tool list normalized");
   assert_equal($opts["levels"], ["tech_ready"], "levels from API");
   assert_equal($opts["sections"], ["Woodshop"], "sections from API");
+  assert_equal($opts["books"], ["maintenance-tech-ready"], "maintenance book slugs from API");
   assert_equal($opts["error"], null, "no error on success");
 
   $cached = toolTagsFetchOptions(false);
