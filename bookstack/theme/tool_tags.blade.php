@@ -20,7 +20,7 @@
   <button type="button" refs="editor-toolbox@tab-button" data-tab="ph-maintenance"
           title="Maintenance Automation" aria-label="Maintenance Automation">@icon('spanner')</button>
   <button type="button" refs="editor-toolbox@tab-button" data-tab="ph-tools"
-          title="Tool Association" aria-label="Tool Association">@icon('link')</button>
+          title="Tool Association" aria-label="Tool Association">@icon('tools')</button>
 
   <div refs="editor-toolbox@tab-content" data-tab-content="ph-maintenance"
        class="toolbox-tab-content ph-tool-tab" style="display:none">

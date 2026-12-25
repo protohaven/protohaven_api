@@ -135,6 +135,10 @@ function testToolTagsViewRegistered() {
   $blade = file_get_contents(__DIR__ . "/tool_tags.blade.php");
   assert_contains($blade, 'data-tab="ph-maintenance"', "maintenance tab button present");
   assert_contains($blade, 'data-tab="ph-tools"', "tool association tab button present");
+  assert_contains($blade, "@icon('tools')", "tool association tab uses the theme's tools icon");
+  assert_not_contains($blade, "@icon('link')", "tool association tab doesn't use the URL link icon");
+  $tools_icon = file_get_contents(__DIR__ . "/icons/tools.svg");
+  assert_contains($tools_icon, "<svg", "theme tools icon is an SVG");
   assert_contains($blade, 'refs="editor-toolbox@tab-button"', "buttons register as toolbox tabs");
   assert_equal(
     substr_count($blade, '<button type="button" refs="editor-toolbox@tab-button"'),

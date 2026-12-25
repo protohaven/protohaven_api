@@ -103,6 +103,9 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
     * A status line warns about missing required tags, and notes that any
       `maint_*` tag enrolls the page in approvals (1 approval, see
       `approvals.php`).
+  * The tab icons are `spanner` (built in) for **Maintenance Automation** and
+    the theme's custom `icons/tools.svg` (crossed hammer and screwdriver) for
+    **Tool Association**, rather than BookStack's `link` icon.
   * **Tool Association** sets `tool_code` tags using a filterable multi-select
     list of tools loaded from Airtable. Selected tools are shown as removable
     chips; codes no longer in Airtable are kept and flagged as unknown. These
