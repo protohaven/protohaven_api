@@ -2,6 +2,7 @@
 
 from flask import Blueprint
 
+from protohaven_api.config import get_config
 from protohaven_api.integrations import airtable, tasks
 
 page = Blueprint("wiki", __name__)
@@ -15,8 +16,9 @@ def wiki_tool_codes():
 
 @page.route("/wiki/maintenance_options")
 def wiki_maintenance_options():
-    """Return valid `maint_level` and `maint_asana_section` tag values."""
+    """Return valid `maint_level`/`maint_asana_section` values and maintenance books."""
     return {
         "levels": tasks.get_maintenance_levels(),
         "sections": tasks.get_maintenance_sections(),
+        "books": get_config("bookstack/maintenance/books") or [],
     }

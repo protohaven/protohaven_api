@@ -1,5 +1,6 @@
 @php
   $ph_page = $page ?? null;
+  $ph_book_slug = toolTagsBookSlug($ph_page, $book ?? null);
   $ph_state = toolTagsStateFromTags($ph_page ? ($ph_page->tags ?? []) : []);
   $ph_levels = toolTagsDefaultLevels();
   if ($ph_state["maint_level"] !== "" && !in_array($ph_state["maint_level"], $ph_levels, true)) {
@@ -13,11 +14,13 @@
   component initializes, and hidden `tags[...]` inputs keep the values in the
   page edit form so they're saved with the page.
 --}}
-<div id="ph-tool-tags-source" style="display:none" data-ph-options-url="{{ url('/tool_tags/options') }}">
+<div id="ph-tool-tags-source" style="display:none"
+     data-ph-options-url="{{ url('/tool_tags/options') }}"
+     data-ph-book-slug="{{ $ph_book_slug }}">
   <button type="button" refs="editor-toolbox@tab-button" data-tab="ph-maintenance"
           title="Maintenance Automation" aria-label="Maintenance Automation">@icon('spanner')</button>
   <button type="button" refs="editor-toolbox@tab-button" data-tab="ph-tools"
-          title="Tool Association" aria-label="Tool Association">@icon('link')</button>
+          title="Tool Association" aria-label="Tool Association">@icon('tools')</button>
 
   <div refs="editor-toolbox@tab-content" data-tab-content="ph-maintenance"
        class="toolbox-tab-content ph-tool-tab" style="display:none">
@@ -173,8 +176,13 @@
     const tabsInner = toolbox.querySelector('.tabs-inner');
     const tagsTabButton = tabsInner ? tabsInner.querySelector('[data-tab="tags"]') : null;
     const optionsUrl = source.getAttribute('data-ph-options-url') || '/tool_tags/options';
+    const bookSlug = String(source.getAttribute('data-ph-book-slug') || '').trim().toLowerCase();
     const buttons = Array.prototype.slice.call(source.querySelectorAll('[refs="editor-toolbox@tab-button"]'));
     const panels = Array.prototype.slice.call(source.querySelectorAll('[refs="editor-toolbox@tab-content"]'));
+    // The maintenance tab is only shown once the maintenance book list confirms
+    // this page belongs to one of them (see setMaintenanceAvailable below).
+    const maintButton = source.querySelector('[refs="editor-toolbox@tab-button"][data-tab="ph-maintenance"]');
+    if (maintButton) maintButton.style.display = 'none';
 
     let anchor = tagsTabButton;
     for (const button of buttons) {
@@ -230,10 +238,19 @@
     const toolStatusEl = toolPanel.querySelector('[data-ph-tool-status]');
 
     // Tags owned by these tabs. The Page Tags tab should not also submit them.
-    const MANAGED = {
+    const MAINT_MANAGED = {
       maint_task: true, maint_ref: true, maint_level: true,
-      maint_freq_days: true, maint_asana_section: true, tool_code: true
+      maint_freq_days: true, maint_asana_section: true
     };
+    const TOOL_MANAGED = { tool_code: true };
+    // Maintenance automation is only editable for pages in a maintenance book;
+    // elsewhere any stray maint_* tags stay editable in the generic Page Tags tab.
+    let maintenanceAvailable = false;
+
+    function isManagedTag(name) {
+      if (TOOL_MANAGED[name]) return true;
+      return maintenanceAvailable && !!MAINT_MANAGED[name];
+    }
 
     function tagManagerEl() {
       return document.querySelector('.tags[components~="tag-manager"]') ||
@@ -246,7 +263,7 @@
       const rows = tm.querySelectorAll('.card:not(.hidden)');
       for (const row of rows) {
         const input = row.querySelector('input[name$="[name]"]');
-        if (input && MANAGED[String(input.value || '').trim().toLowerCase()]) {
+        if (input && isManagedTag(String(input.value || '').trim().toLowerCase())) {
           row.remove();
         }
       }
@@ -254,11 +271,19 @@
 
     function addManagedTagNote() {
       const tagsContent = document.querySelector('.toolbox-tab-content[data-tab-content="tags"] .px-l');
-      if (!tagsContent || tagsContent.querySelector('.ph-managed-note')) return;
-      const note = document.createElement('p');
+      if (!tagsContent) return;
+      const text = maintenanceAvailable ?
+        'Maintenance (maint_*) and tool association (tool_code) tags are managed from ' +
+        'the Maintenance Automation and Tool Association tabs.' :
+        'Tool association (tool_code) tags are managed from the Tool Association tab.';
+      let note = tagsContent.querySelector('.ph-managed-note');
+      if (note) {
+        note.textContent = text;
+        return;
+      }
+      note = document.createElement('p');
       note.className = 'text-muted small ph-managed-note';
-      note.textContent = 'Maintenance (maint_*) and tool association (tool_code) tags are managed from ' +
-        'the Maintenance Automation and Tool Association tabs.';
+      note.textContent = text;
       tagsContent.insertBefore(note, tagsContent.firstChild);
     }
 
@@ -267,7 +292,7 @@
       if (!target || !target.matches || !target.matches('input[name$="[name]"]')) return;
       const tm = tagManagerEl();
       if (!tm || !tm.contains(target)) return;
-      if (!MANAGED[String(target.value || '').trim().toLowerCase()]) return;
+      if (!isManagedTag(String(target.value || '').trim().toLowerCase())) return;
       const row = target.closest('.card');
       if (row && !row.classList.contains('hidden')) row.remove();
     }
@@ -308,7 +333,9 @@
     }
 
     function rebuildMaintHidden() {
-      if (maintSink) maintSink.innerHTML = '';
+      if (!maintSink) return;
+      maintSink.innerHTML = '';
+      if (!maintenanceAvailable) return;
       const entries = [
         ['maint_task', maintValue(taskEl)],
         ['maint_level', maintValue(levelEl)],
@@ -356,7 +383,9 @@
       const anyConfig = [taskEl, levelEl, sectionEl, freqEl].some(function (el) {
         return maintValue(el) !== '';
       });
-      if (anyConfig && maintValue(refEl) === '') refEl.value = generateMaintRef();
+      if (maintenanceAvailable && anyConfig && maintValue(refEl) === '') {
+        refEl.value = generateMaintRef();
+      }
       if (regenBtn) {
         regenBtn.disabled = !anyConfig;
         regenBtn.title = anyConfig ? 'Generate a new reference (starts a new Asana task)' :
@@ -364,6 +393,16 @@
       }
       rebuildMaintHidden();
       renderMaintStatus();
+    }
+
+    function setMaintenanceAvailable(enabled) {
+      enabled = !!enabled;
+      if (enabled === maintenanceAvailable) return;
+      maintenanceAvailable = enabled;
+      if (maintButton) maintButton.style.display = enabled ? '' : 'none';
+      stripManagedTagRows();
+      addManagedTagNote();
+      syncMaintenance();
     }
 
     [taskEl, levelEl, sectionEl].forEach(function (el) {
@@ -704,6 +743,10 @@
           optionsLoading = false;
           optionsApplied = true;
           optionsError = data.error ? String(data.error) : null;
+          const books = Array.isArray(data.books) ? data.books : [];
+          setMaintenanceAvailable(bookSlug !== '' && books.some(function (book) {
+            return String(book || '').trim().toLowerCase() === bookSlug;
+          }));
           availableTools = Array.isArray(data.tools) ? data.tools : [];
           toolsByCode = new Map();
           availableTools.forEach(function (tool) {
@@ -747,5 +790,8 @@
     addManagedTagNote();
     document.addEventListener('change', watchTagManager, true);
     document.addEventListener('input', watchTagManager, true);
+    // Load options up front so the maintenance tab can be shown/hidden based on
+    // the page's book before the editor toolbar is used.
+    ensureOptions(false);
   })();
 </script>

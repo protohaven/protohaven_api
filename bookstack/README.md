@@ -103,11 +103,21 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
     * A status line warns about missing required tags, and notes that any
       `maint_*` tag enrolls the page in approvals (1 approval, see
       `approvals.php`).
+  * The tab icons are `spanner` (built in) for **Maintenance Automation** and
+    the theme's custom `icons/tools.svg` (crossed hammer and screwdriver) for
+    **Tool Association**, rather than BookStack's `link` icon.
   * **Tool Association** sets `tool_code` tags using a filterable multi-select
     list of tools loaded from Airtable. Selected tools are shown as removable
     chips; codes no longer in Airtable are kept and flagged as unknown. These
     tags tell maintenance scheduling which tools a task covers, so tasks can be
     matched against the clearances and area leads of the on-duty techs.
+  * The **Maintenance Automation** tab is hidden unless the page being edited
+    belongs to one of the maintenance books (`bookstack/maintenance/books`;
+    passed to the theme as `books` from `/wiki/maintenance_options`). The tab
+    stays hidden when the page is in another book, when creating a page without
+    a book, or while the book list can't be loaded (the **Tool Association**
+    tab's retry reloads it). On non-maintenance pages any `maint_*` tags are
+    left editable in the generic **Page Tags** tab instead of being hidden.
   * `maint_*` and `tool_code` rows are hidden from the generic **Page Tags**
     tab (with a note pointing at the new tabs) so each tag is edited in exactly
     one place; the tabs submit hidden `tags[...]` inputs with the page form so
@@ -116,9 +126,10 @@ docker-compose.yaml), enabled with the `APP_THEME=protohaven` env var.
     `/wiki/maintenance_options`) via the theme's `/tool_tags/options` route,
     which uses Laravel's `Http` client with `PH_API_URL` (default
     `http://protohaven_api_flask:5000`) and caches responses with Laravel's
-    cache (1h for tools, 24h for maintenance options). Failures are shown in
-    the tabs with a retry button and are never cached;
-    `/tool_tags/options?refresh=1` forces a refresh.
+    cache (1h for tools, 24h for maintenance options). Options are loaded as
+    soon as the page editor opens (so the maintenance tab can be scoped to the
+    page's book), and failures are shown in the tabs with a retry button and
+    are never cached; `/tool_tags/options?refresh=1` forces a refresh.
 * `run_tests.php` runs the theme's PHP unit tests outside of BookStack
   (`php bookstack/theme/run_tests.php`, also run by pre-commit).
 

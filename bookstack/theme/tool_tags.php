@@ -77,6 +77,63 @@ function toolTagsStateFromTags($tags) {
   return $state;
 }
 
+/**
+ * Normalize the maintenance book slugs returned by the Protohaven API.
+ * Slugs are trimmed, lower-cased and de-duplicated for case-insensitive matching.
+ */
+function toolTagsNormalizeBooks($books) {
+  if (!is_array($books)) {
+    return [];
+  }
+  $result = [];
+  foreach ($books as $book) {
+    if (!is_string($book)) {
+      continue;
+    }
+    $slug = strtolower(trim($book));
+    if ($slug !== "" && !in_array($slug, $result, true)) {
+      $result[] = $slug;
+    }
+  }
+  return $result;
+}
+
+/**
+ * Slug of the book a page belongs to, used to scope maintenance automation to
+ * the maintenance books. Accepts BookStack models or plain arrays.
+ */
+function toolTagsBookSlug($page, $book = null) {
+  $candidates = [];
+  if ($book) {
+    $candidates[] = $book;
+  }
+  if (is_object($page) && isset($page->book)) {
+    $candidates[] = $page->book;
+  } elseif (is_array($page) && isset($page["book"])) {
+    $candidates[] = $page["book"];
+  }
+  foreach ($candidates as $candidate) {
+    if (is_object($candidate)) {
+      $slug = $candidate->slug ?? "";
+    } elseif (is_array($candidate)) {
+      $slug = $candidate["slug"] ?? "";
+    } else {
+      $slug = "";
+    }
+    $slug = trim((string) $slug);
+    if ($slug !== "") {
+      return $slug;
+    }
+  }
+  if (is_object($page)) {
+    return trim((string) ($page->book_slug ?? ""));
+  }
+  if (is_array($page)) {
+    return trim((string) ($page["book_slug"] ?? ""));
+  }
+  return "";
+}
+
 /** Normalize the tool list returned by the Protohaven API. */
 function toolTagsNormalizeTools($tools) {
   if (!is_array($tools)) {
@@ -137,6 +194,11 @@ function toolTagsCombineOptions($tools, $maint, $errors = []) {
   }
   sort($sections, SORT_NATURAL | SORT_FLAG_CASE);
 
+  $books = [];
+  if (is_array($maint) && isset($maint["books"])) {
+    $books = toolTagsNormalizeBooks($maint["books"]);
+  }
+
   $error = null;
   if (count($errors) > 0) {
     $error = "Could not load " . implode(" or ", $errors) .
@@ -147,6 +209,7 @@ function toolTagsCombineOptions($tools, $maint, $errors = []) {
     "tools" => toolTagsNormalizeTools($tools),
     "levels" => $levels,
     "sections" => $sections,
+    "books" => $books,
     "error" => $error,
   ];
 }
@@ -204,8 +267,9 @@ function toolTagsFetchOptions($refresh = false) {
   if ($tools === null) {
     $errors[] = "the tool list ($toolsError)";
   }
+  // v2: responses include the `books` list, so don't reuse pre-books cache entries.
   [$maint, $maintError] = toolTagsCachedAPIGet(
-    "ph_tool_tags_maintenance",
+    "ph_tool_tags_maintenance_v2",
     "/wiki/maintenance_options",
     86400,
     $refresh

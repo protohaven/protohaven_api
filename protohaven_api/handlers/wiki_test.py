@@ -19,16 +19,22 @@ def test_wiki_tool_codes(client, mocker):
 
 
 def test_wiki_maintenance_options(client, mocker):
-    """Maintenance levels and Asana sections are exposed for tag dropdowns"""
+    """Maintenance levels, Asana sections and book slugs are exposed for the wiki editor"""
     mocker.patch.object(
         wiki.tasks, "get_maintenance_levels", return_value=["tech_ready"]
     )
     mocker.patch.object(
         wiki.tasks, "get_maintenance_sections", return_value=["Woodshop"]
     )
+    mocker.patch.object(
+        wiki,
+        "get_config",
+        return_value=["maintenance-tech-ready", "it-maintenance"],
+    )
     response = client.get("/wiki/maintenance_options")
     assert response.status_code == 200
     assert response.json == {
         "levels": ["tech_ready"],
         "sections": ["Woodshop"],
+        "books": ["maintenance-tech-ready", "it-maintenance"],
     }
